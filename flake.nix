@@ -219,6 +219,10 @@
               # This should only be set with `RUSTFLAGS="$RUSTFLAGS -C your-flags"`
               RUSTFLAGS = niri.RUSTFLAGS;
             };
+
+            # Smithay's C library feature detection breaks when _FORTIFY_SOURCE is
+            # enabled without optimization (-O).
+            hardeningDisable = [ "fortify" ];
           };
         }
       );
