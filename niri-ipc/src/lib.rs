@@ -667,17 +667,37 @@ pub enum Action {
     /// Center all fully visible columns on the screen.
     CenterVisibleColumns {},
     /// Focus the workspace below.
-    FocusWorkspaceDown {},
+    FocusWorkspaceDown {
+        /// Switch to the workspace instantly, without the workspace switch animation.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        skip_animation: bool,
+    },
     /// Focus the workspace above.
-    FocusWorkspaceUp {},
+    FocusWorkspaceUp {
+        /// Switch to the workspace instantly, without the workspace switch animation.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        skip_animation: bool,
+    },
     /// Focus a workspace by reference (index or name).
     FocusWorkspace {
         /// Reference (index or name) of the workspace to focus.
         #[cfg_attr(feature = "clap", arg())]
         reference: WorkspaceReferenceArg,
+
+        /// Switch to the workspace instantly, without the workspace switch animation.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        skip_animation: bool,
     },
     /// Focus the previous workspace.
-    FocusWorkspacePrevious {},
+    FocusWorkspacePrevious {
+        /// Switch to the workspace instantly, without the workspace switch animation.
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        skip_animation: bool,
+    },
     /// Toggle whether a named workspace is hidden.
     ///
     /// A hidden workspace keeps its windows but is left out of the workspace strip, the
