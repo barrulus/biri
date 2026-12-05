@@ -63,6 +63,7 @@ window-rule {
     scroll-factor 0.75
     pinch-sensitivity 1.25
     on-xdg-activate "focus"
+    grab-mouse-when-focused false
 
     focus-ring {
         // off
@@ -105,6 +106,7 @@ window-rule {
     tiled-state true
     baba-is-float true
     float-above-fullscreen true
+    offscreen-fps 5
 
     background-effect {
         xray true
@@ -694,6 +696,22 @@ window-rule {
 }
 ```
 
+#### `grab-mouse-when-focused`
+
+<sup>Since: next release</sup>
+
+Forces your mouse to stay within the window while the window is in focus.
+Primarily intended for games that do not properly grab the mouse.
+
+```kdl
+// Grab focus when the game is focused.
+window-rule {
+    match app-id=r#"^com\.faultygrab\.game$"#
+
+    grab-mouse-when-focused true
+}
+```
+
 #### `opacity`
 
 Set the opacity of the window.
@@ -1068,6 +1086,28 @@ Make a floating window always visible when the current workspace is occupied by 
 ```kdl
 window-rule {
     float-above-fullscreen false
+}
+```
+
+#### `offscreen-fps`
+
+<sup>Since: next release</sup>
+
+Keep a window redrawing even when it's invisible.
+
+Normally, niri (and other Wayland compositors) stop invisible windows from redrawing (when they're outside the view, or on a different workspace, or obscured by other windows).
+This helps conserve resources, and is actually required by some apps like Firefox to correctly detect when its window is occluded.
+
+However, it causes problems with some games that use VSync and aren't prepared to hang for a long time.
+In this case, you can set `offscreen-fps` to some low FPS value (up to 30; higher means more power drain).
+Then, niri will keep telling this window to draw new frames at roughly this FPS at all times.
+
+```kdl
+// Keep some game running at ~5 FPS even when the window is invisible.
+window-rule {
+    match app-id="^steam_app_12345$" // Some Steam game
+
+    offscreen-fps 5
 }
 ```
 
