@@ -56,12 +56,12 @@ use self::spatial_movement_grab::SpatialMovementGrab;
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 #[cfg(feature = "dbus")]
 use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
+use crate::input::click_grab::ClickGrab;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, Niri, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
-use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, with_toplevel_role, CastSessionId, ResizeEdge};
 use crate::window::mapped::MappedId;
 use crate::window::Mapped;
@@ -851,13 +851,13 @@ impl State {
         // Handle the bind, if the result came with one.
         if let Some(bind) = result.into_bind() {
             if pressed && bind.repeat {
-                self.start_key_repeat(bind.clone());
+                self.start_bind_repeat(bind.clone());
             }
             self.handle_bind(bind, pressed, time);
         }
     }
 
-    fn start_key_repeat(&mut self, bind: Bind) {
+    fn start_bind_repeat(&mut self, bind: Bind) {
         if !bind.repeat {
             return;
         }
@@ -1165,11 +1165,11 @@ impl State {
             }
             Action::Spawn(command) => {
                 let (token, _) = self.niri.activation_state.create_external_token(None);
-                spawn(command, Some(token.clone()));
+                self.spawner.spawn(command, Some(token.clone()));
             }
             Action::SpawnSh(command) => {
                 let (token, _) = self.niri.activation_state.create_external_token(None);
-                spawn_sh(command, Some(token.clone()));
+                self.spawner.spawn_sh(command, Some(token.clone()));
             }
             Action::DoScreenTransition(delay_ms) => {
                 self.backend.with_primary_renderer(|renderer| {
@@ -3256,6 +3256,9 @@ impl State {
                     shell.deactivate_action(action, time, &mut self.niri.activation_state);
                 }
             }
+            Action::ForceSendFrameCallbacks => {
+                self.niri.force_send_frame_callbacks();
+            }
             Action::TestAction => {
                 #[cfg(test)]
                 {
@@ -3366,6 +3369,61 @@ impl State {
 
         // FIXME: granular
         self.niri.queue_redraw_all();
+    }
+
+    pub fn maybe_clamp_to_window_grabbing_mouse(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        if !self.niri.keyboard_focus.is_layout() {
+            return pos;
+        }
+
+        // Interactive move while it's starting, interactive resize, popups...
+        // We do want to clamp while in ClickGrab though.
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        let is_grabbed = pointer.with_grab(|_, grab| !grab.is::<ClickGrab<_>>());
+        if is_grabbed.unwrap_or(false) {
+            return pos;
+        }
+
+        let Some((win, output)) = self.niri.layout.focus_with_output() else {
+            return pos;
+        };
+        if win.rules().grab_mouse_when_focused != Some(true) {
+            return pos;
+        }
+        if self.niri.layout.interactive_move_is_moving() {
+            // The focused window is being interactively moved.
+            return pos;
+        }
+        let Some(monitor) = self.niri.layout.monitor_for_output(output) else {
+            return pos;
+        };
+
+        // This uses the final position during animations which is probably the less weird option.
+        // It matches warp-mouse-to-focus and tablet map-to-focused-window.
+        let Some(rect) = monitor.active_window_visual_rectangle() else {
+            return pos;
+        };
+
+        // We can't clamp to full size because the check for whether a rectangle contains a point is
+        // non-inclusive (i.e. point exactly at the rightmost/bottommost size coordinate is
+        // outside). The window's (logical integer) size is also rounded to physical pixels
+        // (potentially, upwards).
+        //
+        // So, subtract one physical pixel to ensure the pointer ends up inside.
+        let pixel = 1. / output.current_scale().fractional_scale();
+        let output_geo = self.niri.global_space.output_geometry(output).unwrap();
+        let mut rect = rect;
+        rect.loc += output_geo.loc.to_f64();
+        rect.size.w = f64::max(0., rect.size.w - pixel);
+        rect.size.h = f64::max(0., rect.size.h - pixel);
+
+        Point::from((
+            pos.x.clamp(rect.loc.x, rect.loc.x + rect.size.w),
+            pos.y.clamp(rect.loc.y, rect.loc.y + rect.size.h),
+        ))
     }
 
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
@@ -3500,6 +3558,8 @@ impl State {
                 new_pos = center(geom).to_f64();
             }
         }
+
+        new_pos = self.maybe_clamp_to_window_grabbing_mouse(new_pos);
 
         if let Some(output) = self.niri.screenshot_ui.selection_output() {
             let geom = self.niri.global_space.output_geometry(output).unwrap();
