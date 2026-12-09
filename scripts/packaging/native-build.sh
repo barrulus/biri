@@ -15,11 +15,6 @@ case "$format" in
         zypper --non-interactive install --no-recommends rpm-build python3 tar gzip curl ca-certificates xz shadow
         ;;
     arch) pacman -Syu --noconfirm --needed base-devel python curl ca-certificates xz ;;
-    void)
-        xbps-install -Syu xbps
-        xbps-install -yu
-        xbps-install -y python3 curl ca-certificates xz
-        ;;
     *) exit 1 ;;
 esac
 python3 /source/scripts/packaging/verify-source.py /input /build
@@ -81,33 +76,6 @@ case "$format" in
         runuser -u builder -- env CI_JOBS="${CI_JOBS:-2}" makepkg --noconfirm
         cp /build/arch/*.pkg.tar.zst /output/packages/
         cp /build/arch/PKGBUILD /build/SRCINFO /output/recipe/
-        ;;
-    void)
-        source /source/scripts/packaging/environment
-        export PATH="/usr/libexec/chroot-git:$PATH"
-        mkdir /buildroot
-        cd /buildroot
-        git init
-        git remote add origin https://github.com/void-linux/void-packages.git
-        git fetch --depth 1 origin "$VOID_PACKAGES_REV"
-        git checkout --detach FETCH_HEAD
-        ln -s / masterdir
-        xbps-uhelper arch > /.xbps_chroot_init
-        export XBPS_CHROOT_CMD=ethereal XBPS_ALLOW_CHROOT_BREAKOUT=yes
-        export XBPS_MAKEJOBS=${CI_JOBS:-2}
-        mkdir -p srcpkgs/biri
-        cp /build/biri-checkout/packaging/void/biri/template srcpkgs/biri/template
-        # Cache-only URL: a missing source archive must fail instead of fetching unrelated source.
-        void_version=$version.${snapshot%%.git*}
-        archive=biri-$void_version.tar.gz
-        sed -i -e "s/^version=.*/version=$void_version/" -e "s/CHECKOUT_SHA256/$checksum/" \
-            -e "s@^distfiles=.*@distfiles=\"https://invalid.invalid/local-checkout/$archive\"@" srcpkgs/biri/template
-        printf '\nwrksrc="biri-checkout"\n' >> srcpkgs/biri/template
-        mkdir -p "hostdir/sources/biri-$void_version"
-        cp /input/source.tar.gz "hostdir/sources/biri-$void_version/$archive"
-        ./xbps-src pkg biri
-        cp hostdir/binpkgs/*.xbps hostdir/binpkgs/*-repodata /output/packages/
-        cp srcpkgs/biri/template /output/recipe/
         ;;
 esac
 cp /input/source.json /output/source.json

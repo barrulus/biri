@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build one distribution package, then install it in a fresh container.
 set -euo pipefail
-format=${1:?usage: native.sh deb|rpm|arch|tumbleweed|void INPUT OUTPUT}
+format=${1:?usage: native.sh deb|rpm|arch|tumbleweed INPUT OUTPUT}
 input=$(realpath "${2:?}")
 output=${3:?}
 root=$(git rev-parse --show-toplevel)
@@ -12,7 +12,6 @@ case "$format" in
     rpm) build_image=$FEDORA_IMAGE; install_image=$FEDORA_IMAGE ;;
     arch) build_image=$ARCH_IMAGE; install_image=$ARCH_IMAGE ;;
     tumbleweed) build_image=$TUMBLEWEED_IMAGE; install_image=$TUMBLEWEED_IMAGE ;;
-    void) build_image=$VOID_BUILD_IMAGE; install_image=$VOID_IMAGE ;;
     *) echo 'Unknown package format' >&2; exit 1 ;;
 esac
 mkdir -p "$output"
@@ -23,10 +22,6 @@ docker run --rm --platform linux/amd64 \
     -v "$root:/source:ro" -v "$input:/input:ro" -v "$output:/output" \
     -e CI_JOBS="${CI_JOBS:-2}" "$build_image" bash /source/scripts/packaging/native-build.sh "$format"
 install_command=(bash /source/scripts/packaging/native-install.sh "$format")
-if [[ $format == void ]]; then
-    # The minimal runtime image has only /bin/sh; install the test driver's shell.
-    install_command=(sh -c 'xbps-install -Syu xbps && xbps-install -yu && xbps-install -y bash && exec bash /source/scripts/packaging/native-install.sh void')
-fi
 docker run --rm --platform linux/amd64 \
     -v "$root:/source:ro" -v "$output:/output:ro" \
     "$install_image" "${install_command[@]}"

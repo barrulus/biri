@@ -43,7 +43,7 @@ class ArtifactTests(unittest.TestCase):
         return directory
 
     def receipts(self):
-        for kind in [*downloads.ASSETS, 'void']:
+        for kind in downloads.ASSETS:
             root = self.root / f'package-{kind}'
             (root / 'packages').mkdir(parents=True)
             payload = root / 'packages/package'
@@ -85,7 +85,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_mixed_source_revisions_are_rejected(self):
         self.receipts()
-        path = self.root / 'package-void/verified.json'
+        path = self.root / 'package-deb/verified.json'
         receipt = json.loads(path.read_text())
         receipt['source']['commit'] = 'b' * 40
         path.write_text(json.dumps(receipt))
