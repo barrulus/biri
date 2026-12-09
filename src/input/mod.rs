@@ -23,7 +23,9 @@ use smithay::backend::input::{
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::desktop::{layer_map_for_output, Window};
 use smithay::input::dnd::DnDGrab;
-use smithay::input::keyboard::{keysyms, KeyboardSource, Keysym, Layout, ModifiersState};
+use smithay::input::keyboard::{
+    keysyms, FilterResult, KeyboardSource, Keysym, Layout, ModifiersState,
+};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, Focus, GestureHoldBeginEvent,
     GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
@@ -589,8 +591,6 @@ impl State {
             }
             block
         };
-        #[cfg(not(feature = "dbus"))]
-        let _ = consumed_by_a11y;
 
         // We can't use smithay's `input` here because we want to forward _and_ handle
         // events for modifier keys. This lets us do things like bind Control_L to an
@@ -602,6 +602,42 @@ impl State {
             event.key_code(),
             event.state(),
             |this, mods, keysym| {
+                // Start/stop compositor-side key repeat.
+                //
+                // We do it here inside the input_intercept() filter closure because by now
+                // input_intercept() had reconciled keys from different keyboard `source`s.
+                //
+                // Keys that are consumed_by_a11y don't make it to suppressed_keys,
+                // so we need to check for it explicitly.
+                //
+                // !pressed is not strictly needed but it's good to have just in case
+                // (it can only cancel an ongoing repeat).
+                if !*consumed_by_a11y || !pressed {
+                    // Past this point, a key press that doesn't make it to the client will end up
+                    // in suppressed_keys, so we can start the compositor-side key repeat helper.
+                    this.niri.key_repeat.key_event(
+                        &keyboard,
+                        event.key_code(),
+                        event.state(),
+                        time,
+                        |state, key_code, time| {
+                            if state.niri.suppressed_keys.contains(&key_code) {
+                                return;
+                            }
+
+                            let keyboard = state.niri.seat.get_keyboard().unwrap();
+                            let serial = SERIAL_COUNTER.next_serial();
+                            keyboard.input_repeat(
+                                state,
+                                key_code,
+                                serial,
+                                time,
+                                |_state, _mods, _keysym| FilterResult::<()>::Forward,
+                            );
+                        },
+                    );
+                }
+
                 let key_code = keysym.raw_code();
                 let modifiers = modifiers_from_state(*mods);
 
@@ -994,6 +1030,15 @@ impl State {
                 keyboard_config.repeat_rate.into(),
                 keyboard_config.repeat_delay.into(),
             );
+        }
+
+        if keyboard_config.repeat_rate != self.niri.current_keyboard.repeat_rate {
+            // A different device may disable repeat or use a different rate. Don't keep
+            // repeating with the previous device's settings.
+            if let Some(token) = self.niri.bind_repeat_timer.take() {
+                self.niri.event_loop.remove(token);
+            }
+            self.niri.key_repeat.stop();
         }
 
         self.niri.current_keyboard = keyboard_config;
@@ -2285,6 +2330,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitorRight => {
@@ -2294,6 +2342,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitorDown => {
@@ -2303,6 +2354,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitorUp => {
@@ -2312,6 +2366,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitorPrevious => {
@@ -2321,6 +2378,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitorNext => {
@@ -2330,6 +2390,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::FocusMonitor(output) => {
@@ -2339,6 +2402,9 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.niri.layer_shell_on_demand_focus = None;
+
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorLeft => {
@@ -2346,6 +2412,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_left() {
                     self.niri
@@ -2355,6 +2423,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorRight => {
@@ -2362,6 +2432,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_right() {
                     self.niri
@@ -2371,6 +2443,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorDown => {
@@ -2378,6 +2452,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_down() {
                     self.niri
@@ -2387,6 +2463,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorUp => {
@@ -2394,6 +2472,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_up() {
                     self.niri
@@ -2403,6 +2483,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorPrevious => {
@@ -2410,6 +2492,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_previous() {
                     self.niri
@@ -2419,6 +2503,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorNext => {
@@ -2426,6 +2512,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_next() {
                     self.niri
@@ -2435,6 +2523,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitor(output) => {
@@ -2451,6 +2541,8 @@ impl State {
                             self.move_cursor_to_output(&output);
                         }
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorById { id, output } => {
@@ -2477,6 +2569,9 @@ impl State {
                                 self.move_cursor_to_output(&output);
                             }
                         }
+
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 }
             }
@@ -2485,6 +2580,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_left() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2492,6 +2589,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorRight => {
@@ -2499,6 +2598,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_right() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2506,6 +2607,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorDown => {
@@ -2513,6 +2616,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_down() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2520,6 +2625,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorUp => {
@@ -2527,6 +2634,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_up() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2534,6 +2643,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorPrevious => {
@@ -2541,6 +2652,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_previous() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2548,6 +2661,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorNext => {
@@ -2555,6 +2670,8 @@ impl State {
                     if let Some(target_output) = self.niri.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.niri.screenshot_ui.move_to_output(target_output);
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 } else if let Some(output) = self.niri.output_next() {
                     self.niri.layout.move_column_to_output(&output, None, true);
@@ -2562,6 +2679,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitor(output) => {
@@ -2576,6 +2695,8 @@ impl State {
                             self.move_cursor_to_output(&output);
                         }
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::SetColumnWidth(change) => {
@@ -2646,6 +2767,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitorRight => {
@@ -2654,6 +2777,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitorDown => {
@@ -2662,6 +2787,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitorUp => {
@@ -2670,6 +2797,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitorPrevious => {
@@ -2678,6 +2807,8 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitorNext => {
@@ -2686,14 +2817,18 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    // FIXME: granular
+                    self.niri.queue_redraw_all();
                 }
             }
             Action::MoveWorkspaceToMonitor(new_output) => {
                 if let Some(new_output) = self.niri.output_by_name_match(&new_output).cloned() {
-                    if self.niri.layout.move_workspace_to_output(&new_output)
-                        && !self.maybe_warp_cursor_to_focus_centered()
-                    {
-                        self.move_cursor_to_output(&new_output);
+                    if self.niri.layout.move_workspace_to_output(&new_output) {
+                        if !self.maybe_warp_cursor_to_focus_centered() {
+                            self.move_cursor_to_output(&new_output);
+                        }
+                        // FIXME: granular
+                        self.niri.queue_redraw_all();
                     }
                 }
             }
@@ -2711,10 +2846,11 @@ impl State {
                             output,
                             &new_output,
                         ) {
-                            // Cursor warp already calls `queue_redraw_all`
                             if !self.maybe_warp_cursor_to_focus_centered() {
                                 self.move_cursor_to_output(&new_output);
                             }
+                            // FIXME: granular
+                            self.niri.queue_redraw_all();
                         }
                     }
                 }

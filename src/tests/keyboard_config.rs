@@ -1,5 +1,7 @@
 use niri_config::{Config, Xkb};
+use smithay::backend::input::{InputEvent, InputTime, KeyState, Keycode};
 
+use super::test_input_backend::{TestInputBackend, TestKeyboardKeyEvent};
 use super::Fixture;
 
 fn config(text: &str) -> Config {
@@ -169,4 +171,83 @@ fn virtual_keyboard_preserves_and_restores_named_physical_keymap() {
     assert_eq!(active_layout_name(f.niri_state()), "English (US)");
     assert!(f.niri().virtual_keyboard_keymap.is_none());
     assert!(num_lock(f.niri_state()));
+}
+
+fn repeating_keyboard() -> Fixture {
+    let mut initial = config("binds { A { toggle-overview; }; }");
+    initial.binds.0[0].action =
+        niri_config::BoundAction::Press(vec![niri_config::Action::TestAction]);
+    let mut f = Fixture::with_config(initial);
+    f.niri_state()
+        .process_input_event(InputEvent::<TestInputBackend>::Keyboard {
+            event: TestKeyboardKeyEvent {
+                time: InputTime::now(),
+                code: Keycode::new(38), // KEY_A + XKB offset
+                state: KeyState::Pressed,
+                count: 1,
+            },
+        });
+    assert!(f.niri().key_repeat.is_repeating());
+    assert!(f.niri().bind_repeat_timer.is_some());
+    assert_eq!(f.niri().test_action_count, 1);
+    f
+}
+
+#[test]
+fn switching_keyboard_repeat_rate_stops_ongoing_repeats() {
+    for rate in [0, 50, 25] {
+        let mut f = repeating_keyboard();
+        let mut keyboard = f.niri().current_keyboard.clone();
+        keyboard.repeat_rate = rate;
+        keyboard.xkb.layout = "gb".to_owned();
+        f.niri_state().switch_keyboard_config(keyboard);
+
+        let keep_repeating = rate == 25;
+        assert_eq!(f.niri().key_repeat.is_repeating(), keep_repeating);
+        assert_eq!(f.niri().bind_repeat_timer.is_some(), keep_repeating);
+        assert_eq!(
+            f.niri().seat.get_keyboard().unwrap().repeat_info().0,
+            i32::from(rate)
+        );
+    }
+}
+
+#[test]
+fn reloading_keyboard_repeat_rate_stops_ongoing_repeats() {
+    for rate in [0, 50, 25] {
+        let mut f = repeating_keyboard();
+        f.niri_state().reload_config(Ok(config(&format!(
+            "input {{ keyboard {{ repeat-rate {rate}; xkb {{ layout \"gb\"; }}; }}; }}"
+        ))));
+
+        let keep_repeating = rate == 25;
+        assert_eq!(f.niri().key_repeat.is_repeating(), keep_repeating);
+        assert_eq!(f.niri().bind_repeat_timer.is_some(), keep_repeating);
+    }
+}
+
+#[test]
+fn reloading_named_keyboard_compares_repeat_rate_with_active_device() {
+    let initial =
+        config("input { keyboard { repeat-rate 0; }; keyboard \"Ext\" { repeat-rate 25; }; }");
+    let ext = initial.input.keyboard_named("Ext");
+    let mut f = Fixture::with_config(initial);
+    let state = f.niri_state();
+    state.switch_keyboard_config(ext);
+    let keyboard = state.niri.seat.get_keyboard().unwrap();
+    state.niri.key_repeat.key_event(
+        &keyboard,
+        Keycode::new(38),
+        KeyState::Pressed,
+        InputTime::now(),
+        |_, _, _| {},
+    );
+    assert!(state.niri.key_repeat.is_repeating());
+
+    // Only the named block changes, but the reload restores the fallback's disabled repeat.
+    state.reload_config(Ok(config(
+        "input { keyboard { repeat-rate 0; }; keyboard \"Ext\" { repeat-rate 50; }; }",
+    )));
+    assert!(!state.niri.key_repeat.is_repeating());
+    assert_eq!(state.niri.current_keyboard.repeat_rate, 0);
 }
