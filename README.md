@@ -33,7 +33,6 @@ provides x86-64 packages built and installation-tested in CI:
 
 | Distribution | Download |
 | --- | --- |
-| Void Linux (glibc) | [XBPS package and repository index](https://github.com/barrulus/biri/releases/download/development/biri-void-glibc-x86_64.tar.gz) |
 | Debian 13 | [DEB](https://github.com/barrulus/biri/releases/download/development/biri-debian13-amd64.deb) |
 | Arch Linux | [Arch package](https://github.com/barrulus/biri/releases/download/development/biri-arch-x86_64.pkg.tar.zst) |
 | Fedora 44 | [Fedora RPM](https://github.com/barrulus/biri/releases/download/development/biri-fedora44-x86_64.rpm) |

@@ -24,7 +24,7 @@ def digest(path):
 
 
 def verify_packages(artifacts, identity):
-    for kind in [*ASSETS, 'void']:
+    for kind in ASSETS:
         root = artifacts / f'package-{kind}'
         receipt = json.loads((root / 'verified.json').read_text())
         if (receipt['source'] != identity or receipt['format'] != kind or receipt['clean_install'] is not True
@@ -46,19 +46,12 @@ def prepare(artifacts, source, output, commit, repository, run_id):
     verify_packages(artifacts, identity)
     selected = {name: only(artifacts / f'package-{kind}' / 'packages', pattern)
                 for kind, (pattern, name) in ASSETS.items()}
-    void = artifacts / 'package-void' / 'packages'
-    only(void, 'biri-[0-9]*.x86_64.xbps')
-    if not (void / 'x86_64-repodata').is_file():
-        raise ValueError('Void repository index is missing')
     debian = debian_source_files(artifacts / 'package-deb' / 'debian-source', identity)
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError('Downloads output must be empty')
     for name, path in selected.items():
         shutil.copyfile(path, output / name)
-    with tarfile.open(output / 'biri-void-glibc-x86_64.tar.gz', 'w:gz') as archive:
-        for path in sorted(void.iterdir()):
-            archive.add(path, arcname=f'biri-void/packages/{path.name}')
     with tarfile.open(output / 'biri-debian-source.tar.gz', 'w:gz') as archive:
         for path in debian:
             archive.add(path, arcname=f'biri-debian-source/{path.name}')
@@ -68,7 +61,7 @@ def prepare(artifacts, source, output, commit, repository, run_id):
     (output / 'release-notes.md').write_text(
         f'Built from [{commit[:12]}](https://github.com/{repository}/commit/{commit}).\n\n'
         f'[Build and installation checks](https://github.com/{repository}/actions/runs/{run_id}).\n\n'
-        'Development snapshots for Void glibc, Debian 13, Arch Linux, Fedora 44, and openSUSE Tumbleweed '
+        'Development snapshots for Debian 13, Arch Linux, Fedora 44, and openSUSE Tumbleweed '
         '(x86-64). These unsigned packages replace niri and retain its commands and configuration paths. '
         'They are not official distribution packages or stable releases.\n\n'
         f'[Installation instructions](https://github.com/{repository}/blob/{commit}/packaging/README.md). '

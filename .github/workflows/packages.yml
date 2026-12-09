@@ -55,8 +55,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - format: void
-            distro: Void glibc
           - format: deb
             distro: Debian 13
           - format: arch

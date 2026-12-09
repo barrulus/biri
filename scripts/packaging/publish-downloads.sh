@@ -11,7 +11,7 @@ import json, sys
 assert json.load(open(sys.argv[1]))['commit'] == sys.argv[2]
 PY
 files=(biri-debian13-amd64.deb biri-fedora44-x86_64.rpm biri-arch-x86_64.pkg.tar.zst
-       biri-tumbleweed-x86_64.rpm biri-void-glibc-x86_64.tar.gz
+       biri-tumbleweed-x86_64.rpm
        biri-debian-source.tar.gz biri-source.tar.gz source.json SHA256SUMS)
 for file in "${files[@]}"; do test -s "$assets/$file"; done
 test -s "$assets/release-notes.md"
