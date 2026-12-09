@@ -12,6 +12,7 @@ mod floating;
 mod fullscreen;
 mod keyboard_config;
 mod layer_shell;
+mod pointer_warping;
 mod remove_output;
 mod shaders;
 mod transactions;
