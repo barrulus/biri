@@ -100,6 +100,8 @@ pub struct Tty {
     update_output_config_on_resume: bool,
     // Whether the debug tinting is enabled.
     debug_tint: bool,
+    // Whether the hardware grayscale colour matrix (CRTC CTM) is on for every output.
+    hardware_grayscale: bool,
     ipc_outputs: Arc<Mutex<IpcOutputMap>>,
     // Virtual outputs that we manage and mirror to IPC, indexed by output name.
     virtual_outputs: VirtualOutputs,
@@ -408,6 +410,15 @@ pub struct SurfaceDmabufFeedback {
 struct GammaProps {
     crtc: crtc::Handle,
     mode: GammaMode,
+    /// The CRTC's CTM property, when the driver exposes one and gamma doesn't already use it.
+    ///
+    /// On i915 (DISPLAY_VER >= 5) the CTM runs in the pipe's colour-space converter, which sits
+    /// before the GAMMA_LUT for RGB outputs, so a grayscale matrix here composes with gamma-control
+    /// clients (night light): the image is made gray first, then warmed. It costs no GPU work.
+    grayscale_ctm: Option<property::Handle>,
+    /// Whether the grayscale matrix should be applied, and the blob currently set.
+    grayscale: bool,
+    grayscale_blob: Option<NonZeroU64>,
 }
 
 enum GammaMode {
@@ -539,6 +550,7 @@ impl Tty {
             dmabuf_global: None,
             update_output_config_on_resume: false,
             debug_tint: false,
+            hardware_grayscale: false,
             ipc_outputs: Arc::new(Mutex::new(HashMap::new())),
             virtual_outputs: VirtualOutputs {
                 counter: 0,
@@ -743,6 +755,9 @@ impl Tty {
                                 }
                             } else if let Err(err) = gamma_props.restore_gamma(&device.drm) {
                                 warn!("error restoring gamma: {err:?}");
+                            }
+                            if let Err(err) = gamma_props.apply_grayscale(&device.drm) {
+                                warn!("error restoring hardware grayscale: {err:?}");
                             }
                         }
                     }
@@ -1384,6 +1399,10 @@ impl Tty {
         if let Some(gamma_props) = &mut gamma_props {
             if let Err(err) = gamma_props.set_gamma(&device.drm, None) {
                 debug!("couldn't reset gamma: {err:?}");
+            }
+            // Also resets a CTM left behind by a previous session when grayscale is off.
+            if let Err(err) = gamma_props.set_grayscale(&device.drm, self.hardware_grayscale) {
+                debug!("couldn't set hardware grayscale: {err:?}");
             }
         }
 
@@ -2219,6 +2238,34 @@ impl Tty {
         gamma_props.set_gamma(&device.drm, ramp)
     }
 
+    pub fn hardware_grayscale(&self) -> bool {
+        self.hardware_grayscale
+    }
+
+    /// Turns the hardware grayscale colour matrix on or off on every output.
+    pub fn set_hardware_grayscale(&mut self, on: bool) {
+        self.hardware_grayscale = on;
+
+        // Cannot change properties while the device is inactive; resume reapplies the state.
+        let active = self.session.is_active();
+        for device in self.devices.values_mut() {
+            for surface in device.surfaces.values_mut() {
+                let Some(gamma_props) = &mut surface.gamma_props else {
+                    continue;
+                };
+                gamma_props.grayscale = on;
+                if active {
+                    if let Err(err) = gamma_props.apply_grayscale(&device.drm) {
+                        warn!(
+                            "error setting hardware grayscale on {:?}: {err:?}",
+                            surface.name.connector
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn refresh_ipc_outputs(&self, niri: &mut Niri) {
         let _span = tracy_client::span!("Tty::refresh_ipc_outputs");
 
@@ -3039,7 +3086,82 @@ impl GammaProps {
             }
         };
 
-        Ok(Self { crtc, mode })
+        let grayscale_ctm = if matches!(mode, GammaMode::Ctm { .. }) {
+            None
+        } else {
+            ctm
+        };
+
+        Ok(Self {
+            crtc,
+            mode,
+            grayscale_ctm,
+            grayscale: false,
+            grayscale_blob: None,
+        })
+    }
+
+    /// Turns the hardware grayscale matrix on or off.
+    fn set_grayscale(&mut self, device: &DrmDevice, on: bool) -> anyhow::Result<()> {
+        self.grayscale = on;
+        self.apply_grayscale(device)
+    }
+
+    /// (Re)applies the current grayscale state to the CRTC CTM property.
+    fn apply_grayscale(&mut self, device: &DrmDevice) -> anyhow::Result<()> {
+        let _span = tracy_client::span!("GammaProps::apply_grayscale");
+
+        let Some(prop) = self.grayscale_ctm else {
+            if self.grayscale {
+                anyhow::bail!("hardware grayscale is not supported on this output (no usable CTM)");
+            }
+            return Ok(());
+        };
+
+        let blob = if self.grayscale {
+            #[allow(non_camel_case_types)]
+            #[repr(C)]
+            #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+            pub struct drm_color_ctm {
+                pub matrix: [u64; 9],
+            }
+
+            /// S31.32 sign-magnitude, for the non-negative coefficients used here.
+            fn s31_32(value: f64) -> u64 {
+                (value * (1u64 << 32) as f64) as u64
+            }
+
+            // Same luma weights as the `grayscale` shader preset, so both paths match.
+            let (r, g, b) = (s31_32(0.299), s31_32(0.587), s31_32(0.114));
+            let mut data = drm_color_ctm {
+                matrix: [r, g, b, r, g, b, r, g, b],
+            };
+            let blob = drm_ffi::mode::create_property_blob(device.as_fd(), bytes_of_mut(&mut data))
+                .context("error creating CTM blob")?;
+            NonZeroU64::new(u64::from(blob.blob_id))
+        } else {
+            None
+        };
+
+        let value = blob.map(NonZeroU64::get).unwrap_or(0);
+        device
+            .set_property(self.crtc, prop, property::Value::Blob(value).into())
+            .context("error setting CTM")
+            .inspect_err(|_| {
+                if value != 0 {
+                    if let Err(err) = device.destroy_property_blob(value) {
+                        warn!("error destroying CTM blob: {err:?}");
+                    }
+                }
+            })?;
+
+        if let Some(old) = mem::replace(&mut self.grayscale_blob, blob) {
+            if let Err(err) = device.destroy_property_blob(old.get()) {
+                warn!("error destroying previous CTM blob: {err:?}");
+            }
+        }
+
+        Ok(())
     }
 
     fn gamma_size(&self) -> u32 {

@@ -1187,6 +1187,14 @@ impl State {
                 self.backend.toggle_debug_tint();
                 self.niri.queue_redraw_all();
             }
+            Action::ToggleHardwareGrayscale => {
+                if let crate::backend::Backend::Tty(tty) = &mut self.backend {
+                    let on = !tty.hardware_grayscale();
+                    tty.set_hardware_grayscale(on);
+                } else {
+                    warn!("toggle-hardware-grayscale: only supported on the tty backend");
+                }
+            }
             Action::DebugToggleOpaqueRegions => {
                 self.niri.debug_draw_opaque_regions = !self.niri.debug_draw_opaque_regions;
                 self.niri.queue_redraw_all();

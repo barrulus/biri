@@ -1118,6 +1118,11 @@ pub enum Action {
     },
     /// Toggle a debug tint on windows.
     ToggleDebugTint {},
+    /// Toggle grayscale on every output through the display hardware's colour matrix (CTM).
+    ///
+    /// Costs no GPU work, keeps direct scanout, and composes with gamma-control clients such
+    /// as night light. Only works on the tty backend with drivers exposing CTM.
+    ToggleHardwareGrayscale {},
     /// Toggle visualization of render element opaque regions.
     DebugToggleOpaqueRegions {},
     /// Toggle visualization of output damage.
