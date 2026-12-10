@@ -1,4 +1,5 @@
 use core::f64;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -175,6 +176,22 @@ pub struct Tile<W: LayoutElement> {
     /// Placement used when restoring a sticky window back to regular workspace layout.
     pub(super) sticky_restore_info: Option<StickyRestoreInfo<W::Id>>,
 
+    /// Stable render-element id for this tile's per-window shader.
+    ///
+    /// A fresh id every frame made the damage tracker treat the shaded window as a brand-new
+    /// element on every redraw, so every shaded window was recaptured and reshaded whenever
+    /// anything on the output changed (a video in another window, a blinking caret elsewhere).
+    window_shader_id: Id,
+
+    /// Commit counter for the per-window shader element, plus the program key it was last
+    /// rendered with. The counter is bumped when the key changes or the chain animates, which
+    /// forces a full redraw of the window rectangle; otherwise the element only redraws where
+    /// the damage tracker already found damage (e.g. the window's own content changing).
+    window_shader_commit: Cell<(
+        smithay::backend::renderer::utils::CommitCounter,
+        Option<u64>,
+    )>,
+
     /// The size that the window should assume when going floating.
     ///
     /// This is generally the last size the window had when it was floating. It can be unknown if
@@ -329,6 +346,8 @@ impl<W: LayoutElement> Tile<W> {
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), fullscreen_backdrop_color),
             restore_to_floating: false,
             sticky_restore_info: None,
+            window_shader_id: Id::new(),
+            window_shader_commit: Cell::new((Default::default(), None)),
             floating_window_size: None,
             floating_pos: None,
             floating_preset_width_idx: None,
@@ -1520,8 +1539,26 @@ impl<W: LayoutElement> Tile<W> {
                     let offscreens = (0..n_passes.saturating_sub(1))
                         .map(|_| Rc::new(OffscreenBuffer::default()))
                         .collect::<Vec<_>>();
+                    // A static single-pass chain is a per-pixel colour filter in practice, so a
+                    // partial redraw is exact: inside the damage the window was just redrawn
+                    // unshaded, and the final pass writes only inside the damage. Animated or
+                    // multi-pass chains (which may sample neighbours or time) keep the old
+                    // behaviour of reshading the whole window on every frame.
+                    let partial_ok = n_passes == 1
+                        && !niri_config::GlobalShaderCaps::scan_chain(&resolved.passes)
+                            .is_animating();
+                    let (mut commit, last_key) = self.window_shader_commit.get();
+                    if !partial_ok || last_key != Some(resolved.key) {
+                        commit.increment();
+                    }
+                    self.window_shader_commit.set((commit, Some(resolved.key)));
+                    let id = if partial_ok {
+                        self.window_shader_id.clone()
+                    } else {
+                        Id::new()
+                    };
                     let elem = ScopedShaderElement::new(
-                        Id::new(),
+                        id,
                         area,
                         self.scale as f32,
                         ctx.shader_time,      // niri_time: shared compositor origin
@@ -1532,7 +1569,8 @@ impl<W: LayoutElement> Tile<W> {
                         n_passes,
                         ScopedSource::Capture,
                         offscreens,
-                    );
+                    )
+                    .with_commit(commit);
                     push(elem.into());
                 }
             }

@@ -90,6 +90,15 @@ impl ScopedShaderElement {
     }
 }
 
+impl ScopedShaderElement {
+    /// Use a caller-tracked commit counter (together with a stable id) so the damage tracker
+    /// can skip redrawing this element when nothing under it changed.
+    pub fn with_commit(mut self, commit: CommitCounter) -> Self {
+        self.commit = commit;
+        self
+    }
+}
+
 impl Element for ScopedShaderElement {
     fn id(&self) -> &Id {
         &self.id

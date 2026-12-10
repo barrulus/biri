@@ -517,7 +517,8 @@ Window shaders animate: `niri_time` is the compositor's shared shader clock (sec
 Redraw scheduling is automatic — there is no per-window `redraw` setting:
 
 - A window shader whose source references `niri_time` keeps the output redrawing every frame while that window is on screen, exactly like an animated `global-shader` (with the same continuous-GPU-load cost).
-- A shader that doesn't reference `niri_time` imposes no continuous-redraw cost; it re-runs when the window's own content is damaged.
+- A single-pass shader that doesn't reference `niri_time` (or the feedback samplers) imposes no continuous-redraw cost and re-runs only where the screen under the window is damaged: a static shaded window stays untouched while something else on the output (a video in another window) keeps redrawing. Such a shader is treated as a per-pixel filter; if it samples neighbouring texels, put it in a multi-pass chain.
+- A multi-pass chain without `niri_time` also has no continuous-redraw cost, but reshades the whole window on every frame the output redraws, since its passes may sample anywhere in the window.
 - Only **visible** animating windows force redraws. A shaded window on an inactive workspace, or scrolled off the viewport, does not keep the GPU busy. While the overview is open, all windows on the output are treated as visible, since the overview shows several workspaces at once.
 
 Use [`shader-animation-max-fps`](#shader-animation-max-fps) to cap the rate of shader-driven redraws.
