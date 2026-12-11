@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -87,6 +88,54 @@ impl ScopedShaderElement {
             source,
             offscreens,
         }
+    }
+}
+
+/// Identity of one owner's (e.g. a tile's) scoped shader element across frames.
+///
+/// The damage tracker only redraws an element where it finds damage. With a stable id and an
+/// unchanged commit, the shader element is redrawn just inside damage coming from elements
+/// below it, which is exact only for per-pixel filters. For any other shader every frame gets a
+/// fresh id, so the tracker damages and reshades the whole element.
+#[derive(Debug)]
+pub struct ScopedShaderIdentity {
+    id: Id,
+    state: Cell<(CommitCounter, Option<u64>)>,
+}
+
+impl Default for ScopedShaderIdentity {
+    fn default() -> Self {
+        Self {
+            id: Id::new(),
+            state: Cell::new((CommitCounter::default(), None)),
+        }
+    }
+}
+
+impl ScopedShaderIdentity {
+    /// Id and commit for this frame's element running program `key`. `partial_redraw` must only
+    /// be true for shaders that are per-pixel, single-pass and static.
+    pub fn next(&self, key: u64, partial_redraw: bool) -> (Id, CommitCounter) {
+        let (mut commit, last_key) = self.state.get();
+        if !partial_redraw || last_key != Some(key) {
+            commit.increment();
+        }
+        self.state.set((commit, Some(key)));
+        let id = if partial_redraw {
+            self.id.clone()
+        } else {
+            Id::new()
+        };
+        (id, commit)
+    }
+}
+
+impl ScopedShaderElement {
+    /// Use a caller-tracked commit counter (together with a stable id) so the damage tracker
+    /// can skip redrawing this element when nothing under it changed.
+    pub fn with_commit(mut self, commit: CommitCounter) -> Self {
+        self.commit = commit;
+        self
     }
 }
 

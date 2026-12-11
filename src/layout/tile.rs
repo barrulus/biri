@@ -5,7 +5,7 @@ use std::time::Duration;
 use niri_config::utils::MergeWith as _;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
-use smithay::backend::renderer::element::{Element, Id, Kind};
+use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
@@ -26,7 +26,9 @@ use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::resize::ResizeRenderElement;
-use crate::render_helpers::scoped_shader_element::{ScopedShaderElement, ScopedSource};
+use crate::render_helpers::scoped_shader_element::{
+    ScopedShaderElement, ScopedShaderIdentity, ScopedSource,
+};
 use crate::render_helpers::shaders::{ProgramType, Shaders};
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::snapshot::RenderSnapshot;
@@ -174,6 +176,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// Placement used when restoring a sticky window back to regular workspace layout.
     pub(super) sticky_restore_info: Option<StickyRestoreInfo<W::Id>>,
+
+    /// Id and commit counter of this tile's per-window shader element across frames.
+    window_shader_identity: ScopedShaderIdentity,
 
     /// The size that the window should assume when going floating.
     ///
@@ -329,6 +334,7 @@ impl<W: LayoutElement> Tile<W> {
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), fullscreen_backdrop_color),
             restore_to_floating: false,
             sticky_restore_info: None,
+            window_shader_identity: ScopedShaderIdentity::default(),
             floating_window_size: None,
             floating_pos: None,
             floating_preset_width_idx: None,
@@ -1520,8 +1526,16 @@ impl<W: LayoutElement> Tile<W> {
                     let offscreens = (0..n_passes.saturating_sub(1))
                         .map(|_| Rc::new(OffscreenBuffer::default()))
                         .collect::<Vec<_>>();
+                    // A shader declared per-pixel (and single-pass, static) can be redrawn only
+                    // inside the damage: there the window was just redrawn unshaded, and the
+                    // final pass writes only inside the damage. Any other shader may sample
+                    // neighbouring or previous-frame texels, so it keeps a fresh id and is
+                    // reshaded over the whole window on every frame.
+                    let (id, commit) = self
+                        .window_shader_identity
+                        .next(resolved.key, resolved.allows_partial_redraw());
                     let elem = ScopedShaderElement::new(
-                        Id::new(),
+                        id,
                         area,
                         self.scale as f32,
                         ctx.shader_time,      // niri_time: shared compositor origin
@@ -1532,7 +1546,8 @@ impl<W: LayoutElement> Tile<W> {
                         n_passes,
                         ScopedSource::Capture,
                         offscreens,
-                    );
+                    )
+                    .with_commit(commit);
                     push(elem.into());
                 }
             }

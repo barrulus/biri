@@ -2,6 +2,7 @@
 //! `toggle-window-shader` / `cycle-window-shader` actions.
 
 use crate::global_shader::GlobalShaderPassPart;
+use crate::utils::Flag;
 
 /// One `window-shaders` block; presets from all blocks accumulate in config order.
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
@@ -23,9 +24,16 @@ pub struct WindowShaderPreset {
     pub mode: Option<String>,
     #[knuffel(children(name = "pass"))]
     pub passes: Vec<GlobalShaderPassPart>,
+    /// See `ShaderRule::per_pixel`.
+    #[knuffel(child)]
+    pub per_pixel: Option<Flag>,
 }
 
 impl WindowShaderPreset {
+    pub fn is_per_pixel(&self) -> bool {
+        self.per_pixel.is_some_and(|f| f.0)
+    }
+
     pub fn pass_sources(&self, expand: impl Fn(&str) -> Option<String>) -> Vec<(String, bool)> {
         let mode = self.mode.as_deref().unwrap_or("niri");
         crate::region_shader::resolve_scoped_pass_sources(
@@ -99,5 +107,45 @@ mod tests {
             .map(|p| p.name.as_str())
             .collect();
         assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn per_pixel_flag_parses_and_defaults_off() {
+        let config = Config::parse_mem(
+            r##"
+            window-shaders {
+                preset "gray" {
+                    per-pixel
+                    source "vec4 global_color(vec3 c){ return tex2D_screen(c.xy); }"
+                }
+                preset "blur" {
+                    source "vec4 global_color(vec3 c){ return tex2D_screen(c.xy); }"
+                }
+                preset "off" {
+                    per-pixel false
+                    source "vec4 global_color(vec3 c){ return tex2D_screen(c.xy); }"
+                }
+            }
+            window-rule {
+                shader {
+                    per-pixel
+                    source "vec4 global_color(vec3 c){ return tex2D_screen(c.xy); }"
+                }
+            }
+            "##,
+        )
+        .unwrap();
+
+        let flags: Vec<_> = config
+            .window_shaders
+            .iter()
+            .map(|p| p.is_per_pixel())
+            .collect();
+        assert_eq!(flags, [true, false, false]);
+        assert!(config.window_rules[0]
+            .shader
+            .as_ref()
+            .unwrap()
+            .is_per_pixel());
     }
 }
