@@ -495,6 +495,7 @@ The `shader {}` child accepts the same source fields as `region-shader`:
 | `path` | string | — | Path to a `.frag` file. Mutually exclusive with `source`. |
 | `mode` | string | `"niri"` | API flavour: `"niri"` or `"hyprland"`. |
 | `pass` | block (repeatable) | — | Multi-pass chain — same syntax as `global-shader`. When any `pass` blocks are present, the top-level `source`/`path` are ignored. See [Multi-pass chains](#multi-pass-chains-pass). |
+| `per-pixel` | flag | off | Declares a static single-pass shader a per-pixel colour filter, so it is redrawn only inside damage. See [Animation](#animation). Also accepted in `window-shaders` presets. |
 
 #### Shader contract
 
@@ -517,8 +518,8 @@ Window shaders animate: `niri_time` is the compositor's shared shader clock (sec
 Redraw scheduling is automatic — there is no per-window `redraw` setting:
 
 - A window shader whose source references `niri_time` keeps the output redrawing every frame while that window is on screen, exactly like an animated `global-shader` (with the same continuous-GPU-load cost).
-- A single-pass shader that doesn't reference `niri_time` (or the feedback samplers) imposes no continuous-redraw cost and re-runs only where the screen under the window is damaged: a static shaded window stays untouched while something else on the output (a video in another window) keeps redrawing. Such a shader is treated as a per-pixel filter; if it samples neighbouring texels, put it in a multi-pass chain.
-- A multi-pass chain without `niri_time` also has no continuous-redraw cost, but reshades the whole window on every frame the output redraws, since its passes may sample anywhere in the window.
+- A shader that doesn't reference `niri_time` (or the feedback samplers) imposes no continuous-redraw cost. Whenever the output redraws, it reshades the whole window, since it may sample any texel of it.
+- A static single-pass shader that is a **per-pixel** colour filter (each output pixel depends only on the input pixel at the same position, such as grayscale, invert or a tint) can declare `per-pixel`. It is then redrawn only where the screen under the window is damaged, so a shaded window stays untouched while something else on the output (a video in another window) keeps redrawing. Do not declare it for shaders that sample neighbouring texels, such as blurs, sharpening or `adaptive-text`: their output would go stale around changed areas.
 - Only **visible** animating windows force redraws. A shaded window on an inactive workspace, or scrolled off the viewport, does not keep the GPU busy. While the overview is open, all windows on the output are treated as visible, since the overview shows several workspaces at once.
 
 Use [`shader-animation-max-fps`](#shader-animation-max-fps) to cap the rate of shader-driven redraws.
@@ -538,6 +539,7 @@ Use [`shader-animation-max-fps`](#shader-animation-max-fps) to cap the rate of s
 window-rule {
     match app-id="Alacritty"
     shader {
+        per-pixel
         source "vec4 global_color(vec3 c){ vec3 s=tex2D_screen(c.xy).rgb; float g=dot(s,vec3(0.299,0.587,0.114)); return vec4(vec3(g),1.0); }"
     }
 }

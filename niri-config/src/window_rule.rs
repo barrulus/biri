@@ -7,7 +7,7 @@ use crate::appearance::{
 };
 use crate::global_shader::GlobalShaderPassPart;
 use crate::layout::DefaultPresetSize;
-use crate::utils::{MergeWith, RegexEq};
+use crate::utils::{Flag, MergeWith, RegexEq};
 use crate::FloatOrInt;
 
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
@@ -20,9 +20,18 @@ pub struct ShaderRule {
     pub mode: Option<String>,
     #[knuffel(children(name = "pass"))]
     pub passes: Vec<GlobalShaderPassPart>,
+    /// Declares the shader a per-pixel colour filter (each output pixel reads only the input
+    /// pixel at the same position), which lets a static single-pass shader redraw only the
+    /// damaged part of the window. Off by default: arbitrary shaders may sample neighbours.
+    #[knuffel(child)]
+    pub per_pixel: Option<Flag>,
 }
 
 impl ShaderRule {
+    pub fn is_per_pixel(&self) -> bool {
+        self.per_pixel.is_some_and(|f| f.0)
+    }
+
     pub fn pass_sources(&self, expand: impl Fn(&str) -> Option<String>) -> Vec<(String, bool)> {
         let mode = self.mode.as_deref().unwrap_or("niri");
         crate::region_shader::resolve_scoped_pass_sources(

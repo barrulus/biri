@@ -36,6 +36,19 @@ pub struct ResolvedShader {
     pub passes: Vec<(String, bool)>,
     /// Cache key into `Shaders.scoped` (== `shaders::scoped_key(&passes)`).
     pub key: u64,
+    /// The config declared this shader a per-pixel filter (`per-pixel`).
+    pub per_pixel: bool,
+}
+
+impl ResolvedShader {
+    /// Whether the shader can be redrawn only inside the damage instead of over the whole
+    /// window: it must be declared per-pixel, single-pass and static (no time or feedback).
+    /// Anything else may read neighbouring or previous-frame texels, so it is reshaded whole.
+    pub fn allows_partial_redraw(&self) -> bool {
+        self.per_pixel
+            && self.passes.len() == 1
+            && !niri_config::GlobalShaderCaps::scan_chain(&self.passes).is_animating()
+    }
 }
 
 /// Runtime per-window shader override, driven by the `toggle-window-shader` /
@@ -80,7 +93,11 @@ pub fn resolve_window_shader_preset(
         return None;
     }
     let key = crate::render_helpers::shaders::scoped_key(&passes);
-    Some(ResolvedShader { passes, key })
+    Some(ResolvedShader {
+        passes,
+        key,
+        per_pixel: preset.is_per_pixel(),
+    })
 }
 
 /// Rules fully resolved for a window.
@@ -418,7 +435,11 @@ impl ResolvedWindowRules {
                         None
                     } else {
                         let key = crate::render_helpers::shaders::scoped_key(&passes);
-                        Some(ResolvedShader { passes, key })
+                        Some(ResolvedShader {
+                            passes,
+                            key,
+                            per_pixel: shader_rule.is_per_pixel(),
+                        })
                     };
                 }
             }
