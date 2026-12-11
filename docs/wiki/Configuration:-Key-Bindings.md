@@ -592,6 +592,19 @@ binds {
 }
 ```
 
+#### `toggle-hardware-grayscale`
+
+Toggle grayscale on every output through the display hardware's colour transformation matrix (the CRTC `CTM` property), instead of a shader.
+It costs no GPU work and keeps direct scanout, so it suits always-on use and video.
+Gamma-control clients (night light tools such as wlsunset or wl-gammarelay-rs) keep working; on drivers that apply the CTM before the gamma LUT (e.g. Intel), the image is made gray first and then tinted.
+Only available on the tty backend with drivers that expose `CTM`; the state persists across VT switches and applies to outputs connected later.
+
+```kdl
+binds {
+    Mod+Ctrl+Shift+G { toggle-hardware-grayscale; }
+}
+```
+
 #### `cycle-output-shader`
 
 Cycle an output's shader through the presets defined in the top-level `output-shaders {}` block: default (the `output { shader {} }` shader, or none) → first preset → … → last preset → back to default.
