@@ -413,12 +413,12 @@ struct GammaProps {
     /// The CRTC's CTM property, when the driver exposes one and gamma doesn't already use it.
     ///
     /// On i915 (DISPLAY_VER >= 5) the CTM runs in the pipe's colour-space converter, which sits
-    /// before the GAMMA_LUT for RGB outputs, so a grayscale matrix here composes with gamma-control
-    /// clients (night light): the image is made gray first, then warmed. It costs no GPU work.
+    /// before the GAMMA_LUT for RGB outputs, so a grayscale matrix here composes with
+    /// gamma-control clients (night light): the image is made gray first, then warmed. It costs no
+    /// GPU work.
     grayscale_ctm: Option<property::Handle>,
-    /// Whether the grayscale matrix should be applied, and the blob currently set.
+    /// Whether the grayscale matrix should be applied.
     grayscale: bool,
-    grayscale_blob: Option<NonZeroU64>,
 }
 
 enum GammaMode {
@@ -3097,7 +3097,6 @@ impl GammaProps {
             mode,
             grayscale_ctm,
             grayscale: false,
-            grayscale_blob: None,
         })
     }
 
@@ -3155,9 +3154,12 @@ impl GammaProps {
                 }
             })?;
 
-        if let Some(old) = mem::replace(&mut self.grayscale_blob, blob) {
-            if let Err(err) = device.destroy_property_blob(old.get()) {
-                warn!("error destroying previous CTM blob: {err:?}");
+        // The CRTC state holds its own reference to the blob while it is set, so drop ours right
+        // away: nothing is left to release when the output goes away, and the next update or
+        // resume creates a fresh blob anyway.
+        if value != 0 {
+            if let Err(err) = device.destroy_property_blob(value) {
+                warn!("error releasing CTM blob: {err:?}");
             }
         }
 
