@@ -1302,7 +1302,7 @@ impl<W: LayoutElement> Layout<W> {
                     }
                 }
                 let output = mon.output.clone();
-                if is_floating && activate != ActivateWindow::No {
+                if (is_floating || is_sticky) && activate != ActivateWindow::No {
                     self.reconcile_floating_hidden();
                 }
                 Some(output)
@@ -3622,8 +3622,13 @@ impl<W: LayoutElement> Layout<W> {
         if let MonitorSet::Normal { monitors, .. } = &self.monitor_set {
             for mon in monitors {
                 assert_eq!(
-                    mon.floating_hidden, self.floating_hidden,
+                    mon.floating_hidden(),
+                    self.floating_hidden,
                     "monitor floating_hidden must be synchronized with layout"
+                );
+                assert!(
+                    !(self.floating_hidden && mon.sticky_is_active()),
+                    "sticky windows cannot be focused while floating windows are hidden"
                 );
             }
         }
@@ -4781,6 +4786,7 @@ impl<W: LayoutElement> Layout<W> {
         if target_is_active {
             *active_monitor_idx = mon_idx;
         }
+        self.reconcile_floating_hidden();
     }
 
     pub fn set_window_floating(&mut self, window: Option<&W::Id>, floating: bool) {
@@ -4883,7 +4889,7 @@ impl<W: LayoutElement> Layout<W> {
 
         if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
             for mon in monitors {
-                mon.floating_hidden = floating_hidden;
+                mon.set_floating_hidden(floating_hidden);
             }
         }
 
@@ -4900,10 +4906,14 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Checks if any workspace has unhidden floating windows (such as from focusing them) and
-    /// carries over the change to the rest of the workspaces.
+    /// Checks if any workspace has unhidden floating windows or any monitor has focused its sticky
+    /// windows (such as from focusing them) and carries over the change everywhere.
     pub fn reconcile_floating_hidden(&mut self) {
-        if !self.floating_hidden || self.workspaces().all(|(_, _, ws)| ws.is_floating_hidden()) {
+        if !self.floating_hidden {
+            return;
+        }
+        let sticky_focused = self.monitors().any(|mon| mon.sticky_is_active());
+        if !sticky_focused && self.workspaces().all(|(_, _, ws)| ws.is_floating_hidden()) {
             return;
         }
 
@@ -5123,6 +5133,7 @@ impl<W: LayoutElement> Layout<W> {
                     if activate {
                         *active_monitor_idx = new_idx;
                     }
+                    self.reconcile_floating_hidden();
                     return;
                 }
             }
@@ -6181,6 +6192,7 @@ impl<W: LayoutElement> Layout<W> {
                         );
                     }
 
+                    self.reconcile_floating_hidden();
                     return;
                 }
 

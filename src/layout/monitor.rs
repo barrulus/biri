@@ -99,8 +99,9 @@ pub struct Monitor<W: LayoutElement> {
     overview_zoom_preset_idx: usize,
     /// Clock for driving animations.
     pub(super) clock: Clock,
-    /// Whether floating windows are hidden, as set by the layout. New workspaces start with it.
-    pub(super) floating_hidden: bool,
+    /// Whether floating windows are hidden, as set by the layout. New workspaces start with it,
+    /// and sticky windows are hidden along with them.
+    floating_hidden: bool,
     /// Configurable properties of the layout as received from the parent layout.
     pub(super) base_options: Rc<Options>,
     /// Configurable properties of the layout.
@@ -565,6 +566,24 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn sticky_is_active(&self) -> bool {
         self.active_space == ActiveSpace::Sticky
+    }
+
+    #[cfg(test)]
+    pub(super) fn floating_hidden(&self) -> bool {
+        self.floating_hidden
+    }
+
+    /// Sets the floating hidden flag. Hiding moves focus off the sticky windows.
+    pub(super) fn set_floating_hidden(&mut self, floating_hidden: bool) {
+        self.floating_hidden = floating_hidden;
+        if floating_hidden {
+            self.focus_workspace();
+        }
+    }
+
+    /// Whether there are sticky windows to show.
+    fn sticky_visible(&self) -> bool {
+        !self.floating_hidden && !self.sticky.is_empty()
     }
 
     pub fn focus_floating(&mut self) {
@@ -1789,15 +1808,17 @@ impl<W: LayoutElement> Monitor<W> {
             rect.intersection(output_rect).is_some()
         };
         let sticky_active = self.sticky.active_window().map(|win| win.id());
-        if self
-            .sticky
-            .tiles_with_render_positions()
-            .any(|(tile, pos)| {
-                let focused = focus_ring
-                    && self.active_space == ActiveSpace::Sticky
-                    && Some(tile.window().id()) == sticky_active;
-                tile.decorations_are_animating(focused) && intersects(tile, pos, Point::default())
-            })
+        if self.sticky_visible()
+            && self
+                .sticky
+                .tiles_with_render_positions()
+                .any(|(tile, pos)| {
+                    let focused = focus_ring
+                        && self.active_space == ActiveSpace::Sticky
+                        && Some(tile.window().id()) == sticky_active;
+                    tile.decorations_are_animating(focused)
+                        && intersects(tile, pos, Point::default())
+                })
         {
             return true;
         }
@@ -2515,7 +2536,11 @@ impl<W: LayoutElement> Monitor<W> {
             pos_within_output - geo.loc
         };
 
-        if let Some((win, hit)) = self.sticky.window_under(pos_within_workspace) {
+        if let Some((win, hit)) = self
+            .sticky_visible()
+            .then(|| self.sticky.window_under(pos_within_workspace))
+            .flatten()
+        {
             let hit = if in_overview {
                 hit.to_activate()
             } else {
@@ -2560,7 +2585,11 @@ impl<W: LayoutElement> Monitor<W> {
 
         // Sticky windows are baked into every panel above the workspace content, so hit-test
         // them first, mirroring `Self::window_under`.
-        if let Some((win, hit)) = self.sticky.window_under(pos_within_workspace) {
+        if let Some((win, hit)) = self
+            .sticky_visible()
+            .then(|| self.sticky.window_under(pos_within_workspace))
+            .flatten()
+        {
             return Some((win, hit.to_activate()));
         }
 
@@ -2575,7 +2604,11 @@ impl<W: LayoutElement> Monitor<W> {
 
         let (ws, geo) = self.workspace_under(pos_within_output)?;
         let pos_within_workspace = pos_within_output - geo.loc;
-        if let Some(edges) = self.sticky.resize_edges_under(pos_within_workspace) {
+        if let Some(edges) = self
+            .sticky_visible()
+            .then(|| self.sticky.resize_edges_under(pos_within_workspace))
+            .flatten()
+        {
             return Some(edges);
         }
         ws.resize_edges_under(pos_within_workspace)
@@ -2730,7 +2763,7 @@ impl<W: LayoutElement> Monitor<W> {
         // render them exactly once, fixed at the monitor origin, before any workspace content.
         // Monitor elements are pushed in top-to-bottom order, so pushing sticky first keeps it
         // above fullscreen/tiling windows and above workspace-switch transitions.
-        if !self.sticky.is_empty() {
+        if self.sticky_visible() {
             let sticky_crop_bounds =
                 if self.workspace_switch.is_some() || self.overview_progress.is_some() {
                     Rectangle::new(
@@ -3020,7 +3053,7 @@ impl<W: LayoutElement> Monitor<W> {
             // panel, above that workspace's content — mirroring the live path, where the
             // monitor-level sticky space renders once above all workspace content (which a
             // per-workspace bake cannot express any other way).
-            if !self.sticky.is_empty() {
+            if self.sticky_visible() {
                 let sticky_view_rect = Rectangle::from_size(self.view_size);
                 let sticky_focus_ring = focus_ring && self.active_space == ActiveSpace::Sticky;
                 self.sticky.render(
