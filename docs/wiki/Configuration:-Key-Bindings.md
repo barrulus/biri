@@ -789,3 +789,28 @@ binds {
 In biri, newly inserted workspaces stay in the visible region, before hidden workspaces.
 A reference past that region (including a hidden workspace) uses the last visible workspace.
 These actions do nothing when a sticky window is focused.
+
+#### `toggle-floating-windows`, `hide-floating-windows`, `unhide-floating-windows`
+
+<sup>Since: next release</sup>
+
+Quickly toggle the visibility of floating windows on or off.
+
+Useful for quickly "peeking" at a tiling window behind a floating window without having to close or move the floating window.
+If the floating layout is hidden and a new floating window appears, or if you switch focus to the floating layout, it will automatically unhide itself.
+
+Hiding applies to all workspaces at once.
+Unhiding raises and shows the floating windows without focusing them.
+
+```kdl
+binds {
+    // Press to hide or unhide.
+    Mod+X { toggle-floating-windows; }
+
+    // Or, hide while the key is pressed.
+    Mod+Z {
+        press { hide-floating-windows; }
+        release { unhide-floating-windows; }
+    }
+}
+```

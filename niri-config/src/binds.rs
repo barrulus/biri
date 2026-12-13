@@ -562,6 +562,9 @@ pub enum Action {
     FocusFloating,
     FocusTiling,
     SwitchFocusBetweenFloatingAndTiling,
+    ToggleFloatingWindows,
+    HideFloatingWindows,
+    UnhideFloatingWindows,
     #[knuffel(skip)]
     MoveFloatingWindowById {
         id: Option<u64>,
@@ -985,6 +988,9 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::SwitchFocusBetweenFloatingAndTiling {} => {
                 Self::SwitchFocusBetweenFloatingAndTiling
             }
+            niri_ipc::Action::ToggleFloatingWindows {} => Self::ToggleFloatingWindows,
+            niri_ipc::Action::HideFloatingWindows {} => Self::HideFloatingWindows,
+            niri_ipc::Action::UnhideFloatingWindows {} => Self::UnhideFloatingWindows,
             niri_ipc::Action::MoveFloatingWindow { id, x, y } => {
                 Self::MoveFloatingWindowById { id, x, y }
             }

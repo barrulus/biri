@@ -391,6 +391,8 @@ pub struct Layout<W: LayoutElement> {
     /// zoom back in) driven when a rotation is requested while the carousel
     /// hasn't reached the assembled band yet. `None` when idle.
     carousel_pullback: Option<Pullback>,
+    /// Whether floating windows are currently hidden.
+    floating_hidden: bool,
     /// Configurable properties of the layout.
     options: Rc<Options>,
 }
@@ -799,18 +801,25 @@ impl<W: LayoutElement> Layout<W> {
             carousel_rotation: 0.,
             carousel_rotation_anim: None,
             carousel_pullback: None,
+            floating_hidden: false,
             options: Rc::new(options),
         }
     }
 
     fn with_options_and_workspaces(clock: Clock, config: &Config, options: Options) -> Self {
         let opts = Rc::new(options);
+        let floating_hidden = false;
 
         let workspaces = config
             .workspaces
             .iter()
             .map(|ws| {
-                Workspace::new_with_config_no_outputs(Some(ws.clone()), clock.clone(), opts.clone())
+                Workspace::new_with_config_no_outputs(
+                    Some(ws.clone()),
+                    clock.clone(),
+                    opts.clone(),
+                    floating_hidden,
+                )
             })
             .collect();
 
@@ -827,6 +836,7 @@ impl<W: LayoutElement> Layout<W> {
             carousel_rotation: 0.,
             carousel_rotation_anim: None,
             carousel_pullback: None,
+            floating_hidden,
             options: opts,
         }
     }
@@ -981,6 +991,7 @@ impl<W: LayoutElement> Layout<W> {
                     workspaces,
                     ws_id_to_activate,
                     self.clock.clone(),
+                    self.floating_hidden,
                     self.options.clone(),
                     layout_config,
                     isolated,
@@ -1013,6 +1024,7 @@ impl<W: LayoutElement> Layout<W> {
                     workspaces,
                     ws_id_to_activate,
                     self.clock.clone(),
+                    self.floating_hidden,
                     self.options.clone(),
                     layout_config,
                     isolated,
@@ -1063,6 +1075,7 @@ impl<W: LayoutElement> Layout<W> {
                         workspaces.push(Workspace::new_no_outputs(
                             self.clock.clone(),
                             self.options.clone(),
+                            self.floating_hidden,
                         ));
                     }
 
@@ -1186,7 +1199,7 @@ impl<W: LayoutElement> Layout<W> {
         is_sticky: bool,
         activate: ActivateWindow,
         force_unhide_workspace: bool,
-    ) -> Option<&Output> {
+    ) -> Option<Output> {
         let scrolling_height = height.map(SizeChange::from);
         let id = window.id().clone();
 
@@ -1288,8 +1301,11 @@ impl<W: LayoutElement> Layout<W> {
                         ws.set_window_height(Some(&id), change);
                     }
                 }
-
-                Some(&mon.output)
+                let output = mon.output.clone();
+                if (is_floating || is_sticky) && activate != ActivateWindow::No {
+                    self.reconcile_floating_hidden();
+                }
+                Some(output)
             }
             MonitorSet::NoOutputs { workspaces } => {
                 let (ws_idx, target) = match target {
@@ -1298,6 +1314,7 @@ impl<W: LayoutElement> Layout<W> {
                             workspaces.push(Workspace::new_no_outputs(
                                 self.clock.clone(),
                                 self.options.clone(),
+                                self.floating_hidden,
                             ));
                         }
 
@@ -1328,6 +1345,7 @@ impl<W: LayoutElement> Layout<W> {
                                 workspaces.push(Workspace::new_no_outputs(
                                     self.clock.clone(),
                                     self.options.clone(),
+                                    self.floating_hidden,
                                 ));
                             }
 
@@ -1362,6 +1380,9 @@ impl<W: LayoutElement> Layout<W> {
                         ws.set_window_height(Some(&id), change);
                     }
                 }
+                if (is_floating || is_sticky) && activate != ActivateWindow::No {
+                    self.reconcile_floating_hidden();
+                }
 
                 None
             }
@@ -1373,6 +1394,29 @@ impl<W: LayoutElement> Layout<W> {
         window: &W::Id,
         transaction: Transaction,
     ) -> Option<RemovedTile<W>> {
+        let on_active_workspace = self
+            .active_workspace()
+            .is_some_and(|ws| ws.has_window(window));
+
+        let removed = self.take_window(window, transaction)?;
+
+        // Removing the last tiled window on the focused workspace hands focus to its floating
+        // windows, so they have to become visible.
+        if self.floating_hidden
+            && on_active_workspace
+            && !removed.is_floating
+            && self
+                .active_workspace()
+                .is_some_and(|ws| ws.scrolling().is_empty() && !ws.floating().is_empty())
+        {
+            self.set_floating_hidden(false);
+        }
+
+        Some(removed)
+    }
+
+    /// Removes the window from the layout without unhiding floating windows.
+    fn take_window(&mut self, window: &W::Id, transaction: Transaction) -> Option<RemovedTile<W>> {
         if let Some(state) = &self.interactive_move {
             match state {
                 InteractiveMoveState::Starting { window_id, .. } => {
@@ -1907,6 +1951,8 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
+        self.reconcile_floating_hidden();
+
         if monitor_changed {
             // Mirrors `focus_output`: cancel any in-flight pull-back (its
             // phase driver re-resolves the *active* monitor on every step,
@@ -1976,6 +2022,8 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+
+        self.reconcile_floating_hidden();
 
         if monitor_changed {
             // Mirrors `focus_output`: cancel any in-flight pull-back (its
@@ -3030,6 +3078,11 @@ impl<W: LayoutElement> Layout<W> {
             monitor
         };
         monitor.move_to_workspace(window, idx, activate, allow_hidden);
+        // Without an explicit window, the active one moves, and that one is never a hidden
+        // floating window.
+        if window.is_some() {
+            self.reconcile_floating_hidden();
+        }
     }
 
     /// Moves the focused window to a new workspace right below or above the reference workspace.
@@ -3565,6 +3618,27 @@ impl<W: LayoutElement> Layout<W> {
         use approx::assert_abs_diff_eq;
 
         let zoom = self.overview_zoom();
+
+        if let MonitorSet::Normal { monitors, .. } = &self.monitor_set {
+            for mon in monitors {
+                assert_eq!(
+                    mon.floating_hidden(),
+                    self.floating_hidden,
+                    "monitor floating_hidden must be synchronized with layout"
+                );
+                assert!(
+                    !(self.floating_hidden && mon.sticky_is_active()),
+                    "sticky windows cannot be focused while floating windows are hidden"
+                );
+            }
+        }
+        for (_, _, ws) in self.workspaces() {
+            assert_eq!(
+                ws.is_floating_hidden(),
+                self.floating_hidden,
+                "a workspace must be NoAndHidden exactly while floating windows are hidden"
+            );
+        }
 
         let mut move_win_id = None;
         if let Some(state) = &self.interactive_move {
@@ -4197,6 +4271,7 @@ impl<W: LayoutElement> Layout<W> {
                     Some(ws_config.clone()),
                     clock,
                     options,
+                    self.floating_hidden,
                 );
                 if ws.hidden {
                     mon.insert_hidden_workspace(ws, 0);
@@ -4205,8 +4280,12 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
             MonitorSet::NoOutputs { workspaces } => {
-                let ws =
-                    Workspace::new_with_config_no_outputs(Some(ws_config.clone()), clock, options);
+                let ws = Workspace::new_with_config_no_outputs(
+                    Some(ws_config.clone()),
+                    clock,
+                    options,
+                    self.floating_hidden,
+                );
                 workspaces.insert(0, ws);
             }
         }
@@ -4517,6 +4596,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         workspace.toggle_window_floating(window);
+        self.reconcile_floating_hidden();
     }
 
     pub fn toggle_window_sticky(&mut self, window: Option<&W::Id>) {
@@ -4706,6 +4786,7 @@ impl<W: LayoutElement> Layout<W> {
         if target_is_active {
             *active_monitor_idx = mon_idx;
         }
+        self.reconcile_floating_hidden();
     }
 
     pub fn set_window_floating(&mut self, window: Option<&W::Id>, floating: bool) {
@@ -4747,9 +4828,17 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         workspace.set_window_floating(window, floating);
+        if floating {
+            self.reconcile_floating_hidden();
+        }
     }
 
     pub fn focus_floating(&mut self) {
+        // Unhide on every workspace even if the active one has no floating windows to focus.
+        if self.floating_hidden {
+            self.unhide_floating_windows();
+        }
+
         if let Some(monitor) = self.active_monitor() {
             monitor.focus_floating();
         } else if let Some(workspace) = self.active_workspace_mut() {
@@ -4771,6 +4860,64 @@ impl<W: LayoutElement> Layout<W> {
         } else if let Some(workspace) = self.active_workspace_mut() {
             workspace.switch_focus_floating_tiling();
         }
+        self.reconcile_floating_hidden();
+    }
+
+    pub fn hide_floating_windows(&mut self) {
+        if self.floating_hidden {
+            return;
+        }
+
+        self.set_floating_hidden(true);
+    }
+
+    /// Shows the floating windows on every workspace.
+    ///
+    /// On the active workspace they are also raised without
+    /// taking focus. This applies even if they weren't hidden.
+    pub fn unhide_floating_windows(&mut self) {
+        self.set_floating_hidden(false);
+
+        if let Some(ws) = self.active_workspace_mut() {
+            ws.raise_floating();
+        }
+    }
+
+    /// Sets the floating hidden flag on the layout, every monitor and every workspace.
+    fn set_floating_hidden(&mut self, floating_hidden: bool) {
+        self.floating_hidden = floating_hidden;
+
+        if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
+            for mon in monitors {
+                mon.set_floating_hidden(floating_hidden);
+            }
+        }
+
+        for ws in self.workspaces_mut() {
+            ws.set_floating_hidden(floating_hidden);
+        }
+    }
+
+    pub fn toggle_floating_windows(&mut self) {
+        if self.floating_hidden {
+            self.unhide_floating_windows();
+        } else {
+            self.hide_floating_windows();
+        }
+    }
+
+    /// Checks if any workspace has unhidden floating windows or any monitor has focused its sticky
+    /// windows (such as from focusing them) and carries over the change everywhere.
+    pub fn reconcile_floating_hidden(&mut self) {
+        if !self.floating_hidden {
+            return;
+        }
+        let sticky_focused = self.monitors().any(|mon| mon.sticky_is_active());
+        if !sticky_focused && self.workspaces().all(|(_, _, ws)| ws.is_floating_hidden()) {
+            return;
+        }
+
+        self.set_floating_hidden(false);
     }
 
     pub fn move_floating_window(
@@ -4986,6 +5133,7 @@ impl<W: LayoutElement> Layout<W> {
                     if activate {
                         *active_monitor_idx = new_idx;
                     }
+                    self.reconcile_floating_hidden();
                     return;
                 }
             }
@@ -5067,6 +5215,9 @@ impl<W: LayoutElement> Layout<W> {
             let mon = &mut monitors[mon_idx];
             if mon.workspace_switch.is_none() {
                 monitors[mon_idx].clean_up_workspaces();
+            }
+            if activate {
+                self.reconcile_floating_hidden();
             }
         }
     }
@@ -5208,11 +5359,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for ws in self.workspaces_mut() {
-            if ws.has_window(id) {
-                ws.set_fullscreen(id, is_fullscreen);
-                return;
-            }
+        let Some(ws) = self.workspaces_mut().find(|ws| ws.has_window(id)) else {
+            return;
+        };
+        ws.set_fullscreen(id, is_fullscreen);
+        if !is_fullscreen {
+            self.reconcile_floating_hidden();
         }
     }
 
@@ -5223,12 +5375,11 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for ws in self.workspaces_mut() {
-            if ws.has_window(id) {
-                ws.toggle_fullscreen(id);
-                return;
-            }
-        }
+        let Some(ws) = self.workspaces_mut().find(|ws| ws.has_window(id)) else {
+            return;
+        };
+        ws.toggle_fullscreen(id);
+        self.reconcile_floating_hidden();
     }
 
     pub fn set_windowed_fullscreen(&mut self, id: &W::Id, fullscreen: bool) {
@@ -5246,6 +5397,7 @@ impl<W: LayoutElement> Layout<W> {
                     break;
                 }
             }
+            self.reconcile_floating_hidden();
         }
 
         // This will switch is_pending_fullscreen() to false right away.
@@ -5266,6 +5418,7 @@ impl<W: LayoutElement> Layout<W> {
                     break;
                 }
             }
+            self.reconcile_floating_hidden();
         }
 
         // This will switch is_pending_fullscreen() to false right away.
@@ -5283,11 +5436,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for ws in self.workspaces_mut() {
-            if ws.has_window(id) {
-                ws.set_maximized(id, maximize);
-                return;
-            }
+        let Some(ws) = self.workspaces_mut().find(|ws| ws.has_window(id)) else {
+            return;
+        };
+        ws.set_maximized(id, maximize);
+        if !maximize {
+            self.reconcile_floating_hidden();
         }
     }
 
@@ -5298,12 +5452,11 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for ws in self.workspaces_mut() {
-            if ws.has_window(id) {
-                ws.toggle_maximized(id);
-                return;
-            }
-        }
+        let Some(ws) = self.workspaces_mut().find(|ws| ws.has_window(id)) else {
+            return;
+        };
+        ws.toggle_maximized(id);
+        self.reconcile_floating_hidden();
     }
 
     pub fn workspace_switch_gesture_begin(&mut self, output: &Output, is_touchpad: bool) {
@@ -5763,6 +5916,7 @@ impl<W: LayoutElement> Layout<W> {
                         ws.set_fullscreen(window, false);
                         ws.set_maximized(window, false);
                     }
+                    self.reconcile_floating_hidden();
                 }
 
                 let RemovedTile {
@@ -5771,7 +5925,7 @@ impl<W: LayoutElement> Layout<W> {
                     is_full_width,
                     is_floating,
                     is_sticky,
-                } = self.remove_window(window, Transaction::new()).unwrap();
+                } = self.take_window(window, Transaction::new()).unwrap();
 
                 tile.stop_move_animations();
                 tile.interactive_move_offset = Point::from((0., 0.));
@@ -6038,6 +6192,7 @@ impl<W: LayoutElement> Layout<W> {
                         );
                     }
 
+                    self.reconcile_floating_hidden();
                     return;
                 }
 
@@ -6200,12 +6355,16 @@ impl<W: LayoutElement> Layout<W> {
                 if !matches!(position, InsertPosition::Floating) {
                     tile.set_anim_y_between_workspaces();
                 }
+                if position == InsertPosition::Floating {
+                    self.reconcile_floating_hidden();
+                }
             }
             MonitorSet::NoOutputs { workspaces, .. } => {
                 if workspaces.is_empty() {
                     workspaces.push(Workspace::new_no_outputs(
                         self.clock.clone(),
                         self.options.clone(),
+                        self.floating_hidden,
                     ));
                 }
                 let ws = &mut workspaces[0];
@@ -6220,6 +6379,9 @@ impl<W: LayoutElement> Layout<W> {
                     move_.is_floating,
                     None,
                 );
+                if move_.is_floating {
+                    self.reconcile_floating_hidden();
+                }
             }
         }
     }
@@ -6866,6 +7028,7 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn refresh(&mut self, is_active: bool) {
         let _span = tracy_client::span!("Layout::refresh");
+        self.reconcile_floating_hidden();
 
         self.is_active = is_active;
 

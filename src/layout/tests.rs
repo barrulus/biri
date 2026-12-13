@@ -799,6 +799,9 @@ enum Op {
         #[proptest(strategy = "arbitrary_layout_part().prop_map(Box::new)")]
         layout_config: Box<niri_config::LayoutPart>,
     },
+    ToggleFloatingWindows,
+    HideFloatingWindows,
+    UnhideFloatingWindows,
 }
 
 impl Op {
@@ -1754,6 +1757,15 @@ impl Op {
                 };
 
                 layout.update_options(options);
+            }
+            Op::ToggleFloatingWindows => {
+                layout.toggle_floating_windows();
+            }
+            Op::HideFloatingWindows => {
+                layout.hide_floating_windows();
+            }
+            Op::UnhideFloatingWindows => {
+                layout.unhide_floating_windows();
             }
         }
     }
@@ -5157,6 +5169,332 @@ fn windows_on_other_workspaces_remain_activated() {
     let layout = check_ops(ops);
     let (_, win) = layout.windows().next().unwrap();
     assert!(win.0.pending_activated.get());
+}
+
+/// Two workspaces, each with one tiled and one floating window.
+fn hidden_floating_setup_ops() -> [Op; 7] {
+    [
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(1)
+            },
+        },
+        Op::FocusWorkspace(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(3)
+            },
+        },
+        Op::HideFloatingWindows,
+    ]
+}
+
+fn floating_visible_per_workspace(layout: &Layout<TestWindow>) -> Vec<bool> {
+    layout
+        .workspaces()
+        .filter(|(_, _, ws)| ws.has_windows())
+        .map(|(_, _, ws)| ws.is_floating_visible())
+        .collect()
+}
+
+fn focused_id(layout: &Layout<TestWindow>) -> Option<usize> {
+    layout.focus().map(|win| *win.id())
+}
+
+#[test]
+fn hide_floating_windows_applies_to_all_workspaces() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    assert_eq!(floating_visible_per_workspace(&layout), [false, false]);
+    assert_eq!(focused_id(&layout), Some(2));
+
+    check_ops_on_layout(&mut layout, [Op::FocusWorkspace(0)]);
+    assert_eq!(floating_visible_per_workspace(&layout), [false, false]);
+    assert_eq!(focused_id(&layout), Some(0));
+}
+
+#[test]
+fn unhide_floating_windows_does_not_take_focus() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::UnhideFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(2));
+
+    check_ops_on_layout(&mut layout, [Op::FocusWorkspace(0)]);
+    assert_eq!(focused_id(&layout), Some(0));
+}
+
+/// One tiled fullscreen window with focus, covering one floating window.
+fn floating_behind_fullscreen_ops() -> [Op; 7] {
+    [
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(1)
+            },
+        },
+        Op::FocusWindow(0),
+        Op::FullscreenWindow(0),
+        Op::Communicate(0),
+        // The fullscreen window only covers floating once the view stops moving.
+        Op::CompleteAnimations,
+    ]
+}
+
+#[test]
+fn unhide_raises_floating_above_fullscreen_without_focus() {
+    let mut layout = check_ops(floating_behind_fullscreen_ops());
+    assert_eq!(floating_visible_per_workspace(&layout), [false]);
+
+    check_ops_on_layout(&mut layout, [Op::UnhideFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true]);
+    assert_eq!(focused_id(&layout), Some(0));
+}
+
+#[test]
+fn unhide_after_hide_raises_floating_above_fullscreen() {
+    let mut layout = check_ops(floating_behind_fullscreen_ops());
+    check_ops_on_layout(&mut layout, [Op::HideFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [false]);
+
+    check_ops_on_layout(&mut layout, [Op::UnhideFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true]);
+    assert_eq!(focused_id(&layout), Some(0));
+}
+
+#[test]
+fn toggle_floating_windows_round_trips() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::ToggleFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(2));
+    check_ops_on_layout(&mut layout, [Op::ToggleFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [false, false]);
+}
+
+#[test]
+fn focusing_hidden_floating_window_unhides_on_all_workspaces() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::FocusWindow(1)]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(1));
+}
+
+#[test]
+fn switch_focus_to_hidden_floating_unhides() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::SwitchFocusFloatingTiling]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(3));
+}
+
+#[test]
+fn focus_floating_unhides_hidden_floating_windows() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::FocusFloating]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(3));
+}
+
+#[test]
+fn focus_floating_unhides_from_workspace_without_floating_windows() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::FocusWorkspace(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(4),
+            },
+            Op::FocusFloating,
+        ],
+    );
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true, true]);
+    assert_eq!(focused_id(&layout), Some(4));
+}
+
+#[test]
+fn adding_focused_floating_window_unhides() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(
+        &mut layout,
+        [Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(4)
+            },
+        }],
+    );
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(4));
+}
+
+#[test]
+fn closing_last_tiled_window_unhides_floating() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(&mut layout, [Op::CloseWindow(2)]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert_eq!(focused_id(&layout), Some(3));
+}
+
+#[test]
+fn new_workspaces_start_with_floating_hidden() {
+    let mut layout = check_ops(hidden_floating_setup_ops());
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddOutput(1),
+            Op::FocusOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(4),
+            },
+            Op::FocusOutput(0),
+        ],
+    );
+    assert!(floating_visible_per_workspace(&layout)
+        .iter()
+        .all(|visible| !visible));
+}
+
+/// A floating window on workspace 0, a tiled window on workspace 1 and a focused sticky window
+/// (3), with floating windows hidden.
+fn hidden_sticky_setup() -> Layout<TestWindow> {
+    let mut layout = check_ops([
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(1)
+            },
+        },
+        Op::FocusWorkspace(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::AddWindow {
+            params: TestWindowParams {
+                is_floating: true,
+                ..TestWindowParams::new(3)
+            },
+        },
+    ]);
+    layout.toggle_window_sticky(Some(&3));
+    layout.verify_invariants();
+    assert!(layout.is_sticky_window(&3));
+    assert_eq!(focused_id(&layout), Some(3));
+
+    check_ops_on_layout(&mut layout, [Op::HideFloatingWindows]);
+    layout
+}
+
+/// Whether the pointer over the sticky window (3) hits it.
+fn sticky_window_hit(layout: &Layout<TestWindow>) -> bool {
+    let mon = layout.active_monitor_ref().unwrap();
+    let (_, pos) = mon
+        .sticky
+        .tiles_with_render_positions()
+        .find(|(tile, _)| tile.window().id() == &3)
+        .unwrap();
+    mon.window_under(pos + Point::from((1., 1.)))
+        .is_some_and(|(win, _)| win.id() == &3)
+}
+
+fn sticky_focused(layout: &Layout<TestWindow>) -> bool {
+    layout.active_monitor_ref().unwrap().sticky_is_active()
+}
+
+#[test]
+fn hide_floating_windows_hides_sticky_windows() {
+    let layout = hidden_sticky_setup();
+    assert_eq!(floating_visible_per_workspace(&layout), [false, false]);
+    assert!(!sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(2));
+    assert!(!sticky_window_hit(&layout));
+}
+
+#[test]
+fn unhide_floating_windows_shows_sticky_without_focus() {
+    let mut layout = hidden_sticky_setup();
+    check_ops_on_layout(&mut layout, [Op::UnhideFloatingWindows]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert!(sticky_window_hit(&layout));
+    assert!(!sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(2));
+}
+
+#[test]
+fn focusing_hidden_sticky_window_unhides_on_all_workspaces() {
+    let mut layout = hidden_sticky_setup();
+    check_ops_on_layout(&mut layout, [Op::FocusWindow(3)]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert!(sticky_window_hit(&layout));
+    assert!(sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(3));
+}
+
+#[test]
+fn focus_floating_unhides_and_focuses_sticky_window() {
+    // The active workspace has no floating windows, so focus goes to the sticky window.
+    let mut layout = hidden_sticky_setup();
+    check_ops_on_layout(&mut layout, [Op::FocusFloating]);
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert!(sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(3));
+}
+
+#[test]
+fn adding_focused_sticky_window_unhides() {
+    let mut layout = hidden_sticky_setup();
+    layout.add_window(
+        TestWindow::new(TestWindowParams::new(4)),
+        AddWindowTarget::Auto,
+        None,
+        None,
+        false,
+        false,
+        true,
+        ActivateWindow::Yes,
+        false,
+    );
+    layout.verify_invariants();
+    assert_eq!(floating_visible_per_workspace(&layout), [true, true]);
+    assert!(sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(4));
+}
+
+#[test]
+fn adding_unfocused_sticky_window_stays_hidden() {
+    let mut layout = hidden_sticky_setup();
+    layout.add_window(
+        TestWindow::new(TestWindowParams::new(4)),
+        AddWindowTarget::Auto,
+        None,
+        None,
+        false,
+        false,
+        true,
+        ActivateWindow::No,
+        false,
+    );
+    layout.verify_invariants();
+    assert_eq!(floating_visible_per_workspace(&layout), [false, false]);
+    assert!(!sticky_focused(&layout));
+    assert_eq!(focused_id(&layout), Some(2));
 }
 
 #[test]
