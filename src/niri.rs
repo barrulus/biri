@@ -662,13 +662,12 @@ impl Drop for InRenderInnerGuard {
     }
 }
 
-/// Retained damage-gated offscreen render of one output's panel content (its overview + Background
-/// and Bottom layer-shell surfaces + workspace backgrounds, at whatever zoom the current host asks
-/// for), stored on that CONTENT output's own [`OutputState`].
+/// Retained damage-gated workspace content, including its windows,
+/// workspace background and output's wallpaper/layer-shell surfaces.
 ///
 /// # Publish-on-damage over ping-pong buffers: the ownership invariant
 ///
-/// The two backing [`OffscreenBuffer`]s live in [`OutputState::panel_offscreen`], OUTSIDE this
+/// The two backing [`OffscreenBuffer`]s live in [`WorkspacePanelSource::offscreen`], OUTSIDE this
 /// struct's `RefCell`, so the GPU render call is never made while a `panel_source` borrow is held
 /// (`OffscreenBuffer::render` takes `&self`). `OffscreenBuffer::render` recreates its texture
 /// whenever the previously-returned `GlesTexture` is not `is_unique_reference()` (a plain
@@ -706,7 +705,7 @@ impl Drop for InRenderInnerGuard {
 /// A host's retained [`PanelRenderElement`] may still hold a clone of the previously published
 /// texture until the host next redraws and `update()` swaps it (params differ via `generation`).
 /// If the host has NOT redrawn by the time a render targets that buffer again, the buffer is
-/// recreated (one full redraw) — sound, merely unoptimal; the Task 6 wiring should queue a host
+/// recreated (one full redraw) — sound, merely unoptimal; the publication path queues a host
 /// redraw whenever a source it displays publishes, so retained clones are refreshed promptly.
 ///
 /// The first-ever render and any buffer recreation (size growth, lost uniqueness, renderer
@@ -715,7 +714,7 @@ impl Drop for InRenderInnerGuard {
 /// `(source Id, generation)` and never on the per-buffer damage-bag `CommitCounter`s (those are
 /// independent between A and B and reset to default on recreation).
 pub struct PanelSource {
-    /// Scratch buffer index in [`OutputState::panel_offscreen`] that the next render targets.
+    /// Scratch buffer index in [`WorkspacePanelSource::offscreen`] that the next render targets.
     /// Toggled only on publish, so it never names the buffer backing `elem`.
     flip: bool,
     /// The retained handle from the last published (damage-producing) render. Clones of its
@@ -733,16 +732,12 @@ pub struct PanelSource {
     /// `update_panel_sources` idempotent when reached more than once in the same redraw cycle
     /// (e.g. via a screencopy re-render).
     frame: u64,
-    /// The content output's view box that produced the currently published `elem` — the bake's
-    /// extent is pinned to the full view box by the backdrop element (see
-    /// `Niri::update_panel_sources`), which is also what `Layout::carousel_focus_jump`'s
-    /// `uv * target_view` mapping assumes. `update_panel_sources` compares the current view box
-    /// against this (with a small epsilon — see its call site) and, on a real change (mode/scale
-    /// change), resets this source's offscreen buffers via `Self::clear`/`OffscreenBuffer::clear`
-    /// BEFORE rendering, forcing recreation at the new extent. Needed because `OffscreenBuffer`
-    /// only recreates on GROWTH: without this, a SHRINK would leave stale content in a sub-rect
-    /// of an oversized allocation while the panel samples the full texture.
+    /// Workspace bounds represented by the published texture. Panel UVs map
+    /// through this rectangle, including negative scroll coordinates. Size or
+    /// scale changes recreate both buffers (including on shrink); moving the
+    /// origin alone keeps the allocation and refreshes the presented hit map.
     last_extent: Option<Rectangle<f64, Logical>>,
+    last_scale: Option<f64>,
 }
 
 impl Default for PanelSource {
@@ -755,6 +750,7 @@ impl Default for PanelSource {
             // bumped to 1 before the first `redraw_queued_outputs` cycle even begins iterating.
             frame: 0,
             last_extent: None,
+            last_scale: None,
         }
     }
 }
@@ -763,23 +759,33 @@ impl PanelSource {
     /// Resets to the fresh (never-rendered) state, dropping the retained published element (and
     /// thus releasing its texture clone) so an output that stopped participating in the carousel
     /// ring does not keep GPU memory pinned. Callers must also clear the backing
-    /// `OutputState::panel_offscreen` buffers (see `OffscreenBuffer::clear`) — this only resets
+    /// `WorkspacePanelSource::offscreen` buffers (see `OffscreenBuffer::clear`) — this only resets
     /// the published-element side of the pair.
     ///
     /// `generation` is deliberately carried over rather than zeroed by this reset. The backing
     /// `panel_offscreen` buffers (and their `OffscreenRenderElement`'s smithay `Id`s) live outside
-    /// this struct on `OutputState` and survive a `clear()`, so an extent-change reset immediately
-    /// followed by a re-render can republish under the SAME buffer `Id`. If `generation` also went
-    /// back to 0 here, that republish would present `(source_id, generation)` == `(same Id, 0)` —
-    /// identical to what a host's retained `PanelRenderElement` already cached from before the
-    /// reset — and `PanelRenderElement::update`'s equality check would keep its stale texture
-    /// clone instead of rebuilding. Preserving the counter across every reset means a post-reset
+    /// this struct on `WorkspacePanelSource` and survive a `clear()`, so an extent-change reset
+    /// immediately followed by a re-render can republish under the SAME buffer `Id`. If
+    /// `generation` also went back to 0 here, that republish would present `(source_id,
+    /// generation)` == `(same Id, 0)` — identical to what a host's retained
+    /// `PanelRenderElement` already cached from before the reset — and
+    /// `PanelRenderElement::update`'s equality check would keep its stale texture clone instead
+    /// of rebuilding. Preserving the counter across every reset means a post-reset
     /// publish always bumps to a value the host has never seen for that Id, so it can never alias.
     pub fn clear(&mut self) {
         let generation = self.generation;
         *self = Self::default();
         self.generation = generation;
     }
+}
+
+/// One workspace's retained publication and scratch buffers. Kept separately
+/// from the map borrow so rendering cannot hold a mutable source-map borrow.
+#[derive(Default)]
+pub struct WorkspacePanelSource {
+    pub source: RefCell<PanelSource>,
+    pub offscreen: [OffscreenBuffer; 2],
+    backdrop: RefCell<Option<SolidColorBuffer>>,
 }
 
 pub struct OutputState {
@@ -843,18 +849,10 @@ pub struct OutputState {
     pub global_shader_chain: RefCell<GlobalShaderChain>,
     /// Damage tracker used for the debug damage visualization.
     pub debug_damage_tracker: OutputDamageTracker,
-    /// This output's own damage-gated panel content source (populated when this output
-    /// participates in the carousel, as content for some host — possibly itself). See
-    /// `PanelSource` and `Niri::update_panel_sources`.
-    pub panel_source: RefCell<PanelSource>,
-    /// Ping-pong offscreen buffers backing `panel_source`, indexed by `PanelSource::flip`. Kept
-    /// OUTSIDE the `RefCell` (`OffscreenBuffer::render` takes `&self`) so the GPU render call in
-    /// `update_panel_sources` never runs while a `panel_source` borrow is held.
-    pub panel_offscreen: [OffscreenBuffer; 2],
-    /// Retained per-ring-slot panel elements when this output is acting as a carousel HOST,
-    /// keyed by ring index. Entries are dropped when the ring shrinks. Built from `panel_source`
-    /// content (this output's own, or a sibling's) each frame; wired up in Gate B Task 6.
-    pub panel_elems: RefCell<HashMap<usize, PanelRenderElement>>,
+    /// Native-sized live workspace faces, keyed by stable workspace identity.
+    pub panel_sources: RefCell<HashMap<WorkspaceId, Rc<WorkspacePanelSource>>>,
+    /// Presented workspace faces retained by the host, including culled faces.
+    pub panel_elems: RefCell<HashMap<WorkspaceId, PanelRenderElement>>,
     /// Set (only ever from `update_panel_sources`, while this output is the active carousel HOST)
     /// when a panel content source published fresh pixels this render. Consumed in `redraw()`,
     /// right after `backend.render` returns and `&mut self` is available again, to queue another
@@ -868,8 +866,9 @@ pub struct OutputState {
     /// the panel-stack block in `render_inner` every frame panels are drawn (nearest/highest-z
     /// panel first, matching draw order and thus hit priority), and cleared whenever panels
     /// aren't drawn so a stale cache can't eat clicks after the carousel closes (see
-    /// `clear_stale_panel_sources`). Each entry is `(ring_pos, corners)` for one drawn panel.
-    pub panel_hits: RefCell<Vec<(f64, [[f64; 2]; 4])>>,
+    /// `clear_stale_panel_sources`). Each entry retains the inverse projection and content zoom of
+    /// a drawn face.
+    pub panel_hits: RefCell<Vec<PanelHit>>,
 }
 
 #[derive(Debug, Default)]
@@ -1085,6 +1084,17 @@ pub struct State {
     pub backend: Backend,
     pub niri: Niri,
     pub spawner: spawning::Spawner,
+}
+
+/// One actually submitted face, in front-to-back draw order. Input uses this
+/// presented camera and content zoom, never a newly reconstructed projection.
+#[derive(Debug, Clone)]
+pub struct PanelHit {
+    pub source: Output,
+    pub workspace: WorkspaceId,
+    pub quad: crate::render_helpers::panel_quad::ProjectedQuad,
+    pub view: Size<f64, Logical>,
+    pub content: Rectangle<f64, Logical>,
 }
 
 impl State {
@@ -1592,6 +1602,10 @@ impl State {
             Some(uv) => self.niri.layout.carousel_focus_jump(uv),
             None => self.niri.layout.carousel_focus_jump_to_focused(),
         };
+        self.finish_carousel_focus_jump(jumped)
+    }
+
+    fn finish_carousel_focus_jump(&mut self, jumped: bool) -> bool {
         if !jumped {
             return false;
         }
@@ -3866,8 +3880,7 @@ impl Niri {
             global_shader_screen_result: Rc::new(RefCell::new(None)),
             global_shader_chain: RefCell::new(GlobalShaderChain::default()),
             debug_damage_tracker: OutputDamageTracker::from_output(&output),
-            panel_source: RefCell::new(PanelSource::default()),
-            panel_offscreen: [OffscreenBuffer::default(), OffscreenBuffer::default()],
+            panel_sources: RefCell::new(HashMap::new()),
             panel_elems: RefCell::new(HashMap::new()),
             panel_redraw_pending: Cell::new(false),
             panel_hits: RefCell::new(Vec::new()),
@@ -5419,35 +5432,40 @@ impl Niri {
         elements
     }
 
-    /// Whether Task 6's cover-flow panel stack needs to draw anything this frame: the carousel is
-    /// configured and open with reveal > 0, or the rotation hasn't settled back on the host. When
-    /// false, the pre-carousel overview path draws with no prepass and no panel elements. See the
-    /// drawing rule in the Gate B Task 6 brief.
-    fn carousel_panels_needed(&self) -> bool {
-        if !self.layout.is_overview_open() {
-            return false;
-        }
-        let reveal = self.layout.carousel_reveal();
-        let rotation = self.layout.carousel_rotation();
-        let settled_on_host = rotation == rotation.round()
-            && rotation.round() == 0.
-            && !self.layout.carousel_rotating();
-        !(reveal == 0. && settled_on_host)
+    /// A single output still has a workspace ring. Isolated outputs retain their desktop.
+    /// Current shared camera angle, also captured when a pointer drag starts.
+    pub fn carousel_camera_elevation(&self, output: &Output) -> f64 {
+        let pointer = self.seat.get_pointer().unwrap().current_location();
+        let pointer_elevation = self.global_space.output_geometry(output).map_or(0., |geo| {
+            let geo = geo.to_f64();
+            if !geo.contains(pointer) || !self.pointer_visibility.is_visible() {
+                return 0.;
+            }
+            let normalized = ((pointer.y - geo.loc.y) / geo.size.h * 2. - 1.).clamp(-1., 1.);
+            let max = self
+                .config
+                .borrow()
+                .overview
+                .consolidated_carousel
+                .map_or(0., |cc| cc.pointer_elevation.to_radians());
+            normalized * max
+        });
+        self.layout.carousel_camera_elevation(pointer_elevation)
     }
 
-    /// Whether `output`'s own live workspace strip must stay suppressed because it is drawn (or
-    /// will be, once settled) as a panel in the cover-flow stack instead: true while rotating, or
-    /// once settled on some OTHER (non-host) ring position. False when panels aren't needed at
-    /// all, or once settled back on the host itself (reveal > 0 but rotation == 0 and not
-    /// animating) — in that case the host strip draws live, matching the drawing rule's "skip
-    /// d == 0 when settled_on_host" panel-skip.
+    fn carousel_panels_needed(&self) -> bool {
+        (self.layout.is_overview_open() || self.layout.carousel_is_closing())
+            && self.layout.carousel_configured()
+            && self.layout.active_output().is_some_and(|output| {
+                self.layout
+                    .carousel_outputs()
+                    .iter()
+                    .any(|m| m.output() == output)
+            })
+    }
+
     fn carousel_host_strip_suppressed(&self, output: &Output) -> bool {
-        if self.layout.active_output() != Some(output) || !self.carousel_panels_needed() {
-            return false;
-        }
-        let rotation = self.layout.carousel_rotation();
-        let settled_on_host = rotation == rotation.round() && rotation.round() == 0.;
-        !settled_on_host || self.layout.carousel_rotating()
+        self.layout.active_output() == Some(output) && self.carousel_panels_needed()
     }
 
     /// Queues a redraw of the carousel host when `content_output`'s own commit-driven redraw
@@ -5508,14 +5526,8 @@ impl Niri {
             }
         }
 
-        // Single-host gating: only the active output's own render ever refreshes panel sources
-        // or reconciles ring membership. `update_panel_sources` bakes every source at THIS host's
-        // live overview zoom, so calling it from a non-active output's render would fight over the
-        // same sources' baked zoom with the real active host (the multi-host
-        // zoom-contamination finding from the Task 5 review). Non-active-output renders
-        // (e.g. an isolated output, or a screencopy of a non-focused monitor) touch no
-        // panel state at all; a stale ring member is reconciled the next time the active
-        // host itself redraws.
+        // Refresh full-workspace sources once per frame, outside every host
+        // layer-map lock. Only the host owns source membership and cleanup.
         if self.layout.active_output() == Some(output) {
             if self.carousel_panels_needed() {
                 self.update_panel_sources(&mut ctx.as_gles(), output, self.panel_frame.get());
@@ -6083,7 +6095,7 @@ impl Niri {
         }
 
         // Whether this output's own live workspace strip must stay off because it is drawn (or
-        // will be, once settled) as a panel in the cover-flow stack below instead. See
+        // will be, once settled) as a panel in the 3D ring below instead. See
         // `carousel_host_strip_suppressed`'s doc for the exact rule.
         let host_strip_suppressed = self.carousel_host_strip_suppressed(output);
 
@@ -6133,7 +6145,7 @@ impl Niri {
 
             // Suppressed while `host_strip_suppressed`: this output's own workspace strip
             // (and its per-workspace background/bottom layer-shell elements) is instead
-            // drawn as a panel in the cover-flow stack below. Overlay/top popups above and
+            // drawn as a panel in the 3D ring below. Overlay/top popups above and
             // the backdrop/cursor elsewhere are unaffected.
             if !host_strip_suppressed {
                 for (ws, geo) in mon.workspaces_with_render_geo() {
@@ -6164,70 +6176,138 @@ impl Niri {
             }
         }
 
-        // ===== Consolidated carousel: cover-flow panel stack =====
-        //
-        // The drawing rule (Gate B Task 6 brief): for every ring entry (idx, ring_pos), let
-        // d = ring_pos - rotation. d == 0 while settled_on_host is the live center, already
-        // drawn above by the (unsuppressed) host workspace strip, so it's skipped here. Every
-        // other visible d gets a panel: geometry from `carousel::panel_placement`, content from
-        // that ring member's own `PanelSource` (baked by `update_panel_sources`, single-host
-        // gated in `Niri::render`). This one rule also produces the settled-remote "lens" case
-        // for free: rotation snaps to the target's ring position, so d == 0 there instead, and
-        // it fills the center slot at CENTER_FRACTION while every other ring member (including
-        // the host itself) recedes to the side as an ordinary panel.
+        // Every face is one workspace. Output identity groups faces into independent
+        // rings; deeper zoom reveals those groups instead of flattening their workspaces.
         if self.layout.active_output() == Some(output) && self.carousel_panels_needed() {
             let view = mon.view_size();
             let scale = output.current_scale().fractional_scale();
-            let rotation = self.layout.carousel_rotation();
-            let reveal = self.layout.carousel_reveal();
-            let settled_on_host = rotation == rotation.round()
-                && rotation.round() == 0.
-                && !self.layout.carousel_rotating();
+            let zoom = self.layout.carousel_presented_zoom();
+            let reveal = self.layout.carousel_workspace_reveal();
+            let output_reveal = self.layout.carousel_reveal();
             let outputs = self.layout.carousel_outputs();
-
-            let mut visible: Vec<(usize, f64, crate::layout::carousel::PanelPlacement)> = self
-                .layout
-                .carousel_ring()
-                .into_iter()
-                .filter_map(|(idx, ring_pos)| {
-                    let d = ring_pos - rotation;
-                    if d == 0. && settled_on_host {
-                        return None;
-                    }
-                    let placement =
-                        crate::layout::carousel::panel_placement((view.w, view.h), d, reveal)?;
-                    Some((idx, ring_pos, placement))
-                })
-                .collect();
-
-            // Per-frame choreography state for shudder diagnosis (2026-08-04 open bug).
-            // Enable with RUST_LOG=niri=warn,carousel=trace.
-            trace!(
-                target: "carousel",
-                "frame: zoom {:.4}, reveal {reveal:.4}, rotation {rotation:.4}, panels {:?}",
-                self.layout.overview_zoom(),
-                visible
+            let ring_slots = self.layout.carousel_ring();
+            let output_rotation = self.layout.carousel_presented_rotation();
+            let selected_output = self.layout.carousel_selected_output();
+            let min_slot = ring_slots
+                .iter()
+                .map(|(_, slot)| *slot)
+                .reduce(f64::min)
+                .unwrap_or(0.);
+            let max_slot = ring_slots
+                .iter()
+                .map(|(_, slot)| *slot)
+                .reduce(f64::max)
+                .unwrap_or(0.);
+            let camera =
+                output_rotation + ((min_slot + max_slot) / 2. - output_rotation) * output_reveal;
+            // Leave a gap between complete rings, and fit larger output groups
+            // as they are revealed. Content resolution stays independent of camera zoom.
+            let span = 2.1 * (max_slot - min_slot) + 1.84;
+            let group_fit = (0.94 / (zoom * span)).min(1.);
+            let ring_zoom = zoom * (1. + (group_fit - 1.) * output_reveal);
+            let elevation = self.carousel_camera_elevation(output);
+            let mut faces = Vec::new();
+            for (output_index, output_slot) in ring_slots {
+                let source = outputs[output_index];
+                let source_view = source.view_size();
+                let opacity = if selected_output.as_ref() == Some(source.output()) {
+                    1.
+                } else {
+                    output_reveal as f32
+                };
+                if opacity <= 1e-6 {
+                    continue;
+                }
+                let rotation = self.layout.carousel_workspace_rotation(source.output());
+                let workspaces: Vec<_> = source
+                    .carousel_workspaces()
+                    .filter_map(|ws| {
+                        source
+                            .carousel_workspace_bounds(ws.id())
+                            .map(|bounds| (ws, bounds))
+                    })
+                    .collect();
+                let count = workspaces.len();
+                if count == 0 {
+                    continue;
+                }
+                let fit = (view.w / source_view.w).min(view.h / source_view.h);
+                let canvas = workspaces.iter().fold(source_view, |size, (_, bounds)| {
+                    Size::from((size.w.max(bounds.size.w), size.h.max(bounds.size.h)))
+                });
+                let total = workspaces
                     .iter()
-                    .map(|(idx, _, p)| (*idx, (p.center.0 * 10.).round() / 10., (p.size.0 * 10.).round() / 10.))
-                    .collect::<Vec<_>>(),
-            );
-
-            // Nearer panels first: z is highest (100.0) at the center and decreases with depth,
-            // so sorting descending by z and pushing in that order puts nearer panels on top
-            // (niri renders earlier-pushed elements in front). This is also hit-test priority
-            // order for `panel_hits` below.
-            visible.sort_by(|a, b| b.2.z.partial_cmp(&a.2.z).unwrap());
-
-            let mut hits: Vec<(f64, [[f64; 2]; 4])> = Vec::with_capacity(visible.len());
-            let mut panel_elems = state.panel_elems.borrow_mut();
-            for (idx, ring_pos, placement) in &visible {
-                let Some(m) = outputs.get(*idx) else {
+                    .fold((0., 0.), |sum, (_, b)| (sum.0 + b.size.w, sum.1 + b.size.h));
+                // Size the orbit from average content, while fitting the largest
+                // face. A single long strip should not create huge empty gaps.
+                let spread = (
+                    total.0 / count as f64 / canvas.w,
+                    total.1 / count as f64 / canvas.h,
+                );
+                for (index, (workspace, content)) in workspaces.into_iter().enumerate() {
+                    let geo = source.carousel_workspace_geo(
+                        zoom,
+                        crate::layout::carousel::nearest_slot(index as f64, rotation, count),
+                        rotation,
+                    );
+                    let origin = geo.loc + content.loc.upscale(zoom);
+                    let size = content.size * zoom;
+                    let flat = [
+                        [origin.x, origin.y],
+                        [origin.x + size.w, origin.y],
+                        [origin.x + size.w, origin.y + size.h],
+                        [origin.x, origin.y + size.h],
+                    ]
+                    .map(|p| {
+                        [
+                            view.w / 2. + (p[0] - source_view.w / 2.) * fit,
+                            view.h / 2. + (p[1] - source_view.h / 2.) * fit,
+                        ]
+                    });
+                    let offset = ((output_slot - camera) * view.w * 2.1 * ring_zoom, 0.);
+                    if let Some(mut face) = crate::layout::carousel::project_workspace_strip(
+                        (view.w, view.h),
+                        (canvas.w, canvas.h),
+                        (content.size.w, content.size.h),
+                        spread,
+                        count,
+                        index as f64,
+                        rotation,
+                        ring_zoom,
+                        reveal,
+                        elevation,
+                        offset,
+                        flat,
+                    ) {
+                        face.opacity *= opacity;
+                        faces.push((
+                            source.output().clone(),
+                            workspace.id(),
+                            source_view,
+                            face,
+                            output_slot,
+                            index,
+                        ));
+                    }
+                }
+            }
+            faces.sort_by(|a, b| {
+                a.3.depth
+                    .total_cmp(&b.3.depth)
+                    .then(a.4.total_cmp(&b.4))
+                    .then(a.5.cmp(&b.5))
+            });
+            let mut hits = Vec::with_capacity(faces.len());
+            let mut elements = state.panel_elems.borrow_mut();
+            for (source_output, workspace, source_view, face, _, _) in faces {
+                let Some(source_state) = self.output_state.get(&source_output) else {
                     continue;
                 };
-                let Some(source_state) = self.output_state.get(m.output()) else {
+                let sources = source_state.panel_sources.borrow();
+                let Some(storage) = sources.get(&workspace) else {
                     continue;
                 };
-                let source = source_state.panel_source.borrow();
+                let source = storage.source.borrow();
                 let Some(source_elem) = source.elem.as_ref() else {
                     continue;
                 };
@@ -6235,79 +6315,60 @@ impl Niri {
                 let source_id = source_elem.id().clone();
                 let context_id = source_elem.context_id();
                 let generation = source.generation;
-                drop(source);
-
-                // The texture is the ring member's full view box (see `update_panel_sources`),
-                // so letterbox its aspect into the slot box — sampling a 16:10 output's texture
-                // across a host-aspect quad would stretch it (2026-08-04 hardware finding,
-                // screenshot -3).
-                let target_view = m.view_size();
-                let content_aspect = target_view.w / target_view.h;
-                let (slot_w, slot_h) = placement.size;
-                let quad_size = if slot_w / slot_h > content_aspect {
-                    (slot_h * content_aspect, slot_h)
-                } else {
-                    (slot_w, slot_w / content_aspect)
-                };
-
-                let corners = crate::render_helpers::panel_quad::tilted_panel_corners(
-                    placement.center,
-                    quad_size,
-                    placement.yaw,
-                    view.w * crate::layout::carousel::FOCAL_FACTOR,
-                );
-                hits.push((*ring_pos, corners));
-
-                match panel_elems.entry(*idx) {
-                    std::collections::hash_map::Entry::Occupied(mut o) => {
-                        o.get_mut().update(
-                            corners,
+                match elements.entry(workspace) {
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        entry.get_mut().update(
+                            face.quad,
                             texture,
                             source_id,
                             generation,
                             context_id,
-                            placement.dim,
+                            face.dim,
                             scale,
-                            1.0,
+                            face.opacity,
                         );
                     }
-                    std::collections::hash_map::Entry::Vacant(v) => {
-                        if let Some(elem) = PanelRenderElement::new(
-                            corners,
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(PanelRenderElement::new(
+                            face.quad,
                             texture,
                             source_id,
                             generation,
                             context_id,
-                            placement.dim,
+                            face.dim,
                             scale,
-                            1.0,
-                        ) {
-                            v.insert(elem);
-                        }
+                            face.opacity,
+                        ));
                     }
                 }
+                push(OutputRenderElements::Panel(elements[&workspace].clone()));
+                hits.push(PanelHit {
+                    source: source_output,
+                    workspace,
+                    quad: face.quad,
+                    view: source_view,
+                    content: source.last_extent.unwrap(),
+                });
             }
-
-            // Ring-shrink drop: entries whose ring index no longer has a placement this frame
-            // (the ring got smaller, or that member scrolled beyond MAX_VISIBLE_DEPTH) don't
-            // belong in the retained map anymore.
-            let visible_idx: std::collections::HashSet<usize> =
-                visible.iter().map(|(idx, _, _)| *idx).collect();
-            panel_elems.retain(|idx, _| visible_idx.contains(idx));
-
-            for (idx, _, _) in &visible {
-                if let Some(elem) = panel_elems.get(idx) {
-                    push(OutputRenderElements::Panel(elem.clone()));
+            elements.retain(|workspace, _| {
+                outputs
+                    .iter()
+                    .any(|m| m.carousel_workspaces().any(|ws| ws.id() == *workspace))
+            });
+            for (workspace, element) in elements.iter_mut() {
+                if !hits.iter().any(|hit| hit.workspace == *workspace) {
+                    element.suspend();
                 }
             }
-
             *state.panel_hits.borrow_mut() = hits;
         } else {
             state.panel_hits.borrow_mut().clear();
+            state.panel_elems.borrow_mut().clear();
         }
-        // ===== END panel stack =====
 
-        mon.render_workspace_shadows(ctx.renderer, &mut |elem| push(elem.into()));
+        if !host_strip_suppressed {
+            mon.render_workspace_shadows(ctx.renderer, &mut |elem| push(elem.into()));
+        }
 
         // Then the backdrop.
         push_popups_from_layer!(Layer::Background, true);
@@ -6373,34 +6434,11 @@ impl Niri {
         }
     }
 
-    /// Damage-gated panel content prepass: for every output currently eligible for the carousel
-    /// ring (`Layout::carousel_outputs`, which includes `host` itself), refreshes that output's
-    /// own `PanelSource` if it hasn't already been refreshed this `frame` stamp.
-    ///
-    /// This MUST be called before `render_inner` is entered for `host` (see `IN_RENDER_INNER`):
-    /// each content output's `layer_map_for_output` lock is taken here, outside of any host
-    /// render scope, which is what avoids the recursive-lock deadlock the lens block hit when a
-    /// single monitor was both host and (self-)target (see project memory
-    /// `carousel-lens-layer-map-deadlock`).
-    ///
-    /// Content recipe (backdrop + windows + Background/Bottom layer-shell + workspace
-    /// backgrounds) is the target's own overview view: rendered at the HOST's live overview zoom
-    /// (`Layout::overview_zoom` — the lens/panel shows what that output's overview would show at
-    /// the current zoom gesture), at the target's own scale, pinned to the target's full view box
-    /// by a backdrop element. The texture is therefore always view-box shaped (target aspect,
-    /// stable extent across zoom — no per-frame reallocation during the reveal gesture), and the
-    /// panel quad letterboxes it into the slot box in `render_inner`. Every coordinate is
-    /// target-native: workspace-geo offsets, crop rects, AND element content all physicalize at
-    /// the target's scale (the pre-2026-08-04 recipe rendered content at the host's scale against
-    /// target-scale crop boxes, which misaligned the two on mixed-DPI host/target pairs).
-    ///
-    /// Single-host gating: callers must only invoke this for the CURRENT active output (see
-    /// `Niri::render`'s call site). Every source's pixels are baked against `host`'s live zoom;
-    /// calling this for more than one host in the same cycle would have two hosts race to publish
-    /// the same sibling sources at two different zooms, and whichever host rendered last would
-    /// silently win for every host's panel stack (the multi-host zoom-contamination finding from
-    /// the Task 5 review). There is deliberately no re-entrancy guard for this beyond the
-    /// call-site gate: the fix belongs at the one call site, not scattered defensive checks here.
+    /// Bake one full-layout texture per visible workspace identity. Run before
+    /// `render_inner`: wallpaper/layer-map locks must never nest with the host lock.
+    /// Source dimensions and scale belong to the source output. Zoom, rotation and
+    /// output-ring placement are camera transforms and do not change these pixels.
+    /// Ping-pong publication preserves texture identity until content is damaged.
     fn update_panel_sources(&self, ctx: &mut RenderCtx<GlesRenderer>, host: &Output, frame: u64) {
         let _span = tracy_client::span!("Niri::update_panel_sources");
         debug_assert!(
@@ -6411,89 +6449,139 @@ impl Niri {
         if self.layout.monitor_for_output(host).is_none() {
             return;
         }
-        // The host is the active output (call-site gate), so the layout's live
-        // overview zoom IS the host's. Panels bake their output's overview at
-        // this same zoom: the lens and every panel show exactly what that
-        // output's overview would show at the current zoom gesture.
-        let bake_zoom = self.layout.overview_zoom();
+        // Workspace content uses full logical bounds; presentation zoom is separate.
         let host_state = self.output_state.get(host).unwrap();
 
         for m in self.layout.carousel_outputs() {
             let target = m.output().clone();
             let state = self.output_state.get(&target).unwrap();
+            let ids: Vec<_> = m.carousel_workspaces().map(|ws| ws.id()).collect();
+            state
+                .panel_sources
+                .borrow_mut()
+                .retain(|id, _| ids.contains(id));
+            for workspace in ids {
+                let storage = state
+                    .panel_sources
+                    .borrow_mut()
+                    .entry(workspace)
+                    .or_insert_with(|| Rc::new(WorkspacePanelSource::default()))
+                    .clone();
 
-            // Idempotent within one redraw cycle: the prepass may be reached more than once
-            // (e.g. a screencopy re-render of the same or a different host).
-            if state.panel_source.borrow().frame == frame {
-                continue;
-            }
-
-            let target_view = m.view_size();
-            let target_scale = m.scale().fractional_scale();
-            // EVERYTHING in this bake physicalizes at the target's own scale: the workspace-geo
-            // offsets and crop rects (`render_overview_at_zoom` / `scale_relocate_crop` below)
-            // AND the offscreen render itself (`target_output_scale` is what's handed to
-            // `panel_offscreen.render`). One convention, target-native — mixing in the host's
-            // scale anywhere here misaligns content against its crop boxes on mixed-DPI pairs.
-            let target_output_scale = Scale::from(target_scale);
-
-            // The texture extent is pinned to the target's full view box by the backdrop element
-            // below, so it's independent of zoom and window layout (zoom gestures re-bake CONTENT
-            // within a stable allocation — no per-frame texture recreation). It changes only on
-            // mode/scale changes; `Layout::carousel_focus_jump` relies on this: uv over the quad
-            // maps to `uv * target_view` directly.
-            let view_box = Rectangle::from_size(target_view);
-
-            // Extent-change reset. `OffscreenBuffer` only recreates its texture on GROWTH (see
-            // its doc on `render`'s size check), so a SHRINK of the view box (mode/scale change)
-            // would otherwise leave stale content in a sub-rect of an oversized allocation while
-            // the panel samples the full texture. Compare with a small epsilon so float jitter
-            // doesn't force a needless recreation (full damage, one dropped frame of content).
-            const EXTENT_EPSILON: f64 = 1e-3;
-            let prev_extent = state.panel_source.borrow().last_extent;
-            let extent_changed = match prev_extent {
-                Some(prev) => {
-                    (prev.loc.x - view_box.loc.x).abs() > EXTENT_EPSILON
-                        || (prev.loc.y - view_box.loc.y).abs() > EXTENT_EPSILON
-                        || (prev.size.w - view_box.size.w).abs() > EXTENT_EPSILON
-                        || (prev.size.h - view_box.size.h).abs() > EXTENT_EPSILON
+                // Idempotent within one redraw cycle: the prepass may be reached more than once
+                // (e.g. a screencopy re-render of the same or a different host).
+                if storage.source.borrow().frame == frame {
+                    continue;
                 }
-                None => true,
-            };
-            if extent_changed {
-                let mut source = state.panel_source.borrow_mut();
-                source.clear();
-                source.last_extent = Some(view_box);
-                drop(source);
-                for buf in &state.panel_offscreen {
-                    buf.clear();
+
+                let target_view = m.view_size();
+                let target_scale = m.scale().fractional_scale();
+                // EVERYTHING in this bake physicalizes at the target's own scale: the workspace-geo
+                // offsets and crop rects (`render_overview_at_zoom` / `scale_relocate_crop` below)
+                // AND the offscreen render itself (`target_output_scale` is what's handed to
+                // `panel_offscreen.render`). One convention, target-native — mixing in the host's
+                // scale anywhere here misaligns content against its crop boxes on mixed-DPI pairs.
+                let target_output_scale = Scale::from(target_scale);
+
+                // Capture the full layout, independent of the physical viewport.
+                let view_box = m.carousel_workspace_bounds(workspace).unwrap();
+                let bake_zoom = 1.;
+                // Bound texture memory even for very long scrolling workspaces.
+                // Leave one pixel for outward rounding of a fractional origin.
+                let sampling =
+                    (4095. / (view_box.size.w.max(view_box.size.h) * target_scale)).min(1.);
+
+                // Extent-change reset. `OffscreenBuffer` only recreates its texture on GROWTH (see
+                // its doc on `render`'s size check), so a SHRINK of the workspace bounds would
+                // otherwise leave stale content in a sub-rect of an
+                // oversized allocation while the panel samples the full texture.
+                // Compare with a small epsilon so float jitter doesn't force a
+                // needless recreation (full damage, one dropped frame of content).
+                const EXTENT_EPSILON: f64 = 1e-3;
+                let prev_extent = storage.source.borrow().last_extent;
+                let extent_changed = match prev_extent {
+                    Some(prev) => {
+                        (prev.size.w - view_box.size.w).abs() > EXTENT_EPSILON
+                            || (prev.size.h - view_box.size.h).abs() > EXTENT_EPSILON
+                    }
+                    None => true,
+                };
+                if extent_changed || storage.source.borrow().last_scale != Some(target_scale) {
+                    let mut source = storage.source.borrow_mut();
+                    source.clear();
+                    source.last_extent = Some(view_box);
+                    source.last_scale = Some(target_scale);
+                    drop(source);
+                    for buf in &storage.offscreen {
+                        buf.clear();
+                    }
                 }
-            }
 
-            let mut elements: Vec<OutputRenderElements<GlesRenderer>> = Vec::new();
-            m.render_overview_at_zoom(ctx.r(), bake_zoom, false, &mut |elem| {
-                elements.push(OutputRenderElements::PanelMonitor(elem));
-            });
+                storage.source.borrow_mut().last_extent = Some(view_box);
+                if prev_extent != Some(view_box) {
+                    host_state.panel_redraw_pending.set(true);
+                }
+                let mut elements: Vec<OutputRenderElements<GlesRenderer>> = Vec::new();
+                m.render_workspace_face(ctx.r(), workspace, true, &mut |elem| {
+                    elements.push(OutputRenderElements::PanelMonitor(elem));
+                });
 
-            // Background layer-shell surfaces + per-workspace solid background, drawn AFTER the
-            // windows above so they land behind them (niri renders earlier-pushed elements on
-            // top). No host-centering relocate: geo is the target's own, unshifted.
-            let target_layer_map = layer_map_for_output(&target);
-            for (ws, geo) in m.workspaces_with_render_geo_at_zoom(bake_zoom) {
-                self.render_layer_normal(
+                // Background layer-shell surfaces + per-workspace solid background, drawn AFTER the
+                // windows above so they land behind them (niri renders earlier-pushed elements on
+                // top). No host-centering relocate: geo is the target's own, unshifted.
+                let target_layer_map = layer_map_for_output(&target);
+                for ws in m.carousel_workspaces().filter(|ws| ws.id() == workspace) {
+                    let geo = Rectangle::from_size(target_view);
+                    self.render_layer_normal(
+                        ctx.r(),
+                        None,
+                        &target_layer_map,
+                        Layer::Bottom,
+                        XrayPos::default(),
+                        false,
+                        &mut |elem| {
+                            if let Some(w) =
+                                scale_relocate_crop(elem, target_output_scale, bake_zoom, geo)
+                            {
+                                elements.push(OutputRenderElements::RelocatedLayerSurface(w));
+                            }
+                        },
+                    );
+                    self.render_layer_normal(
+                        ctx.r(),
+                        None,
+                        &target_layer_map,
+                        Layer::Background,
+                        XrayPos::default(),
+                        false,
+                        &mut |elem| {
+                            if let Some(w) =
+                                scale_relocate_crop(elem, target_output_scale, bake_zoom, geo)
+                            {
+                                elements.push(OutputRenderElements::RelocatedLayerSurface(w));
+                            }
+                        },
+                    );
+                    if let Some(w) = scale_relocate_crop(
+                        ws.render_background(),
+                        target_output_scale,
+                        (view_box.size.w / target_view.w).max(view_box.size.h / target_view.h),
+                        view_box,
+                    ) {
+                        elements.push(OutputRenderElements::RelocatedColor(w));
+                    }
+                }
+
+                // Match the direct overview's stationary backdrop-layer wallpaper,
+                // including custom overview backgrounds, behind workspace shadows.
+                self.render_layer_popups(
                     ctx.r(),
                     None,
                     &target_layer_map,
-                    Layer::Bottom,
+                    Layer::Background,
                     XrayPos::default(),
-                    false,
-                    &mut |elem| {
-                        if let Some(w) =
-                            scale_relocate_crop(elem, target_output_scale, bake_zoom, geo)
-                        {
-                            elements.push(OutputRenderElements::RelocatedLayerSurface(w));
-                        }
-                    },
+                    true,
+                    &mut |elem| elements.push(elem.into()),
                 );
                 self.render_layer_normal(
                     ctx.r(),
@@ -6501,132 +6589,125 @@ impl Niri {
                     &target_layer_map,
                     Layer::Background,
                     XrayPos::default(),
-                    false,
-                    &mut |elem| {
-                        if let Some(w) =
-                            scale_relocate_crop(elem, target_output_scale, bake_zoom, geo)
-                        {
-                            elements.push(OutputRenderElements::RelocatedLayerSurface(w));
-                        }
-                    },
+                    true,
+                    &mut |elem| elements.push(elem.into()),
                 );
-                if let Some(w) =
-                    scale_relocate_crop(ws.render_background(), target_output_scale, bake_zoom, geo)
-                {
-                    elements.push(OutputRenderElements::RelocatedColor(w));
+                drop(target_layer_map);
+
+                // Backdrop last (behind everything — earlier-pushed elements render on top): the
+                // target's own overview backdrop color, spanning the full workspace. This is what
+                // the real overview shows between workspace strips, and it pins the
+                // offscreen's encompassing extent to the view box (see `view_box`
+                // above).
+                let mut backdrop = storage.backdrop.borrow_mut();
+                let backdrop = backdrop.get_or_insert_with(|| {
+                    SolidColorBuffer::new(view_box.size, state.backdrop_buffer.color())
+                });
+                if extent_changed {
+                    backdrop.resize(view_box.size);
                 }
-            }
-            drop(target_layer_map);
+                if backdrop.color() != state.backdrop_buffer.color() {
+                    backdrop.set_color(state.backdrop_buffer.color());
+                }
+                elements.push(OutputRenderElements::SolidColor(
+                    SolidColorRenderElement::from_buffer(
+                        backdrop,
+                        view_box.loc,
+                        1.,
+                        Kind::Unspecified,
+                    ),
+                ));
 
-            // Backdrop last (behind everything — earlier-pushed elements render on top): the
-            // target's own overview backdrop color, spanning its full view box. This is what the
-            // real overview shows between workspace strips, and it pins the offscreen's
-            // encompassing extent to the view box (see `view_box` above).
-            elements.push(OutputRenderElements::SolidColor(
-                SolidColorRenderElement::from_buffer(
-                    &state.backdrop_buffer,
-                    Point::from((0., 0.)),
-                    1.,
-                    Kind::Unspecified,
-                ),
-            ));
+                // Crop to the full workspace plane, then downsample unusually
+                // large planes without changing their logical geometry or picking.
+                let crop = view_box.to_physical_precise_round(target_output_scale);
+                let elements: Vec<_> = elements
+                    .into_iter()
+                    .filter_map(|elem| {
+                        smithay::backend::renderer::element::utils::CropRenderElement::from_element(
+                            elem,
+                            target_output_scale,
+                            crop,
+                        )
+                    })
+                    .map(|elem| {
+                        RescaleRenderElement::from_element(elem, Point::from((0, 0)), sampling)
+                    })
+                    .collect();
 
-            // Scoped borrow: only read which ping-pong slot to render into. The GPU render below
-            // must not run while a `panel_source` borrow is held — that is why the offscreen
-            // buffers live outside the `RefCell`, directly on `OutputState`.
-            let idx = usize::from(state.panel_source.borrow().flip);
+                // Scoped borrow: only read which ping-pong slot to render into. The GPU render
+                // below must not run while a `panel_source` borrow is held — that
+                // is why the offscreen buffers live outside the `RefCell`, directly
+                // on `OutputState`.
+                let idx = usize::from(storage.source.borrow().flip);
 
-            // Same GLES context as the eventual panel draw (single-GPU primary render path), and
-            // command ordering within one context is guaranteed, so the `SyncPoint` this returns
-            // is deliberately not threaded through. Revisit only if panels ever need to render
-            // cross-context (e.g. multi-GPU screencast of panel content).
-            let result =
-                state.panel_offscreen[idx].render(ctx.renderer, target_output_scale, &elements);
+                // Same GLES context as the eventual panel draw (single-GPU primary render path),
+                // and command ordering within one context is guaranteed, so the
+                // `SyncPoint` this returns is deliberately not threaded through.
+                // Revisit only if panels ever need to render cross-context (e.g.
+                // multi-GPU screencast of panel content).
+                let result =
+                    storage.offscreen[idx].render(ctx.renderer, target_output_scale, &elements);
 
-            let mut source = state.panel_source.borrow_mut();
-            source.frame = frame;
-            match result {
-                Ok((elem, _sync, data)) => {
-                    // Publish-on-damage: replace the published elem (and toggle the scratch slot,
-                    // and bump the content generation) only when this render actually changed the
-                    // texture contents. `OffscreenData::damaged` reports exactly that — it is the
-                    // inner `OutputDamageTracker`'s damage result, and buffer (re)creation always
-                    // reports full damage, so recreation always publishes too. On a no-damage
-                    // render the fresh `elem` (holding a clone of the scratch buffer's texture)
-                    // is dropped right here, keeping the scratch buffer unique for the next call,
-                    // while the previously published elem keeps a stable texture identity — which
-                    // is what makes the host-side `PanelRenderElement` `(source id, generation)`
-                    // compare sound. See `PanelSource`'s doc for the full ownership trace.
-                    if data.damaged {
-                        trace!(
-                            target: "carousel",
-                            "publish: {} gen {} at bake_zoom {bake_zoom:.4}",
-                            target.name(),
-                            source.generation.wrapping_add(1),
-                        );
-                        source.elem = Some(elem);
-                        source.flip = !source.flip;
-                        source.generation = source.generation.wrapping_add(1);
-                        // Propagate at content cadence: some source (possibly a sibling's, not
-                        // `host`'s own) just published fresh pixels, so queue another redraw of
-                        // `host` to pick up the new generation promptly instead of waiting for
-                        // `host`'s next unrelated redraw. Deferred via a flag — see the doc on
-                        // `OutputState::panel_redraw_pending` for why this can't call
-                        // `queue_redraw` directly from here.
-                        host_state.panel_redraw_pending.set(true);
+                let mut source = storage.source.borrow_mut();
+                source.frame = frame;
+                match result {
+                    Ok((elem, _sync, data)) => {
+                        // Publish-on-damage: replace the published elem (and toggle the scratch
+                        // slot, and bump the content generation) only when
+                        // this render actually changed the
+                        // texture contents. `OffscreenData::damaged` reports exactly that — it is
+                        // the inner `OutputDamageTracker`'s damage result,
+                        // and buffer (re)creation always reports full
+                        // damage, so recreation always publishes too. On a no-damage
+                        // render the fresh `elem` (holding a clone of the scratch buffer's texture)
+                        // is dropped right here, keeping the scratch buffer unique for the next
+                        // call, while the previously published elem keeps a
+                        // stable texture identity — which is what makes the
+                        // host-side `PanelRenderElement` `(source id, generation)`
+                        // compare sound. See `PanelSource`'s doc for the full ownership trace.
+                        if data.damaged {
+                            trace!(
+                                target: "carousel",
+                                "publish: {} gen {} at bake_zoom {bake_zoom:.4}",
+                                target.name(),
+                                source.generation.wrapping_add(1),
+                            );
+                            source.elem = Some(elem);
+                            source.flip = !source.flip;
+                            source.generation = source.generation.wrapping_add(1);
+                            // Propagate at content cadence: some source (possibly a sibling's, not
+                            // `host`'s own) just published fresh pixels, so queue another redraw of
+                            // `host` to pick up the new generation promptly instead of waiting for
+                            // `host`'s next unrelated redraw. Deferred via a flag — see the doc on
+                            // `OutputState::panel_redraw_pending` for why this can't call
+                            // `queue_redraw` directly from here.
+                            host_state.panel_redraw_pending.set(true);
+                        }
                     }
-                }
-                Err(err) => {
-                    // Clear stale content rather than keep showing a frame that no longer
-                    // reflects this output.
-                    source.elem = None;
-                    warn!("error rendering panel source for output: {err:?}");
+                    Err(err) => {
+                        // Clear stale content rather than keep showing a frame that no longer
+                        // reflects this output.
+                        source.elem = None;
+                        warn!("error rendering panel source for output: {err:?}");
+                    }
                 }
             }
         }
     }
 
-    /// Clears `PanelSource` and drops the offscreen buffers for every output NOT in `keep` — the
-    /// current carousel ring (or, when the carousel isn't active at all, an empty slice). Only
-    /// the active host's own `Niri::render` call runs this (see the single-host gating on
-    /// `update_panel_sources`), so this is the single authoritative place ring membership is
-    /// reconciled; an output that stops participating gets its content dropped the next time the
-    /// active host redraws.
+    /// Drop sources for outputs outside the eligible set, and host geometry when
+    /// the overview closes or moves to a different host. Workspace membership is
+    /// reconciled by the prepass using stable IDs, independently on each output.
     fn clear_stale_panel_sources(&self, keep: &[Output]) {
         for (output, state) in &self.output_state {
-            if keep.contains(output) {
-                continue;
+            if !keep.contains(output) {
+                state.panel_sources.borrow_mut().clear();
             }
-
-            // Early-out for the common (carousel-unconfigured) case: nothing has ever published
-            // to this output's panel source, so there's no `elem`, no offscreen texture, and no
-            // retained host-side panel elements to sweep. Skip the borrows entirely so an idle
-            // compositor with the carousel never touched pays zero cost here.
-            let already_clear = state.panel_source.borrow().elem.is_none()
-                && state.panel_offscreen.iter().all(|buf| buf.is_empty())
-                && state.panel_elems.borrow().is_empty()
-                && state.panel_hits.borrow().is_empty();
-            if already_clear {
-                continue;
+            if keep.is_empty() || self.layout.active_output() != Some(output) {
+                state.panel_elems.borrow_mut().clear();
+                state.panel_hits.borrow_mut().clear();
             }
-
-            let mut source = state.panel_source.borrow_mut();
-            if source.elem.is_some() {
-                source.clear();
-            }
-            drop(source);
-            for buf in &state.panel_offscreen {
-                buf.clear();
-            }
-
-            // This output is no longer a carousel ring member (or the carousel closed
-            // entirely, `keep` == `[]`): release any panel elements it retained while acting as
-            // a HOST, so their `GlesTexture` clones don't stay pinned after close. See
-            // `OutputState::panel_elems`'s doc.
-            state.panel_elems.borrow_mut().clear();
-            // Stale hit geometry would otherwise let a click land on where a panel used to be
-            // after this output stops hosting the carousel ring — see `OutputState::panel_hits`.
-            state.panel_hits.borrow_mut().clear();
         }
     }
 
@@ -9812,7 +9893,7 @@ niri_render_elements! {
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
         GlobalShader = GlobalShaderElement,
         ScopedShader = ScopedShaderElement,
-        // Consolidated carousel: perspective-tilted cover-flow panel.
+        // Consolidated carousel: projected output face.
         Panel = PanelRenderElement,
     }
 }

@@ -375,20 +375,17 @@ animations {
 //     // Zoom levels to cycle through with the overview-zoom-cycle action.
 //     // zoom-presets 0.5 0.25 0.1
 //
-//     // Consolidated carousel: with multiple monitors, zooming the overview
-//     // out past reveal-zoom on one output reveals the other outputs as a
-//     // cover-flow style stack of panels to its sides, instead of showing
-//     // a separate overview per monitor. Rotate the ring with the normal
-//     // focus-column-left/right binds (Mod+Left/Right by default),
-//     // Shift+scroll over the overview, or by clicking a side panel — any
-//     // of these work at any overview zoom level, pulling out to
-//     // assembled-zoom then returning to your previous zoom. Clicking a window
-//     // inside a rotated-in panel (the "lens") or pressing Enter
-//     // focus-jumps straight to that window on its real output, closing
-//     // the overview.
+//     // Each output has a ring of its workspaces, even on a single monitor.
+//     // Opening overview forms the current output's workspace ring; zooming
+//     // out further reveals the other outputs' rings alongside it.
+//     // Mod+Left/Right, Shift+scroll and workspace gestures turn workspace
+//     // faces. Click another output's ring to browse it on this monitor.
+//     // Click a centered window or press Enter to activate its workspace;
+//     // confirmation on another output transfers keyboard focus and pointer.
 //     consolidated-carousel {
 //         reveal-zoom 0.48
 //         assembled-zoom 0.22
+//         pointer-elevation 60 // Hover tilt in degrees; 0 disables it. Right-drag still orbits.
 //     }
 // }
 

@@ -17,7 +17,7 @@
 > [!IMPORTANT]
 > **This is biri, a custom fork of [niri](https://github.com/niri-wm/niri).**
 >
-> It tracks upstream niri and adds a set of extra features on top: vertical scrolling for portrait outputs, GPU post-process shaders (global, per-region, and per-window), file-based animated focus-ring shaders, a consolidated multi-monitor carousel overview, dynamic overview zoom presets, isolated "signage" outputs, and a runtime DWT toggle.
+> It tracks upstream niri and adds a set of extra features on top: vertical scrolling for portrait outputs, GPU post-process shaders (global, per-region, and per-window), file-based animated focus-ring shaders, a workspace ring per output with a consolidated overview, dynamic overview zoom presets, isolated "signage" outputs, and a runtime DWT toggle.
 > See [Fork Features](#fork-features) below for the full list.
 >
 > Everything documented for upstream niri still applies. Bugs you hit here should be reported to this fork, not to upstream niri.
@@ -145,9 +145,9 @@ Animation respects `shader-animation-max-fps`, and static shaders can use `anima
 
 ### Consolidated carousel overview
 
-`overview { consolidated-carousel { ... } }` replaces the per-monitor overview on multi-monitor setups with a single-screen, cover-flow style browser. Zooming one output's overview out past `reveal-zoom` continuously reveals the *other* outputs as perspective panels receding to the sides, fully assembled by `assembled-zoom` — no snapping or thresholds.
+`overview { consolidated-carousel { ... } }` gives each output a 3D ring of its workspaces, including on a single monitor. Opening overview forms the current output's ring; zooming out further reveals other outputs' separate rings between `reveal-zoom` and `assembled-zoom`.
 
-Rotate the ring with the normal `focus-column-left`/`right` binds, `Shift`+scroll, or by clicking a side panel; any of these work at any zoom level, pulling out to show the ring and then returning to where you were. Rotating a sibling output into the centre gives you its live, interactive workspace strip ("the lens"), and clicking a window there — or pressing `Enter` — jumps focus straight to that window on its real output.
+Rotate workspace faces with `focus-column-left`/`right`, Shift+scroll or workspace gestures. Click another output's ring to bring it into the closer view. Browsing leaves physical workspaces unchanged; clicking a centered window or pressing Enter activates the selected workspace and transfers focus to its output.
 
 See [Configuration: Miscellaneous](./docs/wiki/Configuration:-Miscellaneous.md#consolidated-carousel).
 

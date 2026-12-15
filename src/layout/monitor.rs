@@ -2397,6 +2397,82 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
+    pub fn carousel_workspaces(&self) -> impl Iterator<Item = &Workspace<W>> {
+        self.workspaces.iter().filter(|ws| !ws.hidden)
+    }
+
+    pub fn update_carousel_render_elements(&mut self, is_active: bool) {
+        for ws in &mut self.workspaces {
+            if !ws.hidden {
+                ws.update_render_elements(is_active, RenderLayer::Normal);
+            }
+        }
+    }
+
+    pub fn carousel_workspace_geo(
+        &self,
+        zoom: f64,
+        slot: f64,
+        rotation: f64,
+    ) -> Rectangle<f64, Logical> {
+        let axis = self.overview_axis();
+        let size = self.workspace_size(zoom);
+        let main = (axis.size_main(self.view_size) - axis.size_main(size)) / 2.;
+        let cross = (axis.size_cross(self.view_size) - axis.size_cross(size)) / 2.
+            + (slot - rotation) * (axis.size_cross(size) + self.workspace_gap(zoom));
+        Rectangle::new(axis.point_from_main_cross(main, cross), size)
+    }
+
+    /// Full workspace plane in output-local coordinates, including scrolled
+    /// columns and floating/sticky windows outside the current viewport.
+    pub fn carousel_workspace_bounds(
+        &self,
+        workspace: WorkspaceId,
+    ) -> Option<Rectangle<f64, Logical>> {
+        let ws = self.carousel_workspaces().find(|ws| ws.id() == workspace)?;
+        let mut left = 0_f64;
+        let mut top = 0_f64;
+        let mut right = self.view_size.w;
+        let mut bottom = self.view_size.h;
+        let tiles = ws
+            .tiles_with_render_positions()
+            .filter(|(_, _, visible)| *visible)
+            .map(|(tile, pos, _)| (tile, pos))
+            .chain(
+                self.sticky
+                    .tiles_with_render_positions()
+                    .filter(|_| self.sticky_visible()),
+            );
+        for (tile, pos) in tiles {
+            let size = tile.animated_tile_size();
+            left = left.min(pos.x);
+            top = top.min(pos.y);
+            right = right.max(pos.x + size.w);
+            bottom = bottom.max(pos.y + size.h);
+        }
+        let scale = self.scale.fractional_scale();
+        left = (left * scale).floor() / scale;
+        top = (top * scale).floor() / scale;
+        right = (right * scale).ceil() / scale;
+        bottom = (bottom * scale).ceil() / scale;
+        Some(Rectangle::new(
+            (left, top).into(),
+            (right - left, bottom - top).into(),
+        ))
+    }
+
+    pub fn window_under_in_workspace(
+        &self,
+        workspace: WorkspaceId,
+        point: Point<f64, Logical>,
+    ) -> Option<(&W, HitType)> {
+        let ws = self.carousel_workspaces().find(|ws| ws.id() == workspace)?;
+        self.sticky_visible()
+            .then(|| self.sticky.window_under(point))
+            .flatten()
+            .or_else(|| ws.window_under(point))
+    }
+
     pub fn workspaces_render_geo(&self) -> impl Iterator<Item = Rectangle<f64, Logical>> {
         self.workspaces_render_geo_at_zoom(self.overview_zoom())
     }
@@ -2916,31 +2992,34 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
-    /// Render this monitor's full overview (all workspaces stacked) at a fixed `zoom`,
-    /// ignoring its inherited overview zoom. Elements are positioned in this monitor's
-    /// own view space; the caller relocates/crops them onto the host output.
-    ///
-    /// Every pushed element is additionally cropped to its workspace's STRIP: the workspace
-    /// render-geo box vertically, widened to the full view box horizontally (side-scrolled
-    /// columns are visible in the live overview, so they must be in the bake too). This is the
-    /// sole caller-visible difference from `render_workspaces`, and is safe only because this
-    /// method has exactly one caller (`Niri::update_panel_sources`, the carousel panel prepass):
-    /// the prepass pins the baked texture's extent to this monitor's view box via a backdrop
-    /// element (that box is what `carousel_focus_jump`'s uv mapping and the panel shader's
-    /// sampling both assume), and the strip crop keeps any remaining overflow from inflating
-    /// the `OffscreenBuffer`'s encompassing-extent sizing beyond it.
-    ///
-    /// This crop uses `self.scale` (the TARGET monitor's own scale, this method's `self`) to bake
-    /// `geo_phys`'s physical crop bounds below. The prepass's background/layer-shell elements
-    /// (baked separately, in `Niri::update_panel_sources` via `scale_relocate_crop`) must bake
-    /// their crop bounds with that SAME target scale, not the host's — otherwise, on mixed-DPI
-    /// host/target pairs, the two content types' physical crop rects disagree and the extent
-    /// equality claim above breaks for the background/layer contribution.
+    /// Render the ordinary stacked workspace overview at a supplied zoom. This
+    /// shares its element ordering and cropping with native workspace-face bakes.
     pub fn render_overview_at_zoom<R: NiriRenderer>(
+        &self,
+        ctx: RenderCtx<R>,
+        zoom: f64,
+        focus_ring: bool,
+        push: &mut dyn FnMut(CropRenderElement<MonitorRenderElement<R>>),
+    ) {
+        self.render_overview_source(ctx, zoom, focus_ring, None, push);
+    }
+
+    pub fn render_workspace_face<R: NiriRenderer>(
+        &self,
+        ctx: RenderCtx<R>,
+        workspace: WorkspaceId,
+        focus_ring: bool,
+        push: &mut dyn FnMut(CropRenderElement<MonitorRenderElement<R>>),
+    ) {
+        self.render_overview_source(ctx, 1., focus_ring, Some(workspace), push);
+    }
+
+    fn render_overview_source<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         zoom: f64,
         focus_ring: bool,
+        workspace: Option<WorkspaceId>,
         push: &mut dyn FnMut(CropRenderElement<MonitorRenderElement<R>>),
     ) {
         let _span = tracy_client::span!("Monitor::render_overview_at_zoom");
@@ -2973,24 +3052,27 @@ impl<W: LayoutElement> Monitor<W> {
         // rendering for maximized GTK windows.
         //
         // FIXME: use proper bounds after fixing the Crop element.
-        let crop_bounds = if self.workspace_switch.is_some() || self.overview_progress.is_some() {
-            if self.overview_axis().is_vertical() {
-                Rectangle::new(
-                    Point::from((0, -i32::MAX / 2)),
-                    Size::from((width, i32::MAX)),
-                )
+        let crop_bounds =
+            if let Some(bounds) = workspace.and_then(|id| self.carousel_workspace_bounds(id)) {
+                bounds.to_physical_precise_round(scale)
+            } else if self.workspace_switch.is_some() || self.overview_progress.is_some() {
+                if self.overview_axis().is_vertical() {
+                    Rectangle::new(
+                        Point::from((0, -i32::MAX / 2)),
+                        Size::from((width, i32::MAX)),
+                    )
+                } else {
+                    Rectangle::new(
+                        Point::from((-i32::MAX / 2, 0)),
+                        Size::from((i32::MAX, height)),
+                    )
+                }
             } else {
                 Rectangle::new(
-                    Point::from((-i32::MAX / 2, 0)),
-                    Size::from((i32::MAX, height)),
+                    Point::from((-i32::MAX / 2, -i32::MAX / 2)),
+                    Size::from((i32::MAX, i32::MAX)),
                 )
-            }
-        } else {
-            Rectangle::new(
-                Point::from((-i32::MAX / 2, -i32::MAX / 2)),
-                Size::from((i32::MAX, i32::MAX)),
-            )
-        };
+            };
 
         let insert_hint_render_loc = self
             .insert_hint_render_loc
@@ -3008,16 +3090,29 @@ impl<W: LayoutElement> Monitor<W> {
             )
         };
 
-        let view_phys = Rectangle::from_size(self.view_size).to_physical_precise_round(scale);
+        let view_phys = workspace
+            .and_then(|id| self.carousel_workspace_bounds(id))
+            .unwrap_or_else(|| Rectangle::from_size(self.view_size))
+            .to_physical_precise_round(scale);
 
-        for (ws, geo) in self.workspaces_with_render_geo_at_zoom(zoom) {
+        let sources: Vec<_> = if let Some(id) = workspace {
+            self.carousel_workspaces()
+                .filter(|ws| ws.id() == id)
+                .map(|ws| (ws, Rectangle::from_size(self.view_size)))
+                .collect()
+        } else {
+            self.workspaces_with_render_geo_at_zoom(zoom).collect()
+        };
+        for (ws, geo) in sources {
             // This workspace's own render-geo box, in the same physical coordinate space the
             // element lands in after `scale_relocate` below (mirrors `scale_relocate_crop` in
             // niri.rs, which crops layer-shell/background elements the same way).
             let geo_phys = geo.to_physical_precise_round(scale);
 
             // Allow scrolling along the main axis, but keep neighboring workspaces separate.
-            let strip_phys = if self.overview_axis().is_vertical() {
+            let strip_phys = if workspace.is_some() {
+                view_phys
+            } else if self.overview_axis().is_vertical() {
                 Rectangle::new(
                     Point::from((geo_phys.loc.x, view_phys.loc.y)),
                     Size::from((geo_phys.size.w, view_phys.size.h)),
@@ -3122,12 +3217,18 @@ impl<W: LayoutElement> Monitor<W> {
         };
         let alpha = progress.clamp(0., 1.) as f32;
 
-        let _span = tracy_client::span!("Monitor::render_workspace_shadows");
+        self.render_workspace_shadows_at_zoom(renderer, self.overview_zoom(), alpha, push);
+    }
 
+    pub fn render_workspace_shadows_at_zoom<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        zoom: f64,
+        alpha: f32,
+        push: &mut dyn FnMut(MonitorRenderElement<R>),
+    ) {
         let scale = self.scale.fractional_scale();
-        let zoom = self.overview_zoom();
-
-        for (ws, geo) in self.workspaces_with_render_geo() {
+        for (ws, geo) in self.workspaces_with_render_geo_at_zoom(zoom) {
             ws.render_shadow(renderer, &mut |elem| {
                 let elem = elem.with_alpha(alpha);
                 let elem = MonitorInnerRenderElement::Shadow(elem);

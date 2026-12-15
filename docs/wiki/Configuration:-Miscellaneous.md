@@ -261,30 +261,29 @@ overview {
 
 #### `consolidated-carousel`
 
-On a multi-monitor setup, enables a single-screen carousel overview instead of niri's default per-output overview: zooming any one output's overview out far enough reveals the *other* outputs as a cover-flow style stack of panels receding to the sides, so you can browse and jump between every monitor's workspaces without leaving the output you're on.
+Enables one 3D workspace ring per output. The faces are that output's workspaces, not other outputs. A single monitor has one ring; with multiple monitors, zooming out further reveals their separate rings on the host monitor.
 
-`reveal-zoom` is the overview zoom level at which sibling outputs start to appear as panels (default `0.48`). `assembled-zoom` is the zoom level at which the reveal is complete and the whole ring is fully assembled (default `0.22`). Zooming out continuously between the two ramps the reveal from 0 to 1 — there's no snap or threshold, panels fade and slide in as you zoom. `assembled-zoom` must be smaller than `reveal-zoom`, and both must be strictly between 0 and 1; invalid values fall back to the defaults with a warning.
+`reveal-zoom` is the zoom level at which other outputs' rings start to appear (default `0.48`). `assembled-zoom` is the zoom level at which they are fully revealed, and the minimum zoom in this mode (default `0.22`). The current output's workspace ring forms during the initial overview zoom, before the other rings appear. `0 < assembled-zoom < reveal-zoom < 1` is required; invalid values fall back to the defaults with a warning.
 
 ```kdl
 overview {
+    zoom 0.5
+    zoom-presets 0.5 0.35 0.22
     consolidated-carousel {
         reveal-zoom 0.48
         assembled-zoom 0.22
+        pointer-elevation 60
     }
 }
 ```
 
-Once revealed, rotate the ring (bring a different sibling output to the center) with:
+`pointer-elevation` sets the maximum pointer-driven change in camera elevation, from `0` to `80` degrees (default `60`). The resting view starts 20° above eye level; pointer height adjusts it in either direction, with the final angle limited to ±80°. The entire workspace planes tilt together, so rear workspaces can pass behind the front. `0` disables hover tilt. Right-button dragging independently sets the angle vertically and rotates the selected ring horizontally; the angle stays fixed after release until the next overview session. Configured mouse bindings take precedence. Closing eases back to the desktop. Drawing and picking use the same projection, including for portrait and scaled outputs.
 
-- The normal focus-column-left/right binds (`Mod+Left`/`Mod+Right` by default)
-- `Shift` + scroll wheel over the overview
-- Clicking a side panel to bring it to the center
+Rotate workspace faces with the normal focus-column-left/right bindings, Shift-wheel, workspace navigation, a workspace-switch gesture, or a side-face click. Clicking another output's ring selects it and zooms back to `reveal-zoom`. Zoom out again to see the other rings. Ordinary column scrolling works inside the selected workspace.
 
-All three work at any overview zoom level — if you're zoomed in past `reveal-zoom`, triggering a rotation first pulls the zoom out to `assembled-zoom` so the ring is visible, then rotates, then returns to your previous zoom level.
+Click a window on the settled front face, or press Enter, to activate that workspace. Confirming a remote workspace transfers the keyboard and pointer to its physical output. Enter can select an empty workspace. Clicking background space does nothing. Browsing alone leaves every physical monitor's active workspace unchanged.
 
-Rotating all the way onto a sibling output settles into the "lens": that output's own workspace strip takes over the center, live and interactive, while every other output (including the one you started on) recedes to the sides as ordinary panels. From the lens, clicking a window brings it to focus and closes the overview, jumping you straight to that window on its real output; pressing `Enter` does the same for whichever window is currently focused/hovered.
-
-`activation-zoom` and `expand-zoom`, used by earlier iterations of this feature, have been removed — `reveal-zoom`/`assembled-zoom` replace them with the continuous ramp described above.
+Each workspace face covers its full window layout, including scrolled-off columns and outlying floating or sticky windows. Long workspaces form longer faces, with a common window scale within each ring; clicks map through the full layout. Camera zoom applies once. Lower zoom presets clamp to `assembled-zoom`; closing and reopening preserves the zoom target. The separate rings never combine workspaces from different outputs into one sequence.
 
 ### `xwayland-satellite`
 

@@ -9,7 +9,7 @@ use smithay::gpu_span_location;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform};
 
-use super::panel_quad::{bounding_box, sampling_matrix};
+use super::panel_quad::ProjectedQuad;
 use super::renderer::NiriRenderer;
 use super::shader_element::ShaderRenderElement;
 use super::shaders::{mat3_uniform, ProgramType, Shaders};
@@ -21,7 +21,7 @@ use crate::render_helpers::renderer::AsGlesFrame as _;
 /// actually changed frame-to-frame (mirrors `BorderRenderElement`'s `Parameters`).
 #[derive(Debug, Clone, PartialEq)]
 struct Parameters {
-    corners: [[f64; 2]; 4],
+    quad: ProjectedQuad,
     /// Identity of the publishing source: the published `OffscreenRenderElement`'s `Id` (stable
     /// per `OffscreenBuffer`). Distinguishes panels fed from different `PanelSource`s / buffers,
     /// so two sources' `generation` counters (or two buffers' textures) can never alias each
@@ -56,12 +56,13 @@ struct Parameters {
 pub struct PanelRenderElement {
     inner: ShaderRenderElement,
     params: Parameters,
+    active: bool,
 }
 
 impl PanelRenderElement {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        corners: [[f64; 2]; 4],
+        quad: ProjectedQuad,
         texture: GlesTexture,
         source_id: Id,
         generation: u64,
@@ -69,9 +70,9 @@ impl PanelRenderElement {
         dim: f32,
         scale: f64,
         alpha: f32,
-    ) -> Option<Self> {
-        let inv = sampling_matrix(&corners)?;
-        let (bx, by, bw, bh) = bounding_box(&corners);
+    ) -> Self {
+        let inv = quad.inverse;
+        let (bx, by, bw, bh) = quad.bounds;
         let mut textures = HashMap::new();
         textures.insert(String::from("niri_panel_tex"), texture);
         let elem = ShaderRenderElement::new(
@@ -88,10 +89,11 @@ impl PanelRenderElement {
             Kind::Unspecified,
         )
         .with_location(Point::from((bx, by)));
-        Some(Self {
+        Self {
             inner: elem,
+            active: true,
             params: Parameters {
-                corners,
+                quad,
                 source_id,
                 generation,
                 context_id,
@@ -99,7 +101,7 @@ impl PanelRenderElement {
                 scale,
                 alpha,
             },
-        })
+        }
     }
 
     /// Refreshes this retained element in place, keeping its stable `Id` (and thus damage
@@ -115,14 +117,12 @@ impl PanelRenderElement {
     /// clone of the very same published texture our retained clone points at, and keeping the
     /// old clone is exact (not stale). See `PanelSource` in `niri.rs` for the ownership trace.
     ///
-    /// While `corners` stays degenerate (`sampling_matrix` returns `None`, e.g. mid-flip through
-    /// exact edge-on yaw), `params` is still updated but `self.inner` is not: the element keeps
-    /// showing its last-good pinned texture clone (not the fresh `texture` passed in, which is
-    /// simply dropped) until `corners` becomes non-degenerate again.
+    /// Accepts only validated presented geometry. Culled/degenerate faces are
+    /// omitted by the caller rather than retaining a stale visible element.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
-        corners: [[f64; 2]; 4],
+        quad: ProjectedQuad,
         texture: GlesTexture,
         source_id: Id,
         generation: u64,
@@ -132,7 +132,7 @@ impl PanelRenderElement {
         alpha: f32,
     ) -> bool {
         let params = Parameters {
-            corners,
+            quad,
             source_id,
             generation,
             context_id,
@@ -140,7 +140,7 @@ impl PanelRenderElement {
             scale,
             alpha,
         };
-        if self.params == params {
+        if self.active && self.params == params {
             // Keeping the previously retained texture clone here is sound: equal
             // `(source_id, generation)` means the source has not published since our last
             // rebuild, so that clone is of the still-published texture — and the source only
@@ -151,14 +151,10 @@ impl PanelRenderElement {
         }
 
         self.params = params;
+        self.active = true;
 
-        let Some(inv) = sampling_matrix(&corners) else {
-            // Degenerate quad: keep the last-good visual, but `params` is already updated so we
-            // don't keep retrying this every frame while it stays degenerate.
-            return false;
-        };
-
-        let (bx, by, bw, bh) = bounding_box(&corners);
+        let inv = quad.inverse;
+        let (bx, by, bw, bh) = quad.bounds;
         let mut textures = HashMap::new();
         textures.insert(String::from("niri_panel_tex"), texture);
 
@@ -174,15 +170,26 @@ impl PanelRenderElement {
             textures,
         );
 
-        // `ShaderRenderElement::update` doesn't touch location (only `with_location`, a
-        // by-value builder, does), so swap the inner element out momentarily to reposition it.
-        let inner = std::mem::replace(
-            &mut self.inner,
-            ShaderRenderElement::empty(ProgramType::Panel, Kind::Unspecified),
-        );
-        self.inner = inner.with_location(Point::from((bx, by)));
+        self.inner.set_location(Point::from((bx, by)));
 
         true
+    }
+
+    /// Keep the stable element identity while releasing a culled face's texture
+    /// clone, so it cannot pin a source's scratch buffer during live updates.
+    pub fn suspend(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        self.inner.update(
+            Size::from((0., 0.)),
+            None,
+            self.params.scale as f32,
+            0.,
+            Rc::new([]),
+            HashMap::new(),
+        );
     }
 
     pub fn has_shader(renderer: &mut impl NiriRenderer) -> bool {
@@ -242,6 +249,9 @@ impl RenderElement<GlesRenderer> for PanelRenderElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
+        if !self.active {
+            return Ok(());
+        }
         if frame.context_id() != self.params.context_id {
             warn!("trying to render panel texture from different renderer");
             return Ok(());

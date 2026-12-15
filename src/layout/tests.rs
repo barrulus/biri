@@ -6948,6 +6948,7 @@ fn consolidated_mode_scopes_overview_to_active_output() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.25,
         assembled_zoom: 0.1,
     });
@@ -7020,6 +7021,7 @@ fn removing_active_output_refreshes_overview_state() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.25,
         assembled_zoom: 0.1,
     });
@@ -7101,6 +7103,7 @@ fn carousel_reveal_tracks_zoom_threshold() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -7264,6 +7267,7 @@ fn carousel_lens_false_while_rotation_is_zero() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -7470,7 +7474,8 @@ fn rotate_carousel_wraps_over_ring_positions() {
     layout.rotate_carousel(1);
     assert_eq!(layout.carousel_rotation_target(), 2.0);
     layout.rotate_carousel(1);
-    assert_eq!(layout.carousel_rotation_target(), 0.0); // wrapped to leftmost
+    assert_eq!(layout.carousel_rotation_target(), 3.0); // one forward step across the seam
+    assert!(layout.carousel_selected_is_host());
     layout.rotate_carousel(-1);
     assert_eq!(layout.carousel_rotation_target(), 2.0); // wrapped backward to rightmost
 }
@@ -7511,6 +7516,7 @@ fn lens_routes_workspace_switch_to_remote_monitor() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -7549,8 +7555,9 @@ fn lens_routes_workspace_switch_to_remote_monitor() {
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
 
-    // Not lens'd (settled on host): falls back to normal routing.
-    assert!(!layout.carousel_lens_switch_workspace(false));
+    // The host has a workspace ring too; browsing must not switch its desktop.
+    assert!(layout.carousel_lens_switch_workspace(false));
+    assert!(layout.carousel_lens_switch_workspace(true));
 
     // Rotate to the remote and settle.
     layout.rotate_carousel(1);
@@ -7571,7 +7578,16 @@ fn lens_routes_workspace_switch_to_remote_monitor() {
     // Lens'd on B: the switch lands on B, host A stays put.
     assert!(layout.carousel_lens_switch_workspace(false));
     assert_eq!(ws_idx(&layout, &a), 0, "host workspaces unmoved");
-    assert_eq!(ws_idx(&layout, &b), 1, "remote workspace switched down");
+    assert_eq!(
+        ws_idx(&layout, &b),
+        0,
+        "browsing leaves the remote desktop unchanged"
+    );
+    let selected = layout.carousel_workspace_selected(&b).unwrap();
+    assert_eq!(
+        layout.monitor_for_output(&b).unwrap().idx_of_ws(selected),
+        Some(1)
+    );
 
     assert!(layout.carousel_lens_switch_workspace(true));
     assert_eq!(ws_idx(&layout, &b), 0, "remote workspace switched back up");
@@ -7643,6 +7659,7 @@ fn overview_close_snaps_carousel_rotation_home() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -7737,6 +7754,7 @@ fn pullback_test_layout() -> (Layout<TestWindow>, Output, Output) {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -8051,13 +8069,14 @@ fn pullback_rerequest_during_zoom_in_rotates_again() {
     layout.clock.set_complete_instantly(false);
 
     // `pullback_test_layout` only has 2 outputs, so a second `delta: 1`
-    // request computed from the settled target of 1.0 wraps back to 0.0 —
+    // request computed from the settled target of 1.0 reaches 2.0 (the host again) —
     // the *second* target, distinct from the first (1.0). Without the fix,
     // the re-request is dropped and rotation stays wedged at 1.0 (the first
     // target) once the ZoomIn leg completes. The zoom must also return to
     // the original restore_zoom (0.5) rather than getting stuck partway.
-    assert_eq!(layout.carousel_rotation_target(), 0.0);
-    assert_eq!(layout.carousel_rotation(), 0.0);
+    assert_eq!(layout.carousel_rotation_target(), 2.0);
+    assert!(layout.carousel_selected_is_host());
+    assert_eq!(layout.carousel_rotation(), 2.0);
     assert!(!layout.carousel_rotating());
     assert!(!layout.carousel_pullback_is_active());
     assert_eq!(
@@ -8138,6 +8157,7 @@ fn output_removal_recenters_ring() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -8246,6 +8266,7 @@ fn rotate_noop_single_output() {
 
     let mut options = Options::default();
     options.overview.consolidated_carousel = Some(niri_config::ConsolidatedCarousel {
+        pointer_elevation: 0.,
         reveal_zoom: 0.4,
         assembled_zoom: 0.15,
     });
@@ -9414,4 +9435,173 @@ fn view_gesture_can_center_single_column_on_both_axes() {
         layout.verify_invariants();
         assert!((layout.active_workspace().unwrap().scrolling().view_pos() - target).abs() < 1.);
     }
+}
+
+#[test]
+fn carousel_selection_survives_physical_reordering() {
+    let (mut layout, a, b) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.rotate_carousel(1);
+    layout.advance_animations();
+    assert_eq!(layout.carousel_selected_output(), Some(b.clone()));
+    // Moving B from right to left must not change selected output identity,
+    // even before the next animation/render pass reconciles the slots.
+    b.change_current_state(None, None, None, Some((-1280, 0).into()));
+    assert_eq!(layout.carousel_selected_output(), Some(b.clone()));
+    layout.advance_animations();
+    assert_eq!(layout.carousel_selected_output(), Some(b));
+    assert_eq!(layout.active_output(), Some(&a));
+    assert!(layout.in_carousel_lens());
+    layout.rotate_carousel(1);
+    layout.advance_animations();
+    assert!(layout.carousel_selected_is_host());
+}
+
+#[test]
+fn carousel_reveal_and_close_use_the_presented_zoom() {
+    use niri_config::animations::{Curve, EasingParams, Kind};
+    let (mut layout, _, _) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.clock.set_complete_instantly(false);
+    let mut config = layout.options.animations.overview_open_close.0;
+    config.kind = Kind::Easing(EasingParams {
+        duration_ms: 1000,
+        curve: Curve::Linear,
+    });
+    layout
+        .active_monitor()
+        .unwrap()
+        .animate_zoom_to(0.15, config);
+    assert!(
+        (layout.overview_zoom() - 0.5).abs() < 1e-6,
+        "target changes must not snap the presented zoom"
+    );
+    layout.clock.set_unadjusted(Duration::from_millis(500));
+    layout.advance_animations();
+    assert!((layout.overview_zoom() - 0.325).abs() < 1e-6);
+    assert!((layout.carousel_reveal() - 0.3).abs() < 1e-6);
+    let zoom = layout.overview_zoom();
+    let reveal = layout.carousel_reveal();
+    layout.close_overview();
+    assert!((layout.carousel_presented_zoom() - zoom).abs() < 1e-6);
+    assert!((layout.carousel_reveal() - reveal).abs() < 1e-6);
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    assert!(!layout.carousel_is_closing());
+    assert_eq!(layout.carousel_presented_zoom(), 1.);
+}
+
+#[test]
+fn carousel_repeat_requests_accumulate_during_pullback() {
+    let (mut layout, _, _) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.clock.set_complete_instantly(false);
+    layout.carousel_request_rotate(1);
+    layout.carousel_request_rotate(1);
+    layout.carousel_request_rotate(1);
+    assert_eq!(layout.carousel_pullback.as_ref().unwrap().target, 3.);
+    layout.clock.set_complete_instantly(true);
+    for _ in 0..6 {
+        layout.advance_animations();
+    }
+    assert_eq!(layout.carousel_rotation_target(), 3.);
+    assert!(layout.in_carousel_lens());
+    assert_eq!(layout.overview_zoom(), 0.5);
+}
+
+#[test]
+fn carousel_swipe_close_preserves_the_presented_pose() {
+    let (mut layout, _, _) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.rotate_carousel(1);
+    layout.advance_animations();
+    layout.clock.set_complete_instantly(false);
+    layout.overview_gesture_begin();
+    layout.overview_gesture_update(-180., Duration::from_secs(1));
+    layout.clock.set_unadjusted(Duration::from_secs(2));
+    let rotation = layout.carousel_presented_rotation();
+    let zoom = layout.carousel_presented_zoom();
+    let reveal = layout.carousel_reveal();
+    assert!(layout.overview_gesture_end());
+    assert!(layout.carousel_is_closing());
+    assert_eq!(layout.carousel_rotation_target(), 0.);
+    assert!((layout.carousel_presented_rotation() - rotation).abs() < 1e-6);
+    assert!((layout.carousel_presented_zoom() - zoom).abs() < 1e-6);
+    assert!((layout.carousel_reveal() - reveal).abs() < 1e-6);
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    assert!(!layout.carousel_is_closing());
+    assert_eq!(layout.carousel_presented_zoom(), 1.);
+}
+
+#[test]
+fn carousel_workspace_gesture_previews_without_switching_desktop() {
+    let (mut layout, host, _) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.clock.set_complete_instantly(false);
+    let active = layout
+        .monitor_for_output(&host)
+        .unwrap()
+        .active_workspace_ref()
+        .id();
+    layout.workspace_switch_gesture_begin(&host, true);
+    layout.workspace_switch_gesture_update(210., Duration::from_secs(1), true);
+    assert!((layout.carousel_workspace_rotation(&host) - 0.7).abs() < 1e-6);
+    assert_eq!(
+        layout
+            .monitor_for_output(&host)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        active
+    );
+    layout.clock.set_unadjusted(Duration::from_secs(2));
+    assert_eq!(
+        layout.workspace_switch_gesture_end(Some(true)),
+        Some(host.clone())
+    );
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    let selected = layout.carousel_workspace_selected(&host).unwrap();
+    assert_ne!(selected, active);
+    assert!(
+        layout.carousel_focus_jump_to_focused(),
+        "Enter can select an empty workspace face"
+    );
+    assert_eq!(
+        layout
+            .monitor_for_output(&host)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        selected
+    );
+}
+
+#[test]
+fn carousel_disable_cancels_workspace_gesture() {
+    let (mut layout, host, _) = pullback_test_layout();
+    layout.open_overview();
+    layout.clock.set_complete_instantly(true);
+    layout.advance_animations();
+    layout.workspace_switch_gesture_begin(&host, true);
+    let mut options = (*layout.options).clone();
+    options.overview.consolidated_carousel = None;
+    layout.update_options(options);
+    layout.advance_animations();
+    assert!(layout.workspace_carousels.is_empty());
+    assert_eq!(
+        layout.workspace_switch_gesture_update(100., Duration::from_secs(1), true),
+        None
+    );
 }

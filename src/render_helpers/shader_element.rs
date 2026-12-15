@@ -280,6 +280,14 @@ impl ShaderRenderElement {
         self
     }
 
+    /// Reposition a retained element without allocating a replacement identity.
+    pub fn set_location(&mut self, location: Point<f64, Logical>) {
+        if self.area.loc != location {
+            self.area.loc = location;
+            self.commit_counter.increment();
+        }
+    }
+
     pub fn with_alpha(mut self, alpha: f32) -> Self {
         self.alpha = alpha;
         self

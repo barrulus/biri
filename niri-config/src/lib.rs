@@ -3457,6 +3457,39 @@ mod tests {
     }
 
     #[test]
+    fn consolidated_carousel_pointer_elevation() {
+        let default = Config::parse_mem("overview { consolidated-carousel {}; }").unwrap();
+        assert_eq!(
+            default
+                .overview
+                .consolidated_carousel
+                .unwrap()
+                .pointer_elevation,
+            60.
+        );
+        for elevation in [0, 35, 60, 80] {
+            let config = Config::parse_mem(&format!(
+                "overview {{ consolidated-carousel {{ pointer-elevation {elevation}; }}; }}"
+            ))
+            .unwrap();
+            assert_eq!(
+                config
+                    .overview
+                    .consolidated_carousel
+                    .unwrap()
+                    .pointer_elevation,
+                elevation as f64
+            );
+        }
+        for elevation in [-1, 81] {
+            assert!(Config::parse_mem(&format!(
+                "overview {{ consolidated-carousel {{ pointer-elevation {elevation}; }}; }}"
+            ))
+            .is_err());
+        }
+    }
+
+    #[test]
     fn consolidated_carousel_invalid_band_falls_back() {
         let cfg = Config::parse_mem(
             "overview {\n    consolidated-carousel {\n        reveal-zoom 0.1\n        assembled-zoom 0.5\n    }\n}\n",

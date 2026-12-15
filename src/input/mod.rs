@@ -70,6 +70,7 @@ use crate::window::Mapped;
 
 mod axis_policy;
 pub mod backend_ext;
+mod carousel_grab;
 pub mod click_grab;
 pub mod move_grab;
 pub mod pick_color_grab;
@@ -840,7 +841,7 @@ impl State {
                 if let ShouldInterceptResult::InterceptAndHandle(bind) = &res {
                     if bind.key.trigger == Trigger::Keysym(Keysym::Return)
                         && hardcoded_overview_binds().any(|b| b == bind)
-                        && this.niri.layout.in_carousel_lens()
+                        && this.niri.layout.carousel_configured()
                     {
                         this.confirm_carousel_focus_jump(None);
                         // FIXME: granular.
@@ -1671,11 +1672,8 @@ impl State {
                 }
             }
             Action::FocusColumnLeft => {
-                if self.niri.layout.is_overview_open()
-                    && self.niri.layout.carousel_configured()
-                    && self.niri.layout.carousel_ring().len() > 1
-                {
-                    self.niri.layout.carousel_request_rotate(-1);
+                if self.niri.layout.is_overview_open() && self.niri.layout.carousel_configured() {
+                    self.niri.layout.carousel_rotate_workspace(-1);
                     self.niri.queue_redraw_all();
                     return;
                 }
@@ -1704,11 +1702,8 @@ impl State {
                 }
             }
             Action::FocusColumnRight => {
-                if self.niri.layout.is_overview_open()
-                    && self.niri.layout.carousel_configured()
-                    && self.niri.layout.carousel_ring().len() > 1
-                {
-                    self.niri.layout.carousel_request_rotate(1);
+                if self.niri.layout.is_overview_open() && self.niri.layout.carousel_configured() {
+                    self.niri.layout.carousel_rotate_workspace(1);
                     self.niri.queue_redraw_all();
                     return;
                 }
@@ -4071,7 +4066,7 @@ impl State {
                     let output = output.clone();
                     // Clone out of the RefCell before calling into `self.niri.layout` below —
                     // the hits cache read must not hold a borrow across the layout call.
-                    let hits: Vec<(f64, [[f64; 2]; 4])> = self
+                    let hits = self
                         .niri
                         .output_state
                         .get(&output)
@@ -4079,30 +4074,84 @@ impl State {
                         .unwrap_or_default();
 
                     let p = (pos_within_output.x, pos_within_output.y);
-                    let hit = hits.iter().find_map(|(ring_pos, corners)| {
-                        crate::render_helpers::panel_quad::point_in_quad_uv(corners, p)
-                            .map(|uv| (*ring_pos, uv))
+                    let hit = hits.iter().find_map(|hit| {
+                        let source = self.niri.layout.monitor_for_output(&hit.source)?;
+                        // Mode changes or membership changes invalidate old presented hits.
+                        if source.view_size() != hit.view
+                            || source.carousel_workspace_bounds(hit.workspace) != Some(hit.content)
+                            || !source
+                                .carousel_workspaces()
+                                .any(|ws| ws.id() == hit.workspace)
+                            || self
+                                .niri
+                                .layout
+                                .carousel_slot_for_output(&hit.source)
+                                .is_none()
+                        {
+                            return None;
+                        }
+                        hit.quad.uv(p).map(|uv| (hit, uv))
                     });
 
-                    if let Some((ring_pos, uv)) = hit {
-                        let rotation = self.niri.layout.carousel_rotation();
-                        let settled =
-                            rotation == rotation.round() && !self.niri.layout.carousel_rotating();
-                        let target = self.niri.layout.carousel_rotation_target();
-
-                        if !(settled && ring_pos.round() == target.round()) {
+                    if let Some((hit, uv)) = hit {
+                        let selected = self.niri.layout.carousel_selected_output();
+                        if self.niri.layout.carousel_rotating()
+                            || self.niri.layout.carousel_workspace_rotating(&hit.source)
+                            || selected.as_ref() != Some(&hit.source)
+                            || self.niri.layout.carousel_workspace_selected(&hit.source)
+                                != Some(hit.workspace)
+                        {
                             self.niri
                                 .layout
-                                .carousel_request_rotate_to(ring_pos.round());
-                            // FIXME: granular.
-                            self.niri.queue_redraw_all();
-                            return;
+                                .carousel_select_workspace(&hit.source, hit.workspace);
+                        } else {
+                            self.confirm_carousel_focus_jump(Some(uv));
                         }
+                        self.niri.queue_redraw_all();
+                        return;
+                    }
+                    // A miss outside the projected faces must not activate an
+                    // invisible host window behind the carousel.
+                    if !hits.is_empty() && self.niri.layout.active_output() == Some(&output) {
+                        return;
+                    }
+                }
+            }
 
-                        // Settled center hit — the lens. Consume regardless of whether a window
-                        // was actually found under `uv` (see comment above).
-                        self.confirm_carousel_focus_jump(Some(uv));
-                        // FIXME: granular.
+            if is_overview_open
+                && self.niri.layout.carousel_configured()
+                && !pointer.is_grabbed()
+                && button == Some(MouseButton::Right)
+                && !self.niri.is_locked()
+                && !self.niri.screenshot_ui.is_open()
+            {
+                let location = pointer.current_location();
+                if let Some((output, _)) = self.niri.output_under(location) {
+                    let output = output.clone();
+                    if self.niri.layout.active_output() == Some(&output) {
+                        let elevation = self.niri.carousel_camera_elevation(&output);
+                        let height = self
+                            .niri
+                            .global_space
+                            .output_geometry(&output)
+                            .unwrap()
+                            .size
+                            .h as f64;
+                        self.niri.layout.set_carousel_camera_elevation(elevation);
+                        self.niri
+                            .layout
+                            .workspace_switch_gesture_begin(&output, false);
+                        let start_data = PointerGrabStartData {
+                            focus: None,
+                            button: button_code,
+                            location,
+                        };
+                        let grab =
+                            carousel_grab::CarouselGrab::new(start_data, output, height, elevation);
+                        pointer.set_grab(self, grab, serial, Focus::Clear);
+                        self.niri
+                            .cursor_manager
+                            .set_cursor_image(CursorImageStatus::Named(CursorIcon::AllScroll));
                         self.niri.queue_redraw_all();
                         return;
                     }
@@ -4477,6 +4526,15 @@ impl State {
                         )
                     };
 
+                    // Explicit bindings, including custom zoom controls, take
+                    // precedence over the overview's built-in navigation.
+                    let bind_left = self
+                        .find_pointer_bind(mod_key, Trigger::WheelScrollLeft, mods)
+                        .or(bind_left);
+                    let bind_right = self
+                        .find_pointer_bind(mod_key, Trigger::WheelScrollRight, mods)
+                        .or(bind_right);
+
                     if let Some(right) = bind_right {
                         for _ in 0..ticks {
                             self.handle_bind(right.clone(), true, event.time());
@@ -4506,10 +4564,20 @@ impl State {
                     if should_handle_in_overview
                         && modifiers == Modifiers::SHIFT
                         && self.niri.layout.carousel_configured()
-                        && self.niri.layout.carousel_ring().len() > 1
+                        && self
+                            .find_pointer_bind(
+                                mod_key,
+                                if ticks > 0 {
+                                    Trigger::WheelScrollDown
+                                } else {
+                                    Trigger::WheelScrollUp
+                                },
+                                mods,
+                            )
+                            .is_none()
                     {
                         for _ in 0..ticks.unsigned_abs() {
-                            self.niri.layout.carousel_request_rotate(if ticks > 0 {
+                            self.niri.layout.carousel_rotate_workspace(if ticks > 0 {
                                 1
                             } else {
                                 -1
@@ -4565,6 +4633,13 @@ impl State {
                             self.find_pointer_bind(mod_key, Trigger::WheelScrollDown, mods),
                         )
                     };
+
+                    let bind_up = self
+                        .find_pointer_bind(mod_key, Trigger::WheelScrollUp, mods)
+                        .or(bind_up);
+                    let bind_down = self
+                        .find_pointer_bind(mod_key, Trigger::WheelScrollDown, mods)
+                        .or(bind_down);
 
                     if let Some(down) = bind_down {
                         for _ in 0..ticks {
@@ -6795,7 +6870,10 @@ fn grab_allows_hot_corner(grab: &(dyn PointerGrab<State> + 'static)) -> bool {
     // - DnDGrab allows hot corner to DnD across workspaces.
     // - ClickGrab keeps pointer focus on the window, so the hot corner doesn't trigger.
     // - Touch grabs: touch doesn't trigger the hot corner.
-    if grab.is::<ResizeGrab>() || grab.is::<SpatialMovementGrab>() {
+    if grab.is::<ResizeGrab>()
+        || grab.is::<SpatialMovementGrab>()
+        || grab.is::<carousel_grab::CarouselGrab>()
+    {
         return false;
     }
 

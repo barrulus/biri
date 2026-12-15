@@ -9,8 +9,13 @@ uniform sampler2D niri_panel_tex;
 
 void main() {
     vec3 s = niri_panel_inv * vec3(niri_v_coords, 1.0);
+    // Same positive finite denominator policy as ProjectedQuad::uv.
+    if (!(s.z > 0.000001)) {
+        gl_FragColor = vec4(0.0);
+        return;
+    }
     vec2 uv = s.xy / s.z;
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || s.z <= 0.0) {
+    if (!(uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)) {
         gl_FragColor = vec4(0.0);
         return;
     }

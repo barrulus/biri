@@ -65,7 +65,7 @@ The zoom actions can also automatically open and close the overview:
 `overview-zoom-out` and `overview-zoom-cycle` will auto-open the overview if it is closed, and `overview-zoom-in` will auto-close the overview when zoomed in past the highest preset.
 This means you only need two binds (zoom-in and zoom-out) to fully control overview and zoom.
 
-Zoom changes are animated smoothly and reset to the config default when the overview closes.
+Zoom changes are animated smoothly. Closing and reopening the overview preserves the last zoom target; only the preset cycling index resets.
 You can configure the animation in the [`animations` section](./Configuration:-Animations.md#overview-zoom).
 
 ```kdl
@@ -143,3 +143,18 @@ overview {
     }
 }
 ```
+
+
+## Workspace rings
+
+Enable [`consolidated-carousel`](./Configuration:-Miscellaneous.md#consolidated-carousel) to give each output its own 3D ring. **Each face is one workspace belonging to that output**, including its empty workspace for opening new windows. Faces extend to include the full window layout, including columns scrolled off-screen and floating or sticky windows beyond the output edges. Long workspaces form longer faces, with a common window scale across each ring. Clicking an off-screen window in the preview activates it. Hidden workspaces and isolated outputs are excluded. This works on a single monitor; more monitors add separate rings.
+
+Opening the overview zooms out and forms the current output's workspace ring. Workspaces sit around a horizontal ring in a shared 3D view. At eye level the front workspaces can occlude the rear; tilting above or below the ring reveals them, with the entire workspace planes turning in perspective. Zooming out further, between `reveal-zoom` and `assembled-zoom`, reveals the other outputs' rings alongside it. The workspaces remain grouped by output. Click a face on another ring to bring that output's ring into the closer view, without moving the pointer to its physical monitor.
+
+Use `focus-column-left` / `focus-column-right`, Shift-wheel, workspace navigation, or a workspace-switch gesture to turn the selected ring. Clicking a side or rear workspace turns it to the front. Rotation continues in the same direction across the last/first workspace boundary. Each output remembers its own preview selection during the overview session.
+
+Browsing does not switch a physical monitor's workspace. Click a window on the settled front face or press Enter to activate the selected workspace and close the overview. Confirming a workspace on another output transfers keyboard focus and the pointer to that output. Enter also selects an empty workspace; clicking a face's background does not confirm it.
+
+Zoom actions, presets, reverse cycling and zoom persistence remain available. `assembled-zoom` is the zoom-out floor. Full-workspace textures are projected at the live zoom, so camera rotation and zoom can reuse unchanged content. Output aspect ratios and scales remain independent.
+
+Move the pointer above or below the screen centre to tilt the camera. Hold the right mouse button and drag vertically to set the viewing angle, or horizontally to rotate the selected workspace ring. Dragging can reach 80° above or below eye level, and the angle stays where you leave it until the overview is reopened. Configured mouse bindings take precedence. `pointer-elevation 0` inside `consolidated-carousel` disables hover tilt; right-button dragging remains available. Other physical monitors keep their normal desktop presentation while their workspace rings are browsed on the host.

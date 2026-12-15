@@ -384,6 +384,13 @@ pub struct Layout<W: LayoutElement> {
     /// units (see `carousel::ring_positions`): 0.0 = centered on the host
     /// (active) output. Initialized to 0.
     carousel_rotation: f64,
+    /// Source identities and slots from the last reconciled ring.
+    carousel_sources: Vec<(Output, f64)>,
+    workspace_carousels: HashMap<Output, WorkspaceCarousel>,
+    /// Explicit drag angle, retained until the next overview session.
+    carousel_camera_elevation: Option<f64>,
+    /// Presented pose at close; interpolated by the existing overview animation.
+    carousel_closing: Option<(f64, f64, f64, f64)>,
     /// In-flight animation from the previous rotation target to
     /// `carousel_rotation`. `None` once settled.
     carousel_rotation_anim: Option<Animation>,
@@ -395,6 +402,32 @@ pub struct Layout<W: LayoutElement> {
     floating_hidden: bool,
     /// Configurable properties of the layout.
     options: Rc<Options>,
+}
+
+/// Browsing a workspace ring does not switch the physical output's workspace.
+#[derive(Debug)]
+struct WorkspaceCarousel {
+    order: Vec<WorkspaceId>,
+    active: WorkspaceId,
+    target: f64,
+    animation: Option<Animation>,
+    gesture: Option<(SwipeTracker, f64, bool)>,
+}
+
+impl WorkspaceCarousel {
+    fn selected(&self) -> WorkspaceId {
+        self.order[(self.target.round() as isize).rem_euclid(self.order.len() as isize) as usize]
+    }
+
+    fn rotation(&self) -> f64 {
+        if let Some((tracker, start, _)) = &self.gesture {
+            start + tracker.pos() / OVERVIEW_GESTURE_MOVEMENT
+        } else {
+            self.animation
+                .as_ref()
+                .map_or(self.target, Animation::value)
+        }
+    }
 }
 
 /// Phase of an in-flight `Pullback` choreography.
@@ -799,6 +832,10 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             carousel_rotation: 0.,
+            carousel_sources: Vec::new(),
+            workspace_carousels: HashMap::new(),
+            carousel_camera_elevation: None,
+            carousel_closing: None,
             carousel_rotation_anim: None,
             carousel_pullback: None,
             floating_hidden: false,
@@ -834,6 +871,10 @@ impl<W: LayoutElement> Layout<W> {
             overview_open: false,
             overview_progress: None,
             carousel_rotation: 0.,
+            carousel_sources: Vec::new(),
+            workspace_carousels: HashMap::new(),
+            carousel_camera_elevation: None,
+            carousel_closing: None,
             carousel_rotation_anim: None,
             carousel_pullback: None,
             floating_hidden,
@@ -1139,17 +1180,7 @@ impl<W: LayoutElement> Layout<W> {
             }
         };
 
-        // The removed output may have been the rotation target, and ring
-        // indices shift regardless of which one went away (the ring is
-        // built fresh per-frame from the remaining outputs, but
-        // `carousel_rotation` is a ring-position value left over from
-        // before the removal) — snap home rather than try to figure out
-        // where the old target landed in the new ring.
-        if self.overview_open && self.options.overview.consolidated_carousel.is_some() {
-            self.carousel_rotation = 0.;
-            self.carousel_rotation_anim = None;
-            self.carousel_pullback = None;
-        }
+        self.reconcile_carousel_sources();
 
         // If the removed output was the active one, active_monitor_idx above
         // silently shifted onto whichever monitor now sits at that index.
@@ -2279,6 +2310,191 @@ impl<W: LayoutElement> Layout<W> {
             .collect()
     }
 
+    fn reconcile_workspace_carousels(&mut self) {
+        if !self.carousel_configured() {
+            self.carousel_camera_elevation = None;
+            self.workspace_carousels.clear();
+            return;
+        }
+        let outputs: Vec<_> = self
+            .carousel_outputs()
+            .iter()
+            .map(|m| {
+                (
+                    m.output().clone(),
+                    m.carousel_workspaces()
+                        .map(|ws| ws.id())
+                        .collect::<Vec<_>>(),
+                    m.active_workspace_ref().id(),
+                )
+            })
+            .collect();
+        self.workspace_carousels
+            .retain(|output, _| outputs.iter().any(|(o, _, _)| o == output));
+        for (output, order, active) in outputs {
+            if order.is_empty() {
+                continue;
+            }
+            let state =
+                self.workspace_carousels
+                    .entry(output)
+                    .or_insert_with(|| WorkspaceCarousel {
+                        target: order.iter().position(|id| *id == active).unwrap_or(0) as f64,
+                        order: order.clone(),
+                        active,
+                        animation: None,
+                        gesture: None,
+                    });
+            if state.order != order {
+                let selected = state.selected();
+                state.target = order
+                    .iter()
+                    .position(|id| *id == selected)
+                    .or_else(|| order.iter().position(|id| *id == active))
+                    .unwrap_or(0) as f64;
+                state.order = order;
+                state.animation = None;
+                state.gesture = None;
+            }
+            if state.active != active {
+                state.active = active;
+                let index = state.order.iter().position(|id| *id == active).unwrap_or(0);
+                let from = state.rotation();
+                state.target = carousel::nearest_slot(index as f64, from, state.order.len());
+                state.gesture = None;
+                state.animation = Some(Animation::new(
+                    self.clock.clone(),
+                    from,
+                    state.target,
+                    0.,
+                    self.options.animations.overview_open_close.0,
+                ));
+            }
+            if state.animation.as_ref().is_some_and(|a| a.is_done()) {
+                state.animation = None;
+            }
+        }
+    }
+
+    pub fn carousel_workspace_selected(&self, output: &Output) -> Option<WorkspaceId> {
+        let mon = self.monitor_for_output(output)?;
+        let selected = self
+            .workspace_carousels
+            .get(output)
+            .map(WorkspaceCarousel::selected)
+            .unwrap_or_else(|| mon.active_workspace_ref().id());
+        mon.carousel_workspaces()
+            .any(|ws| ws.id() == selected)
+            .then_some(selected)
+    }
+
+    pub fn carousel_camera_elevation(&self, pointer_elevation: f64) -> f64 {
+        self.carousel_camera_elevation.unwrap_or(
+            (carousel::DEFAULT_ELEVATION + pointer_elevation)
+                .clamp(-carousel::MAX_ELEVATION, carousel::MAX_ELEVATION),
+        )
+    }
+
+    pub fn set_carousel_camera_elevation(&mut self, elevation: f64) {
+        if self.overview_open && self.carousel_configured() && elevation.is_finite() {
+            self.carousel_camera_elevation =
+                Some(elevation.clamp(-carousel::MAX_ELEVATION, carousel::MAX_ELEVATION));
+        }
+    }
+
+    pub fn carousel_workspace_rotation(&self, output: &Output) -> f64 {
+        let Some(mon) = self.monitor_for_output(output) else {
+            return 0.;
+        };
+        let rotation = self
+            .workspace_carousels
+            .get(output)
+            .map_or(mon.workspace_render_idx(), WorkspaceCarousel::rotation);
+        if self.carousel_is_closing() {
+            let home = carousel::nearest_slot(
+                mon.workspace_render_idx(),
+                rotation,
+                mon.carousel_workspaces().count(),
+            );
+            home + (rotation - home) * self.carousel_close_fraction()
+        } else {
+            rotation
+        }
+    }
+
+    pub fn carousel_workspace_rotating(&self, output: &Output) -> bool {
+        self.workspace_carousels
+            .get(output)
+            .is_some_and(|s| s.animation.is_some() || s.gesture.is_some())
+    }
+
+    /// Rotate workspace faces within the selected output's ring, including on a single monitor.
+    pub fn carousel_rotate_workspace(&mut self, delta: isize) {
+        if !self.overview_open || !self.carousel_configured() {
+            return;
+        }
+        self.reconcile_workspace_carousels();
+        let Some(output) = self.carousel_selected_output() else {
+            return;
+        };
+        let Some(state) = self.workspace_carousels.get_mut(&output) else {
+            return;
+        };
+        if state.order.len() < 2 {
+            return;
+        }
+        let from = state.rotation();
+        state.gesture = None;
+        state.target += delta as f64;
+        state.animation = Some(Animation::new(
+            self.clock.clone(),
+            from,
+            state.target,
+            0.,
+            self.options.animations.overview_open_close.0,
+        ));
+    }
+
+    pub fn carousel_select_workspace(&mut self, output: &Output, workspace: WorkspaceId) {
+        let changing_output = self.carousel_selected_output().as_ref() != Some(output);
+        self.reconcile_workspace_carousels();
+        let Some(state) = self.workspace_carousels.get_mut(output) else {
+            return;
+        };
+        let Some(index) = state.order.iter().position(|id| *id == workspace) else {
+            return;
+        };
+        let from = state.rotation();
+        state.gesture = None;
+        state.target = carousel::nearest_slot(index as f64, from, state.order.len());
+        state.animation = Some(Animation::new(
+            self.clock.clone(),
+            from,
+            state.target,
+            0.,
+            self.options.animations.overview_open_close.0,
+        ));
+        if let Some(slot) = self.carousel_slot_for_output(output) {
+            self.carousel_pullback = None;
+            self.retarget_carousel_rotation(slot);
+            if changing_output {
+                if let Some(config) = self.options.overview.consolidated_carousel {
+                    self.retarget_active_monitor_zoom(config.reveal_zoom);
+                }
+            }
+        }
+    }
+
+    /// First zoom stage forms workspace faces; the existing reveal band then exposes other rings.
+    pub fn carousel_workspace_reveal(&self) -> f64 {
+        let Some(config) = self.options.overview.consolidated_carousel else {
+            return 0.;
+        };
+        ((1. - self.carousel_presented_zoom())
+            / (1. - config.reveal_zoom.max(self.options.overview.zoom)))
+        .clamp(0., 1.)
+    }
+
     /// Current animated rotation value, in ring-position units. Interpolates
     /// while `carousel_rotation_anim` is in flight; equals
     /// `carousel_rotation_target()` once settled.
@@ -2301,6 +2517,56 @@ impl<W: LayoutElement> Layout<W> {
     /// mid-animation.
     pub fn carousel_rotating(&self) -> bool {
         self.carousel_rotation_anim.is_some()
+    }
+
+    fn capture_carousel_close(&mut self) {
+        if self.overview_open && self.carousel_configured() {
+            self.carousel_closing = Some((
+                self.carousel_rotation(),
+                self.overview_zoom(),
+                self.carousel_reveal(),
+                self.overview_progress.as_ref().map_or(1., |p| p.value()),
+            ));
+            for state in self.workspace_carousels.values_mut() {
+                state.target = state.rotation();
+                state.animation = None;
+                state.gesture = None;
+            }
+        }
+    }
+
+    fn carousel_close_fraction(&self) -> f64 {
+        let from = self.carousel_closing.map_or(1., |(_, _, _, from)| from);
+        let progress = self.overview_progress.as_ref().map_or(0., |p| p.value());
+        (progress / from.max(1e-6)).clamp(0., 1.)
+    }
+
+    pub fn carousel_is_closing(&self) -> bool {
+        !self.overview_open && self.carousel_closing.is_some() && self.overview_progress.is_some()
+    }
+
+    pub fn overview_presentation_progress(&self) -> f64 {
+        self.overview_progress
+            .as_ref()
+            .map_or(0., |p| p.value().clamp(0., 1.))
+    }
+
+    pub fn carousel_presented_rotation(&self) -> f64 {
+        if self.carousel_is_closing() {
+            let rotation = self.carousel_closing.unwrap().0;
+            let home = carousel::nearest_slot(0., rotation, self.carousel_ring().len());
+            home + (rotation - home) * self.carousel_close_fraction()
+        } else {
+            self.carousel_rotation()
+        }
+    }
+
+    pub fn carousel_presented_zoom(&self) -> f64 {
+        if self.carousel_is_closing() {
+            1. + (self.carousel_closing.unwrap().1 - 1.) * self.carousel_close_fraction()
+        } else {
+            self.overview_zoom()
+        }
     }
 
     /// Ring position (see `carousel::ring_positions`) for every monitor in
@@ -2331,6 +2597,76 @@ impl<W: LayoutElement> Layout<W> {
             .collect()
     }
 
+    /// Resolve periodic selection once, by output identity, for all consumers.
+    pub fn carousel_selected_output(&self) -> Option<Output> {
+        let outputs = self.carousel_outputs();
+        if !self.carousel_sources.is_empty() {
+            let (output, _) = self.carousel_sources.iter().find(|(_, slot)| {
+                carousel::same_slot(
+                    *slot,
+                    self.carousel_rotation_target(),
+                    self.carousel_sources.len(),
+                )
+            })?;
+            return outputs
+                .iter()
+                .any(|m| m.output() == output)
+                .then(|| output.clone());
+        }
+        let ring = self.carousel_ring();
+        let (idx, _) = ring.iter().find(|(_, slot)| {
+            carousel::same_slot(*slot, self.carousel_rotation_target(), ring.len())
+        })?;
+        Some(outputs[*idx].output().clone())
+    }
+
+    pub fn carousel_selected_is_host(&self) -> bool {
+        self.carousel_selected_output().as_ref() == self.active_output()
+    }
+
+    pub fn carousel_slot_for_output(&self, output: &Output) -> Option<f64> {
+        let outputs = self.carousel_outputs();
+        self.carousel_ring()
+            .into_iter()
+            .find_map(|(idx, slot)| (outputs[idx].output() == output).then_some(slot))
+    }
+
+    /// Preserve the selected output across membership/order changes. A departed
+    /// selection returns home; no texture or target can silently change identity.
+    fn reconcile_carousel_sources(&mut self) {
+        let outputs = self.carousel_outputs();
+        let current: Vec<_> = self
+            .carousel_ring()
+            .into_iter()
+            .map(|(idx, slot)| (outputs[idx].output().clone(), slot))
+            .collect();
+        if current == self.carousel_sources {
+            return;
+        }
+        if !self.carousel_sources.is_empty() {
+            self.carousel_closing = None;
+            let target = self
+                .carousel_pullback
+                .as_ref()
+                .map_or(self.carousel_rotation_target(), |p| p.target);
+            let selected = self
+                .carousel_sources
+                .iter()
+                .find(|(_, slot)| carousel::same_slot(*slot, target, self.carousel_sources.len()))
+                .map(|(output, _)| output);
+            let slot = current
+                .iter()
+                .find(|(output, _)| Some(output) == selected)
+                .map_or(0., |(_, slot)| *slot);
+            self.carousel_rotation = slot;
+            self.carousel_rotation_anim = None;
+            if let Some(pullback) = self.carousel_pullback.take() {
+                self.retarget_active_monitor_zoom(pullback.restore_zoom);
+            }
+        }
+        self.carousel_sources = current;
+    }
+
     /// Snap the rotation to 0.0 (host/active output), instantly, canceling any
     /// in-flight animation. Called when the carousel/overview opens so it
     /// starts centered on the output the user is looking at. No-op if the
@@ -2345,6 +2681,7 @@ impl<W: LayoutElement> Layout<W> {
             .any(|m| m.output() == &active)
         {
             self.carousel_rotation = 0.;
+            self.carousel_sources.clear();
             self.carousel_rotation_anim = None;
         }
     }
@@ -2353,6 +2690,7 @@ impl<W: LayoutElement> Layout<W> {
     /// the ring extent (cyclic wrap preserved from the old index-based
     /// semantics). No-op if fewer than 2 outputs are eligible.
     pub fn rotate_carousel(&mut self, delta: isize) {
+        self.reconcile_carousel_sources();
         let Some(new_target) = self.carousel_rotate_target(delta) else {
             return;
         };
@@ -2370,18 +2708,11 @@ impl<W: LayoutElement> Layout<W> {
             return None;
         }
 
-        let mut positions: Vec<f64> = ring.iter().map(|&(_, pos)| pos).collect();
-        positions.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-        let current = self.carousel_rotation_target();
-        let cur_idx = positions
-            .iter()
-            .position(|&p| (p - current).abs() < 0.5)
-            .unwrap_or(0) as isize;
-
-        let len = positions.len() as isize;
-        let new_idx = (cur_idx + delta).rem_euclid(len) as usize;
-        Some(positions[new_idx])
+        let current = self
+            .carousel_pullback
+            .as_ref()
+            .map_or(self.carousel_rotation_target(), |p| p.target);
+        Some(current + delta as f64)
     }
 
     /// Retargets the carousel rotation directly to `target`, an absolute
@@ -2404,6 +2735,7 @@ impl<W: LayoutElement> Layout<W> {
     /// their zoom. No-op when the overview is closed, the carousel isn't
     /// configured, or fewer than 2 outputs are eligible.
     pub fn carousel_request_rotate(&mut self, delta: isize) {
+        self.reconcile_carousel_sources();
         if !self.overview_open || self.options.overview.consolidated_carousel.is_none() {
             return;
         }
@@ -2411,7 +2743,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
 
-        if self.carousel_reveal() >= 1. {
+        if self.carousel_reveal() >= 1. && self.carousel_pullback.is_none() {
             self.rotate_carousel(delta);
             return;
         }
@@ -2427,6 +2759,12 @@ impl<W: LayoutElement> Layout<W> {
     /// `carousel_request_rotate`, but takes the ring-position target
     /// directly rather than a step delta.
     pub fn carousel_request_rotate_to(&mut self, ring_target: f64) {
+        self.reconcile_carousel_sources();
+        let ring_target = carousel::nearest_slot(
+            ring_target,
+            self.carousel_rotation(),
+            self.carousel_ring().len(),
+        );
         if !self.overview_open || self.options.overview.consolidated_carousel.is_none() {
             return;
         }
@@ -2434,7 +2772,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
 
-        if self.carousel_reveal() >= 1. {
+        if self.carousel_reveal() >= 1. && self.carousel_pullback.is_none() {
             self.rotate_carousel_to(ring_target);
             return;
         }
@@ -3422,13 +3760,15 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_zoom(&self) -> f64 {
-        let progress = self.overview_progress.as_ref().map(|p| p.value());
-        // Use runtime zoom from active monitor, falling back to config default
-        let target_zoom = self
-            .active_monitor_ref()
-            .map(|m| m.overview_zoom_target())
-            .unwrap_or(self.options.overview.zoom);
-        compute_overview_zoom(target_zoom, progress)
+        self.active_monitor_ref().map_or_else(
+            || {
+                compute_overview_zoom(
+                    self.options.overview.zoom,
+                    self.overview_progress.as_ref().map(|p| p.value()),
+                )
+            },
+            Monitor::overview_zoom,
+        )
     }
 
     /// Carousel reveal progress: 0.0 when not configured, the overview is
@@ -3439,7 +3779,9 @@ impl<W: LayoutElement> Layout<W> {
             return 0.;
         };
         if !self.overview_open {
-            return 0.;
+            return self.carousel_closing.map_or(0., |(_, _, reveal, _)| {
+                reveal * self.carousel_close_fraction()
+            });
         }
         let zoom = self.overview_zoom();
         ((cc.reveal_zoom - zoom) / (cc.reveal_zoom - cc.assembled_zoom)).clamp(0., 1.)
@@ -3453,23 +3795,18 @@ impl<W: LayoutElement> Layout<W> {
         }
         self.overview_open
             && self.carousel_rotation_anim.is_none()
-            && self.carousel_rotation_target() != 0.0
+            && self.carousel_selected_output().is_some()
+            && !self.carousel_selected_is_host()
     }
 
-    /// Focus-jump from the settled-remote carousel lens: maps `uv` (normalized `[0,1]^2` over
-    /// the centered panel's quad, as produced by `point_in_quad_uv`) to a window on the target
+    /// Focus-jump from a settled carousel face (host or remote): maps `uv` (normalized `[0,1]^2`
+    /// over the centered panel's quad, as produced by `point_in_quad_uv`) to a window on the target
     /// output, activates it, focuses the target output, and closes the overview. Returns `false`
-    /// (no-op) when `in_carousel_lens()` doesn't hold, or when no window is found under the
+    /// (no-op) while rotating or closed, or when no window is found under the
     /// mapped point (a click on the panel's backdrop/gaps).
     ///
-    /// uv -> content-point mapping mirrors `Niri::update_panel_sources`'s recipe exactly: the
-    /// panel's texture is the target's own overview baked at the host's live overview zoom
-    /// (`Layout::overview_zoom` — `host` is `active_output()`, matching the prepass's call-site
-    /// gate), rendered unshifted (target's own origin, no relocate) with its extent pinned to the
-    /// target's FULL view box by the backdrop element. The panel shader samples that whole
-    /// texture across `[0,1]^2` with no further letterbox/crop of its own (the quad itself is
-    /// letterboxed to the target view's aspect in `render_inner`), so:
-    /// `content_point = uv * target_view`, hit-tested at the same live zoom.
+    /// UV maps into the selected workspace's native output viewport. The camera
+    /// inverse already accounts for the ring pose, aspect fit and overview zoom.
     pub fn carousel_focus_jump(&mut self, uv: (f64, f64)) -> bool {
         self.carousel_focus_jump_at(Some(uv))
     }
@@ -3482,7 +3819,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     fn carousel_focus_jump_at(&mut self, uv: Option<(f64, f64)>) -> bool {
-        if !self.in_carousel_lens() {
+        if !self.overview_open || self.carousel_rotating() {
             return false;
         }
 
@@ -3491,44 +3828,46 @@ impl<W: LayoutElement> Layout<W> {
         }
         // Same zoom the panel prepass bakes with (the host is the active
         // output, so this is the host's live overview zoom).
-        let bake_zoom = self.overview_zoom();
+        let Some(target_output) = self.carousel_selected_output() else {
+            return false;
+        };
+        let Some(target_mon) = self.monitor_for_output(&target_output) else {
+            return false;
+        };
 
-        let rotation = self.carousel_rotation_target();
-        let ring = self.carousel_ring();
-        let outputs = self.carousel_outputs();
-        let Some(&(target_idx, _)) = ring
-            .iter()
-            .find(|(_, ring_pos)| ring_pos.round() == rotation.round())
+        let Some(workspace) = self.carousel_workspace_selected(&target_output) else {
+            return false;
+        };
+        if self.carousel_workspace_rotating(&target_output) {
+            return false;
+        }
+        let Some(ws) = target_mon
+            .carousel_workspaces()
+            .find(|ws| ws.id() == workspace)
         else {
             return false;
         };
-        let Some(target_mon) = outputs.get(target_idx) else {
-            return false;
-        };
-
-        let target_output = target_mon.output().clone();
-
         let window_id = match uv {
             Some((u, v)) => {
-                let target_view = target_mon.view_size();
-
-                // Texture extent == the target's full view box (see the doc above), so uv maps
-                // straight onto it.
-                let point = Point::from((u * target_view.w, v * target_view.h));
-                let Some((win, _hit)) = target_mon.window_under_at_zoom(bake_zoom, point) else {
+                let Some(bounds) = target_mon.carousel_workspace_bounds(workspace) else {
                     return false;
                 };
-                win.id().clone()
-            }
-            None => {
-                let Some(win) = target_mon.active_window() else {
+                let point = bounds.loc + Point::from((u * bounds.size.w, v * bounds.size.h));
+                let Some((win, _)) = target_mon.window_under_in_workspace(workspace, point) else {
                     return false;
                 };
-                win.id().clone()
+                Some(win.id().clone())
             }
+            None => ws.active_window().map(|win| win.id().clone()),
         };
-
-        self.activate_window(&window_id);
+        if let Some(window) = window_id {
+            self.activate_window(&window);
+        } else if let Some(mon) = self.monitor_for_output_mut(&target_output) {
+            let Some(index) = mon.idx_of_ws(workspace) else {
+                return false;
+            };
+            mon.activate_workspace(index);
+        }
         self.focus_output(&target_output);
         self.close_overview();
         true
@@ -3542,14 +3881,10 @@ impl<W: LayoutElement> Layout<W> {
     /// Returns `false` (no-op) when `in_carousel_lens()` doesn't hold — the
     /// caller falls back to normal routing.
     pub fn carousel_lens_switch_workspace(&mut self, up: bool) -> bool {
-        let Some(mon) = self.carousel_lens_monitor_mut() else {
+        if !self.overview_open || !self.carousel_configured() {
             return false;
-        };
-        if up {
-            mon.switch_workspace_up();
-        } else {
-            mon.switch_workspace_down();
         }
+        self.carousel_rotate_workspace(if up { -1 } else { 1 });
         true
     }
 
@@ -3558,50 +3893,36 @@ impl<W: LayoutElement> Layout<W> {
     /// settled must scroll the remote's active workspace, not the workspace
     /// under the cursor on the host.
     pub fn carousel_lens_focus_column(&mut self, right: bool) -> bool {
-        let Some(mon) = self.carousel_lens_monitor_mut() else {
+        if !self.overview_open || !self.carousel_configured() {
+            return false;
+        }
+        let Some(output) = self.carousel_selected_output() else {
             return false;
         };
-        let ws = mon.active_workspace();
-        if right {
-            ws.focus_column_in_direction(true);
-        } else {
-            ws.focus_column_in_direction(false);
-        }
+        let Some(workspace) = self.carousel_workspace_selected(&output) else {
+            return false;
+        };
+        let Some(mon) = self.monitor_for_output_mut(&output) else {
+            return false;
+        };
+        let Some(ws) = mon.workspaces.iter_mut().find(|ws| ws.id() == workspace) else {
+            return false;
+        };
+        ws.focus_column_in_direction(right);
         true
     }
 
-    /// Resolve wheel and gesture axes against the monitor shown in the carousel lens.
+    /// Resolve gestures against the workspace actually shown in the selected ring.
     pub fn carousel_lens_main_axis(&self) -> Option<niri_config::MainAxis> {
-        if !self.in_carousel_lens() {
+        if !self.overview_open || !self.carousel_configured() {
             return None;
         }
-        let rotation = self.carousel_rotation_target();
-        let ring = self.carousel_ring();
-        let (target_idx, _) = ring
-            .iter()
-            .find(|(_, pos)| pos.round() == rotation.round())?;
-        let outputs = self.carousel_outputs();
-        Some(outputs.get(*target_idx)?.active_workspace_ref().main_axis())
-    }
-
-    /// The monitor the settled lens is showing, when `in_carousel_lens()`
-    /// holds (rotation settled on a non-host ring member).
-    fn carousel_lens_monitor_mut(&mut self) -> Option<&mut Monitor<W>> {
-        if !self.in_carousel_lens() {
-            return None;
-        }
-
-        let rotation = self.carousel_rotation_target();
-        let target_output = {
-            let ring = self.carousel_ring();
-            let outputs = self.carousel_outputs();
-            let &(target_idx, _) = ring
-                .iter()
-                .find(|(_, ring_pos)| ring_pos.round() == rotation.round())?;
-            outputs.get(target_idx)?.output().clone()
-        };
-
-        self.monitor_for_output_mut(&target_output)
+        let output = self.carousel_selected_output()?;
+        let workspace = self.carousel_workspace_selected(&output)?;
+        let mon = self.monitor_for_output(&output)?;
+        mon.carousel_workspaces()
+            .find(|ws| ws.id() == workspace)
+            .map(|ws| ws.main_axis())
     }
 
     #[cfg(test)]
@@ -3775,7 +4096,7 @@ impl<W: LayoutElement> Layout<W> {
             // consolidated host-monitor clause cannot be asserted. The
             // isolated-output clause has no such dependency and still applies.
             let carousel_settled_home =
-                self.carousel_rotation_anim.is_none() && self.carousel_rotation == 0.0;
+                self.carousel_rotation_anim.is_none() && self.carousel_selected_is_host();
             if consolidated && !carousel_settled_home {
                 if monitor.isolated {
                     assert!(!monitor.overview_open);
@@ -3977,6 +4298,9 @@ impl<W: LayoutElement> Layout<W> {
                     self.overview_progress = Some(OverviewProgress::Open);
                 } else {
                     self.overview_progress = None;
+                    self.carousel_closing = None;
+                    self.carousel_sources.clear();
+                    self.workspace_carousels.clear();
                 }
             }
         }
@@ -3987,28 +4311,9 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        // The ring can shrink without going through `remove_output` (e.g.
-        // the settled-remote's only window closes and `carousel_outputs()`
-        // filters it out via `has_windows`, or it becomes isolated via a
-        // config reload). `remove_output` already snaps the rotation home
-        // when an output physically disappears; this covers the remaining
-        // case where the output is still connected but no longer eligible.
-        // Cheap to gate: only bother recomputing the ring when there's
-        // actually a non-home rotation target to validate.
-        if self.overview_open
-            && self.options.overview.consolidated_carousel.is_some()
-            && self.carousel_rotation_target() != 0.0
-        {
-            let target = self.carousel_rotation_target();
-            let on_ring = self
-                .carousel_ring()
-                .iter()
-                .any(|&(_, pos)| pos.round() == target.round());
-            if !on_ring {
-                self.carousel_rotation = 0.;
-                self.carousel_rotation_anim = None;
-                self.carousel_pullback = None;
-            }
+        if self.overview_open || self.carousel_is_closing() {
+            self.reconcile_carousel_sources();
+            self.reconcile_workspace_carousels();
         }
 
         match &mut self.monitor_set {
@@ -4073,7 +4378,12 @@ impl<W: LayoutElement> Layout<W> {
             return true;
         }
 
-        if self.carousel_rotation_anim.is_some() {
+        if self.carousel_rotation_anim.is_some()
+            || self
+                .workspace_carousels
+                .values()
+                .any(|s| s.animation.is_some())
+        {
             return true;
         }
 
@@ -4134,8 +4444,11 @@ impl<W: LayoutElement> Layout<W> {
         };
 
         let consolidated = self.options.overview.consolidated_carousel.is_some();
+        let preparing_carousel = consolidated
+            && self.overview_progress.is_some()
+            && output.is_none_or(|output| monitors[*active_monitor_idx].output() == output);
         for (idx, mon) in monitors.iter_mut().enumerate() {
-            if output.is_none_or(|output| mon.output == *output) {
+            if preparing_carousel || output.is_none_or(|output| mon.output == *output) {
                 let is_active = self.is_active
                     && idx == *active_monitor_idx
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
@@ -4149,6 +4462,9 @@ impl<W: LayoutElement> Layout<W> {
                 };
                 mon.set_overview_progress(progress);
                 mon.update_render_elements(is_active);
+                if consolidated && self.overview_progress.is_some() {
+                    mon.update_carousel_render_elements(is_active);
+                }
             }
         }
     }
@@ -4344,6 +4660,10 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         self.options = options;
+        if !self.carousel_configured() {
+            self.carousel_camera_elevation = None;
+            self.workspace_carousels.clear();
+        }
     }
 
     pub fn toggle_width(&mut self, forwards: bool) {
@@ -4983,6 +5303,7 @@ impl<W: LayoutElement> Layout<W> {
     /// Callers that don't need that can just drop the return value.
     fn on_active_monitor_changed(&mut self) -> Option<Pullback> {
         let pullback = self.carousel_pullback.take();
+        self.carousel_closing = None;
 
         if self.overview_open {
             trace!(
@@ -4994,6 +5315,7 @@ impl<W: LayoutElement> Layout<W> {
                 self.active_output().map(|o| o.name()),
             );
             self.carousel_rotation = 0.;
+            self.carousel_sources.clear();
             self.carousel_rotation_anim = None;
             self.set_monitors_overview_state();
         }
@@ -5460,6 +5782,19 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn workspace_switch_gesture_begin(&mut self, output: &Output, is_touchpad: bool) {
+        if self.overview_open && self.carousel_configured() {
+            self.reconcile_workspace_carousels();
+            let selected = self.carousel_selected_output();
+            for (output, state) in &mut self.workspace_carousels {
+                state.gesture = None;
+                if Some(output) == selected.as_ref() {
+                    let from = state.rotation();
+                    state.animation = None;
+                    state.gesture = Some((SwipeTracker::new(), from, is_touchpad));
+                }
+            }
+            return;
+        }
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => unreachable!(),
@@ -5482,6 +5817,15 @@ impl<W: LayoutElement> Layout<W> {
         timestamp: Duration,
         is_touchpad: bool,
     ) -> Option<Option<Output>> {
+        for state in self.workspace_carousels.values_mut() {
+            if let Some((tracker, start, touchpad)) = &mut state.gesture {
+                if *touchpad == is_touchpad {
+                    tracker.push(delta_y, timestamp);
+                    state.target = (*start + tracker.pos() / OVERVIEW_GESTURE_MOVEMENT).round();
+                    return Some(self.active_output().cloned());
+                }
+            }
+        }
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => return None,
@@ -5503,6 +5847,27 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn workspace_switch_gesture_end(&mut self, is_touchpad: Option<bool>) -> Option<Output> {
+        for state in self.workspace_carousels.values_mut() {
+            if state
+                .gesture
+                .as_ref()
+                .is_some_and(|(_, _, touchpad)| is_touchpad.is_none_or(|t| t == *touchpad))
+            {
+                let from = state.rotation();
+                let (mut tracker, start, _) = state.gesture.take().unwrap();
+                tracker.push(0., self.clock.now_unadjusted());
+                state.target =
+                    (start + tracker.projected_end_pos() / OVERVIEW_GESTURE_MOVEMENT).round();
+                state.animation = Some(Animation::new(
+                    self.clock.clone(),
+                    from,
+                    state.target,
+                    tracker.velocity() / OVERVIEW_GESTURE_MOVEMENT,
+                    self.options.animations.overview_open_close.0,
+                ));
+                return self.active_output().cloned();
+            }
+        }
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => return None,
@@ -5523,6 +5888,20 @@ impl<W: LayoutElement> Layout<W> {
         workspace_idx: Option<usize>,
         is_touchpad: bool,
     ) {
+        let selected = if self.overview_open && self.carousel_configured() {
+            self.carousel_selected_output().and_then(|output| {
+                let workspace = self.carousel_workspace_selected(&output)?;
+                let index = self.monitor_for_output(&output)?.idx_of_ws(workspace)?;
+                Some((output, index))
+            })
+        } else {
+            None
+        };
+        let (output, workspace_idx) = selected
+            .as_ref()
+            .map_or((output, workspace_idx), |(output, index)| {
+                (output, Some(*index))
+            });
         let monitors = match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => monitors,
             MonitorSet::NoOutputs { .. } => unreachable!(),
@@ -5592,6 +5971,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_gesture_begin(&mut self) {
+        if !self.overview_open {
+            self.carousel_camera_elevation = None;
+        }
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
@@ -5647,11 +6029,23 @@ impl<W: LayoutElement> Layout<W> {
 
         velocity *=
             OVERVIEW_GESTURE_RUBBER_BAND.clamp_derivative(0., 1., gesture.start + current_pos);
+        let from = gesture.value;
+
+        if new_value == 0. {
+            self.capture_carousel_close();
+            self.carousel_rotation = 0.;
+            self.carousel_sources.clear();
+            self.carousel_rotation_anim = None;
+            self.carousel_pullback = None;
+            for monitor in self.monitors_mut() {
+                monitor.reset_overview_zoom();
+            }
+        }
 
         self.overview_open = new_value == 1.;
         self.overview_progress = Some(OverviewProgress::Animation(Animation::new(
             self.clock.clone(),
-            gesture.value,
+            from,
             new_value,
             velocity,
             self.options.animations.overview_open_close.0,
@@ -6684,13 +7078,18 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_overview(&mut self) {
+        self.capture_carousel_close();
         self.overview_open = !self.overview_open;
 
         if self.overview_open {
+            self.carousel_camera_elevation = None;
             // Instant snap to host (ring position 0.0), not `reset_carousel_center()`:
             // the overview-open animation handles the visual transition, so no
             // rotation animation should run alongside it.
             self.carousel_rotation = 0.;
+            self.carousel_sources.clear();
+            self.carousel_closing = None;
+            self.workspace_carousels.clear();
             self.carousel_rotation_anim = None;
             self.carousel_pullback = None;
         }
@@ -6703,10 +7102,10 @@ impl<W: LayoutElement> Layout<W> {
                 monitor.reset_overview_zoom();
             }
 
-            // Snap carousel rotation home instantly (no animation — the
-            // overview close animation is the transition) so a remote output
-            // never keeps painting its lens panel after the overview closes.
+            // Reset logical selection immediately. The captured presented pose
+            // returns home using the existing overview close animation.
             self.carousel_rotation = 0.;
+            self.carousel_sources.clear();
             self.carousel_rotation_anim = None;
 
             // Cancel any in-flight pull-back choreography outright; there's
@@ -6756,6 +7155,7 @@ impl<W: LayoutElement> Layout<W> {
             return false;
         }
 
+        self.capture_carousel_close();
         self.overview_open = false;
 
         // Reset only the preset index so the next open starts fresh,
@@ -6765,10 +7165,9 @@ impl<W: LayoutElement> Layout<W> {
             monitor.reset_overview_zoom_preset_idx();
         }
 
-        // Snap carousel rotation home instantly (no animation — the
-        // overview close animation is the transition) so a remote output
-        // never keeps painting its lens panel after the overview closes.
+        // Reset logical selection; keep the presented pose until close finishes.
         self.carousel_rotation = 0.;
+        self.carousel_sources.clear();
         self.carousel_rotation_anim = None;
 
         // Cancel any in-flight pull-back choreography outright; there's

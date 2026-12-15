@@ -4,6 +4,79 @@
 //! projected with a simple pinhole model (focal length `focal`, in the same
 //! logical units as the rectangle). Corners are returned TL, TR, BR, BL.
 
+/// Shared CPU/GPU projective denominator floor (also in panel.frag).
+pub const PROJECTIVE_EPSILON: f32 = 1e-6;
+
+/// Validated presented geometry. Rendering and input retain the same inverse;
+/// an invalid face never replaces a current frame with last-good geometry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedQuad {
+    pub corners: [[f64; 2]; 4],
+    pub bounds: (f64, f64, f64, f64),
+    pub inverse: glam::Mat3,
+}
+
+impl ProjectedQuad {
+    pub fn new(corners: [[f64; 2]; 4]) -> Option<Self> {
+        let inverse = sampling_matrix(&corners)?;
+        Some(Self {
+            corners,
+            bounds: bounding_box(&corners),
+            inverse,
+        })
+    }
+
+    /// Project a centered subrectangle through this exact camera homography.
+    pub fn centered_subquad(&self, width: f64, height: f64) -> Option<Self> {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.
+            || height <= 0.
+            || width > 1.
+            || height > 1.
+        {
+            return None;
+        }
+        if width == 1. && height == 1. {
+            return Some(*self);
+        }
+        let h = unit_to_quad_homography(&self.corners)?;
+        let left = (1. - width) / 2.;
+        let top = (1. - height) / 2.;
+        let mut corners = [[0.; 2]; 4];
+        for (i, (u, v)) in [
+            (left, top),
+            (left + width, top),
+            (left + width, top + height),
+            (left, top + height),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let q = h[2][0] * u + h[2][1] * v + h[2][2];
+            if !q.is_finite() || q <= f64::from(PROJECTIVE_EPSILON) {
+                return None;
+            }
+            corners[i] = [
+                (h[0][0] * u + h[0][1] * v + h[0][2]) / q,
+                (h[1][0] * u + h[1][1] * v + h[1][2]) / q,
+            ];
+        }
+        Self::new(corners)
+    }
+
+    pub fn uv(&self, point: (f64, f64)) -> Option<(f64, f64)> {
+        let (x, y, w, h) = self.bounds;
+        let s = self.inverse
+            * glam::Vec3::new(((point.0 - x) / w) as f32, ((point.1 - y) / h) as f32, 1.);
+        if !s.is_finite() || s.z <= PROJECTIVE_EPSILON {
+            return None;
+        }
+        let (u, v) = (s.x / s.z, s.y / s.z);
+        ((0.0..=1.).contains(&u) && (0.0..=1.).contains(&v)).then_some((u as f64, v as f64))
+    }
+}
+
 /// Screen-space corners of a tilted panel. Positive yaw recedes the right edge.
 pub fn tilted_panel_corners(
     center: (f64, f64),
@@ -47,6 +120,9 @@ pub fn bounding_box(corners: &[[f64; 2]; 4]) -> (f64, f64, f64, f64) {
 /// Projective mapping of the unit square (0,0)-(1,1) onto `corners`
 /// (Heckbert's method). Row-major. `None` when the quad is degenerate.
 pub fn unit_to_quad_homography(corners: &[[f64; 2]; 4]) -> Option<[[f64; 3]; 3]> {
+    if corners.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
     let [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = *corners;
     let sx = x0 - x1 + x2 - x3;
     let sy = y0 - y1 + y2 - y3;
@@ -74,7 +150,7 @@ pub fn invert_3x3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if det.abs() < 1e-12 {
+    if !det.is_finite() || det.abs() < 1e-12 {
         return None;
     }
     let inv_det = 1. / det;
@@ -100,16 +176,29 @@ pub fn invert_3x3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
 /// Matrix for the fragment shader: maps a point in bbox-normalized space
 /// (0..1 over the quad's bounding box) to texture uv. Column-major f32.
 pub fn sampling_matrix(corners: &[[f64; 2]; 4]) -> Option<glam::Mat3> {
+    if corners.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
     let (bx, by, bw, bh) = bounding_box(corners);
     if bw <= 0. || bh <= 0. {
         return None;
     }
     let norm: [[f64; 2]; 4] =
         std::array::from_fn(|i| [(corners[i][0] - bx) / bw, (corners[i][1] - by) / bh]);
+    // Positive winding in screen coordinates, with a nonzero area at every
+    // corner. Reject backfaces, bow ties and edge-on projections consistently.
+    for i in 0..4 {
+        let a = norm[i];
+        let b = norm[(i + 1) % 4];
+        let c = norm[(i + 2) % 4];
+        if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) <= 1e-6 {
+            return None;
+        }
+    }
     let h = unit_to_quad_homography(&norm)?;
     let inv = invert_3x3(&h)?;
     // Column-major for glam / GLSL.
-    Some(glam::Mat3::from_cols_array(&[
+    let matrix = glam::Mat3::from_cols_array(&[
         inv[0][0] as f32,
         inv[1][0] as f32,
         inv[2][0] as f32,
@@ -119,7 +208,8 @@ pub fn sampling_matrix(corners: &[[f64; 2]; 4]) -> Option<glam::Mat3> {
         inv[0][2] as f32,
         inv[1][2] as f32,
         inv[2][2] as f32,
-    ]))
+    ]);
+    matrix.is_finite().then_some(matrix)
 }
 
 /// Hit-tests a screen-space point `p` against a panel quad. Bbox-normalizes `p` the same way
@@ -127,19 +217,7 @@ pub fn sampling_matrix(corners: &[[f64; 2]; 4]) -> Option<glam::Mat3> {
 /// the uv coordinate when it falls inside the unit square `[0,1]^2`. `None` when `p` is outside
 /// the quad or the quad is degenerate (mirrors `sampling_matrix`'s `None` cases).
 pub fn point_in_quad_uv(corners: &[[f64; 2]; 4], p: (f64, f64)) -> Option<(f64, f64)> {
-    let m = sampling_matrix(corners)?;
-    let (bx, by, bw, bh) = bounding_box(corners);
-    let norm = glam::Vec3::new(((p.0 - bx) / bw) as f32, ((p.1 - by) / bh) as f32, 1.0);
-    let s = m * norm;
-    if s.z == 0.0 {
-        return None;
-    }
-    let (u, v) = (s.x / s.z, s.y / s.z);
-    if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
-        Some((u as f64, v as f64))
-    } else {
-        None
-    }
+    ProjectedQuad::new(*corners)?.uv(p)
 }
 
 #[cfg(test)]

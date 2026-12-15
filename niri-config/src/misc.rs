@@ -152,6 +152,8 @@ pub struct ZoomPresets(#[knuffel(arguments)] pub Vec<f64>);
 pub struct ConsolidatedCarousel {
     pub reveal_zoom: f64,
     pub assembled_zoom: f64,
+    /// Maximum hover-driven offset from the resting camera angle; zero disables hover tilt.
+    pub pointer_elevation: f64,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, PartialEq)]
@@ -160,6 +162,8 @@ pub struct ConsolidatedCarouselPart {
     pub reveal_zoom: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
     pub assembled_zoom: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub pointer_elevation: Option<FloatOrInt<0, 80>>,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, PartialEq)]
@@ -199,6 +203,7 @@ impl MergeWith<OverviewPart> for Overview {
             self.consolidated_carousel = Some(ConsolidatedCarousel {
                 reveal_zoom,
                 assembled_zoom,
+                pointer_elevation: cc.pointer_elevation.map_or(60., |v| v.0),
             });
         }
     }

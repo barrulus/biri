@@ -1,41 +1,19 @@
-/// Placement of one panel in the cover-flow ring, in host-view logical
-/// coordinates. Pure geometry: no texture/content concerns.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PanelPlacement {
-    /// Logical position of panel center on the host view.
-    pub center: (f64, f64),
-    /// Logical panel size before tilt.
-    pub size: (f64, f64),
-    /// Radians; positive recedes the RIGHT edge.
-    pub yaw: f64,
+//! Workspace rings in a common camera space. Each output owns one ring;
+//! full-workspace textures share a content scale and one camera projection.
+use std::f64::consts::{PI, TAU};
+
+use crate::render_helpers::panel_quad::ProjectedQuad;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Face {
+    pub quad: ProjectedQuad,
+    /// Camera depth, increasing away from the viewer (render near-first).
+    pub depth: f64,
     pub dim: f32,
-    /// Draw order: higher = nearer the viewer.
-    pub z: f64,
+    pub opacity: f32,
 }
 
-/// focal = FOCAL_FACTOR * view.w (used by the panel-quad projection consuming
-/// this module's placements; kept here as the tuned constant of record).
-pub const FOCAL_FACTOR: f64 = 1.5;
-/// Center panel height / view height at reveal = 1.
-const CENTER_FRACTION: f64 = 0.72;
-/// First side panel height / view height.
-const SIDE_FRACTION: f64 = 0.52;
-/// Per extra depth, side panel height shrinks by this scale.
-const SIDE_STEP_SCALE: f64 = 0.85;
-/// Radians, side panel yaw magnitude at depth 1.
-const SIDE_YAW: f64 = 0.9;
-const SIDE_YAW_STEP: f64 = 0.2;
-/// First side panel center offset, fraction of view.w.
-const SIDE_X: f64 = 0.36;
-const SIDE_X_STEP: f64 = 0.09;
-const SIDE_DIM: f32 = 0.78;
-const SIDE_DIM_STEP: f32 = 0.85;
-/// Beyond this depth, `panel_placement` returns `None`.
-const MAX_VISIBLE_DEPTH: f64 = 4.0;
-
-/// Signed ring position per output (same order as `positions`): host gets
-/// 0.0, outputs physically left of host get -1.0, -2.0... (nearest first),
-/// right likewise +1.0... Sort key: (x, y) of `Output::current_location()`.
+/// Signed slots in physical (x, y) order, with the host at zero.
 pub fn ring_positions(positions: &[(i32, i32)], host_idx: usize) -> Vec<f64> {
     let mut order: Vec<usize> = (0..positions.len()).collect();
     order.sort_by_key(|&i| positions[i]);
@@ -50,224 +28,407 @@ pub fn ring_positions(positions: &[(i32, i32)], host_idx: usize) -> Vec<f64> {
     ring
 }
 
-/// One side of the interpolation parameters at an integer depth (0 = center).
-struct SideParams {
-    height_frac: f64,
-    yaw: f64,
-    x_frac: f64,
-    dim: f32,
-}
-
-fn side_params_at_depth(depth: f64) -> SideParams {
-    // depth is a non-negative real (may be fractional via lerp callers, but
-    // here we only evaluate at integers >= 1; depth 0 is the center slot).
-    debug_assert!(depth >= 1.0);
-    let k = depth - 1.0; // 0-based extra steps beyond the first side slot
-    let height_frac = SIDE_FRACTION * SIDE_STEP_SCALE.powf(k);
-    let yaw = SIDE_YAW + SIDE_YAW_STEP * k;
-    let x_frac = SIDE_X + SIDE_X_STEP * k;
-    let dim = SIDE_DIM * SIDE_DIM_STEP.powf(k as f32);
-    SideParams {
-        height_frac,
-        yaw,
-        x_frac,
-        dim,
+/// Equivalent periodic slot closest to an unwrapped animated position.
+pub fn nearest_slot(slot: f64, position: f64, count: usize) -> f64 {
+    if count == 0 {
+        return slot;
     }
+    let period = count as f64;
+    slot + ((position - slot) / period).round() * period
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
+pub fn same_slot(a: f64, b: f64, count: usize) -> bool {
+    count > 0 && (nearest_slot(a, b, count) - b).abs() < 1e-6
 }
 
-fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+pub const DEFAULT_ELEVATION: f64 = 20. * PI / 180.;
+pub const MAX_ELEVATION: f64 = 80. * PI / 180.;
+
+/// Project separated workspace cards around a horizontal ring. Cards face
+/// forward with bounded yaw; the camera rotates every corner in the same 3D space.
+/// Fit a rotation-independent envelope to avoid camera pumping during a turn.
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+fn project_ring_face(
+    host: (f64, f64),
+    source: (f64, f64),
+    count: usize,
+    slot: f64,
+    rotation: f64,
+    zoom: f64,
+    elevation: f64,
+) -> Option<Face> {
+    project_ring_face_spacing(
+        host,
+        source,
+        count,
+        slot,
+        rotation,
+        zoom,
+        elevation,
+        (1., 1.),
+    )
 }
 
-/// Placement for one output at signed slot-delta d = ring_pos - rotation,
-/// assembled-ness `reveal` in [0,1]. `None` when fully off-screen.
-pub fn panel_placement(view: (f64, f64), d: f64, reveal: f64) -> Option<PanelPlacement> {
-    let ad = d.abs();
-    if ad > MAX_VISIBLE_DEPTH {
+#[allow(clippy::too_many_arguments)]
+fn project_ring_face_spacing(
+    host: (f64, f64),
+    source: (f64, f64),
+    count: usize,
+    slot: f64,
+    rotation: f64,
+    zoom: f64,
+    elevation: f64,
+    spread: (f64, f64),
+) -> Option<Face> {
+    let (width, height) = host;
+    let (sw, sh) = source;
+    if count == 0
+        || [width, height, sw, sh, zoom]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.)
+        || [slot, rotation, elevation].iter().any(|v| !v.is_finite())
+    {
         return None;
     }
-
-    let (view_w, view_h) = view;
-
-    if ad == 0.0 {
-        // Center slot: flat, undimmed, ignores reveal (live-host rule).
-        return Some(PanelPlacement {
-            center: (view_w / 2.0, view_h / 2.0),
-            size: (view_w * CENTER_FRACTION, view_h * CENTER_FRACTION),
-            yaw: 0.0,
-            dim: 1.0,
-            z: 100.0,
-        });
+    let theta = if count == 1 {
+        0.
+    } else {
+        TAU * (nearest_slot(slot, rotation, count) - rotation) / count as f64
+    };
+    let fit = (width / sw).min(height / sh);
+    let hw = sw * fit / 2.;
+    let hh = sh * fit / 2.;
+    let spacing = if count == 1 {
+        0.
+    } else {
+        1.35 / (2. * (PI / count as f64).sin())
+    };
+    let rx = 2. * hw * spacing * spread.0;
+    let rz = 2. * hh * spacing * 1.25 * spread.1;
+    let (se, ce) = elevation.clamp(-MAX_ELEVATION, MAX_ELEVATION).sin_cos();
+    let max_yaw = 0.45_f64;
+    let (sy, cy) = (max_yaw * theta.sin()).sin_cos();
+    let focal = (2. * hw).max(2. * hh) * (3. + spacing);
+    let center_x = rx * theta.sin();
+    let center_z = rz * (1. - theta.cos());
+    let depth = ce * center_z;
+    // Bound the whole orbit, independently of its rotation. Apply the same
+    // camera to this envelope as to the cards, including their vertical extent.
+    let z_margin = hw * max_yaw.sin();
+    let mut qmin = f64::INFINITY;
+    let mut top = f64::INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    for y in [-hh, hh] {
+        for z in [-z_margin, 2. * rz + z_margin] {
+            let q = focal + se * y + ce * z;
+            if q <= focal * 1e-4 {
+                return None;
+            }
+            qmin = qmin.min(q);
+            let py = focal * (ce * y - se * z) / q;
+            top = top.min(py);
+            bottom = bottom.max(py);
+        }
     }
-
-    let sign = d.signum();
-
-    // Bracket ad between two integer slots: slot 0 = center params, slot k>=1
-    // = side_params_at_depth(k).
-    let lo = ad.floor();
-    let hi = ad.ceil();
-    let t = ad - lo;
-
-    let (lo_h, lo_yaw, lo_x, lo_dim, lo_z) = if lo == 0.0 {
-        (CENTER_FRACTION, 0.0, 0.0, 1.0f32, 100.0)
+    let extent_x = (rx + hw) * focal / qmin;
+    let scene_fit = (width * 0.92 / (2. * extent_x)).min(height * 0.88 / (bottom - top));
+    let (scene_scale, center_y_offset) = if count == 1 {
+        (zoom, 0.)
     } else {
-        let p = side_params_at_depth(lo);
-        (p.height_frac, p.yaw, p.x_frac, p.dim, 100.0 - lo)
+        (scene_fit * zoom / 0.5, (top + bottom) / 2.)
     };
-    let (hi_h, hi_yaw, hi_x, hi_dim, hi_z) = if hi == 0.0 {
-        (CENTER_FRACTION, 0.0, 0.0, 1.0f32, 100.0)
-    } else {
-        let p = side_params_at_depth(hi);
-        (p.height_frac, p.yaw, p.x_frac, p.dim, 100.0 - hi)
-    };
+    let mut corners = [[0.; 2]; 4];
+    for (i, (x, y)) in [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+        .into_iter()
+        .enumerate()
+    {
+        let z = center_z + sy * x;
+        let py = ce * y - se * z;
+        let q = focal + se * y + ce * z;
+        if !q.is_finite() || q <= focal * 1e-4 {
+            return None;
+        }
+        corners[i] = [
+            width / 2. + focal * (center_x + cy * x) / q * scene_scale,
+            height / 2. + (focal * py / q - center_y_offset) * scene_scale,
+        ];
+    }
+    Some(Face {
+        quad: ProjectedQuad::new(corners)?,
+        depth,
+        dim: (1. - 0.12 * (1. - theta.cos()) / 2.) as f32,
+        opacity: 1.,
+    })
+}
 
-    let height_frac = lerp(lo_h, hi_h, t);
-    let yaw_mag = lerp(lo_yaw, hi_yaw, t);
-    let x_frac = lerp(lo_x, hi_x, t);
-    let dim = lerp_f32(lo_dim, hi_dim, t as f32);
-    let z = lerp(lo_z, hi_z, t);
+/// Morph a workspace's ordinary overview rectangle into its output's ring.
+/// Camera zoom scales the scene once, independently of workspace texture resolution.
+#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+pub fn project_workspace_face(
+    host: (f64, f64),
+    source: (f64, f64),
+    count: usize,
+    slot: f64,
+    rotation: f64,
+    zoom: f64,
+    reveal: f64,
+    elevation: f64,
+    offset: (f64, f64),
+    flat: [[f64; 2]; 4],
+) -> Option<Face> {
+    project_workspace_strip(
+        host,
+        source,
+        source,
+        (1., 1.),
+        count,
+        slot,
+        rotation,
+        zoom,
+        reveal,
+        elevation,
+        offset,
+        flat,
+    )
+}
 
-    let panel_h = view_h * height_frac;
-    let panel_w = panel_h * (view_w / view_h);
-
-    // Settled (reveal = 1) placement.
-    let settled_center_x = view_w / 2.0 + sign * x_frac * view_w;
-    // Concave: viewer is inside the curve, so panels taper TOWARD the
-    // center (outer edge tall, inner edge short/receding). Per panel_quad's
-    // convention (positive yaw recedes the RIGHT edge), a right-side panel
-    // (sign>0) must recede its LEFT/inner edge, i.e. get negative yaw; a
-    // left-side panel (sign<0) recedes its RIGHT/inner edge, i.e. positive
-    // yaw. Hence the sign is inverted relative to `sign`.
-    let settled_yaw = -sign * yaw_mag;
-
-    // Off-screen start (reveal = 0): center.x at ±(view.w/2 + size.w) from
-    // the view center, yaw magnitude at its max over the visible depth range.
-    let start_center_x = view_w / 2.0 + sign * (view_w / 2.0 + panel_w);
-    let max_step = MAX_VISIBLE_DEPTH - 1.0;
-    let start_yaw_mag = SIDE_YAW + SIDE_YAW_STEP * max_step;
-    let start_yaw = -sign * start_yaw_mag;
-
-    let r = reveal.clamp(0.0, 1.0);
-    // The slide-out displacement scales with min(|d|, 1) so placement stays
-    // continuous across d = 0: `sign` (and with it `start_center_x`) flips
-    // sides there, and without the taper a card interpolating through the
-    // center slot at reveal < 1 would jump between the left- and right-edge
-    // start positions instantly. Reachable whenever zoom and rotation animate
-    // together — e.g. a user zoom canceling a pull-back mid-rotate, or a
-    // cross-output activation mid-swing. At |d| >= 1 this is exactly the old
-    // lerp(start, settled, reveal).
-    let slide = (1.0 - r) * ad.min(1.0);
-    let center_x = settled_center_x + (start_center_x - settled_center_x) * slide;
-    let yaw = settled_yaw + (start_yaw - settled_yaw) * slide;
-
-    Some(PanelPlacement {
-        center: (center_x, view_h / 2.0),
-        size: (panel_w, panel_h),
-        yaw,
-        dim,
-        z,
+/// Use a common ring canvas so short and long workspaces keep the same window
+/// scale. Only the actual workspace rectangle is submitted, without letterboxing.
+#[allow(clippy::too_many_arguments)]
+pub fn project_workspace_strip(
+    host: (f64, f64),
+    source: (f64, f64),
+    content_size: (f64, f64),
+    spread: (f64, f64),
+    count: usize,
+    slot: f64,
+    rotation: f64,
+    zoom: f64,
+    reveal: f64,
+    elevation: f64,
+    offset: (f64, f64),
+    flat: [[f64; 2]; 4],
+) -> Option<Face> {
+    if [reveal, offset.0, offset.1].iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let reveal = reveal.clamp(0., 1.);
+    let face =
+        project_ring_face_spacing(host, source, count, slot, rotation, zoom, elevation, spread)?;
+    let quad = face
+        .quad
+        .centered_subquad(content_size.0 / source.0, content_size.1 / source.1)?;
+    let mut corners = flat;
+    for (i, corner) in corners.iter_mut().enumerate() {
+        let projected = quad.corners[i];
+        for axis in 0..2 {
+            corner[axis] += (projected[axis] - corner[axis]) * reveal;
+        }
+    }
+    for corner in &mut corners {
+        corner[0] += offset.0;
+        corner[1] += offset.1;
+    }
+    let quad = ProjectedQuad::new(corners)?;
+    let (x, y, w, h) = quad.bounds;
+    if x >= host.0 || y >= host.1 || x + w <= 0. || y + h <= 0. {
+        return None;
+    }
+    Some(Face {
+        quad,
+        depth: face.depth,
+        dim: 1. + (face.dim - 1.) * reveal as f32,
+        opacity: 1.,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render_helpers::panel_quad::unit_to_quad_homography;
 
     #[test]
-    fn ring_orders_by_physical_x_host_zero() {
-        // outputs at x: 0 (host), -1920 (left), 1920 (right), 3840 (far right)
-        let pos = [(0, 0), (-1920, 0), (1920, 0), (3840, 0)];
-        let ring = ring_positions(&pos, 0);
-        assert_eq!(ring, vec![0.0, -1.0, 1.0, 2.0]);
-    }
-
-    #[test]
-    fn ring_vertical_stack_degrades_by_y() {
-        // same x, stacked: above host -> one side, below -> other, by y order
-        let pos = [(0, 0), (0, -1080), (0, 1080)];
-        let ring = ring_positions(&pos, 0);
-        assert_eq!(ring[0], 0.0);
-        assert_eq!(ring[1], -1.0); // smaller y sorts first (left stack)
-        assert_eq!(ring[2], 1.0);
-    }
-
-    #[test]
-    fn center_slot_is_flat_and_undimmed() {
-        let p = panel_placement((1920., 1080.), 0.0, 1.0).unwrap();
-        assert_eq!(p.yaw, 0.0);
-        assert_eq!(p.dim, 1.0);
-        assert!((p.center.0 - 960.).abs() < 1e-6);
-        assert!((p.size.1 - 1080. * 0.72).abs() < 1e-6);
-    }
-
-    #[test]
-    fn side_slots_mirror_and_recede() {
-        let l = panel_placement((1920., 1080.), -1.0, 1.0).unwrap();
-        let r = panel_placement((1920., 1080.), 1.0, 1.0).unwrap();
-        // Concave: right-side panels (inner/left edge recedes) get negative
-        // yaw; left-side panels (inner/right edge recedes) get positive yaw.
-        assert!(l.yaw > 0. && r.yaw < 0., "yaws mirror: {} {}", l.yaw, r.yaw);
-        assert!((l.yaw + r.yaw).abs() < 1e-9);
-        assert!(l.center.0 < 960. && r.center.0 > 960.);
-        assert!(l.z < panel_placement((1920., 1080.), 0.0, 1.0).unwrap().z);
-        let r2 = panel_placement((1920., 1080.), 2.0, 1.0).unwrap();
-        assert!(r2.size.1 < r.size.1 && r2.z < r.z && r2.center.0 > r.center.0);
-    }
-
-    #[test]
-    fn reveal_slides_side_panels_in_from_their_edge() {
-        let assembled = panel_placement((1920., 1080.), 1.0, 1.0).unwrap();
-        let half = panel_placement((1920., 1080.), 1.0, 0.5).unwrap();
-        let start = panel_placement((1920., 1080.), 1.0, 0.0);
-        assert!(
-            half.center.0 > assembled.center.0,
-            "mid-reveal sits further right"
+    fn physical_order_and_periodic_direction() {
+        assert_eq!(
+            ring_positions(&[(0, 0), (-1920, 0), (1920, 0), (0, -1080)], 0),
+            vec![0., -2., 1., -1.]
         );
-        // at reveal 0 the panel is fully off-screen (or not placed at all)
-        if let Some(p) = start {
-            assert!(
-                p.center.0 - p.size.0 / 2. >= 1920.,
-                "off-screen at reveal 0"
-            );
+        assert_eq!(nearest_slot(0., 2.8, 3), 3.);
+        assert_eq!(nearest_slot(2., -0.2, 3), -1.);
+        assert!(same_slot(-1., 2., 3));
+    }
+
+    #[test]
+    fn cards_project_and_pick_through_rotation_and_camera_tilt() {
+        for source in [(1200., 800.), (800., 1200.)] {
+            for count in [1, 2, 3, 4, 8, 16] {
+                for step in 0..=20 {
+                    let rotation = step as f64 / 20.;
+                    for elevation in [-MAX_ELEVATION, -0.8, 0., 0.8, MAX_ELEVATION] {
+                        let mut faces: Vec<_> = (0..count)
+                            .map(|slot| {
+                                project_ring_face(
+                                    (1200., 800.),
+                                    source,
+                                    count,
+                                    slot as f64,
+                                    rotation,
+                                    0.5,
+                                    elevation,
+                                )
+                                .unwrap()
+                            })
+                            .collect();
+                        faces.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+                        for (i, face) in faces.iter().enumerate() {
+                            let (x, y, w, h) = face.quad.bounds;
+                            assert!(x >= 0. && y >= 0. && x + w <= 1200. && y + h <= 800.);
+                            let h = unit_to_quad_homography(&face.quad.corners).unwrap();
+                            let mut visible = 0;
+                            for row in 1..20 {
+                                for col in 1..20 {
+                                    let (u, v) = (col as f64 / 20., row as f64 / 20.);
+                                    let q = h[2][0] * u + h[2][1] * v + h[2][2];
+                                    let p = (
+                                        (h[0][0] * u + h[0][1] * v + h[0][2]) / q,
+                                        (h[1][0] * u + h[1][1] * v + h[1][2]) / q,
+                                    );
+                                    let actual = face.quad.uv(p).unwrap();
+                                    assert!(
+                                        (actual.0 - u).abs() < 1e-5 && (actual.1 - v).abs() < 1e-5
+                                    );
+                                    if !faces[..i].iter().any(|near| near.quad.uv(p).is_some()) {
+                                        visible += 1;
+                                    }
+                                }
+                            }
+                            if elevation.abs() >= 0.8 {
+                                assert!(visible > 0, "card {i}/{count}, rotation {rotation}, elevation {elevation}: no exposed samples");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     #[test]
-    fn fractional_rotation_interpolates_between_slots() {
-        let settled = panel_placement((1920., 1080.), 0.0, 1.0).unwrap();
-        let mid = panel_placement((1920., 1080.), -0.5, 1.0).unwrap();
-        let side = panel_placement((1920., 1080.), -1.0, 1.0).unwrap();
-        // Left side (d<0): concave yaw is positive, growing with depth.
-        assert!(mid.yaw > 0. && mid.yaw < side.yaw);
-        assert!(mid.center.0 < settled.center.0 && mid.center.0 > side.center.0);
-    }
-
-    #[test]
-    fn beyond_max_depth_is_none() {
-        assert!(panel_placement((1920., 1080.), 5.0, 1.0).is_none());
-    }
-
-    #[test]
-    fn placement_is_continuous_across_center_at_partial_reveal() {
-        // Regression: at reveal < 1 the slide-out start position flips sides
-        // with sign(d), so without the |d| taper a card crossing d = 0
-        // mid-rotation jumped between the screen edges instantly.
-        let center = panel_placement((1920., 1080.), 0.0, 0.5).unwrap();
-        let left = panel_placement((1920., 1080.), -1e-6, 0.5).unwrap();
-        let right = panel_placement((1920., 1080.), 1e-6, 0.5).unwrap();
-        for p in [&left, &right] {
-            assert!(
-                (p.center.0 - center.center.0).abs() < 0.1,
-                "center.x continuous at d=0: {} vs {}",
-                p.center.0,
-                center.center.0
-            );
-            assert!((p.yaw - center.yaw).abs() < 1e-3);
-            assert!((p.size.1 - center.size.1).abs() < 0.1);
+    fn wrap_and_reveal_are_continuous() {
+        let flat = [[300., 200.], [900., 200.], [900., 600.], [300., 600.]];
+        for count in [1, 2, 3, 7] {
+            for slot in 0..count {
+                let a = project_ring_face(
+                    (1200., 800.),
+                    (1200., 800.),
+                    count,
+                    slot as f64,
+                    0.4,
+                    0.5,
+                    0.2,
+                )
+                .unwrap();
+                let b = project_ring_face(
+                    (1200., 800.),
+                    (1200., 800.),
+                    count,
+                    slot as f64,
+                    count as f64 + 0.4,
+                    0.5,
+                    0.2,
+                )
+                .unwrap();
+                for (a, b) in a
+                    .quad
+                    .corners
+                    .iter()
+                    .flatten()
+                    .zip(b.quad.corners.iter().flatten())
+                {
+                    assert!((a - b).abs() < 1e-8);
+                }
+                let a = project_workspace_face(
+                    (1200., 800.),
+                    (1200., 800.),
+                    count,
+                    slot as f64,
+                    0.,
+                    0.5,
+                    0.,
+                    0.6,
+                    (0., 0.),
+                    flat,
+                )
+                .unwrap();
+                let b = project_workspace_face(
+                    (1200., 800.),
+                    (1200., 800.),
+                    count,
+                    slot as f64,
+                    0.,
+                    0.5,
+                    1e-8,
+                    0.6,
+                    (0., 0.),
+                    flat,
+                )
+                .unwrap();
+                assert_eq!(a.quad.corners, flat);
+                for (a, b) in a
+                    .quad
+                    .corners
+                    .iter()
+                    .flatten()
+                    .zip(b.quad.corners.iter().flatten())
+                {
+                    assert!((a - b).abs() < 1e-4);
+                }
+            }
         }
+    }
+
+    #[test]
+    fn camera_rotates_card_corners_and_rear_occludes_at_eye_level() {
+        let project = |slot, angle| {
+            project_ring_face((1200., 800.), (1200., 800.), 4, slot, 0., 0.5, angle).unwrap()
+        };
+        let front = project(0., 0.);
+        let back = project(2., 0.);
+        let center = |face: Face| {
+            (
+                face.quad.corners[0][0] + face.quad.corners[2][0],
+                face.quad.corners[0][1] + face.quad.corners[2][1],
+            )
+        };
+        let (x, y) = center(back);
+        assert!(
+            front.quad.uv((x / 2., y / 2.)).is_some(),
+            "rear really sits behind the front at eye level"
+        );
+        for angle in [-70_f64, 70.] {
+            let front = project(0., angle.to_radians());
+            let back = project(2., angle.to_radians());
+            let top_width = front.quad.corners[1][0] - front.quad.corners[0][0];
+            let bottom_width = front.quad.corners[2][0] - front.quad.corners[3][0];
+            assert!(
+                (top_width - bottom_width) * angle > 0.,
+                "whole plane must tilt, not billboard"
+            );
+            assert!(
+                (center(front).1 - center(back).1) * angle > 0.,
+                "camera can see above and below the orbit"
+            );
+            assert!(back.depth > front.depth);
+        }
+    }
+
+    #[test]
+    fn invalid_geometry_is_not_submitted() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(project_ring_face((100., 100.), (100., 100.), 3, 0., value, 0.5, 0.).is_none());
+        }
+        assert!(project_ring_face((0., 100.), (100., 100.), 3, 0., 0., 0.5, 0.).is_none());
+        assert!(project_ring_face((100., 100.), (100., 100.), 0, 0., 0., 0.5, 0.).is_none());
     }
 }
