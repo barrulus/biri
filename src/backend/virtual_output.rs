@@ -133,6 +133,7 @@ pub(super) fn build_headless_virtual_output(
         logical: Some(logical_output(&output)),
         max_bpc: None,
         hdr_supported: false,
+        hdr_active: false,
     };
 
     let refresh_interval = refresh_interval_from_millihz(u64::from(refresh_millihz as u32));

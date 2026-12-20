@@ -391,8 +391,8 @@ again after removing the last HDR output to stop advertising the protocol.
 
 On the TTY backend, Biri checks the display for PQ (ST 2084) support and
 the connector for BT.2020 and HDR metadata. Check `hdr_supported` in
-`niri msg --json outputs` for each connected display. This reports capability,
-not the current signal. Biri tries 10-bit scanout and can fall back to 8-bit
+`niri msg --json outputs` for each connected display. The separate `hdr_active` field reports
+whether the last presented frame used HDR10 signalling. Biri tries 10-bit scanout and can fall back to 8-bit
 if the driver rejects the 10-bit formats. An explicit `max-bpc` takes precedence.
 
 The optional `mode` property controls when the output is in HDR:
@@ -428,6 +428,31 @@ output "DP-1" {
     }
 }
 ```
+
+#### Mixed HDR and SDR monitors
+
+Configure each connector independently. For example, use automatic switching on
+an HDR monitor and leave the second monitor in SDR.
+
+```kdl
+output "DP-1" {
+    hdr mode="auto"
+}
+
+output "HDMI-A-1" {
+    // SDR
+}
+```
+
+Run `niri msg outputs` while playing fullscreen HDR video. DP-1 should report
+HDR10 once the player supplies HDR content. Moving keyboard focus to HDMI-A-1
+keeps the video in HDR on DP-1. Moving the video itself to HDMI-A-1 returns
+DP-1 to SDR. HDMI-A-1 stays in SDR throughout. Leaving fullscreen also returns
+an automatic output to SDR.
+
+If an SDR-only monitor replaces the HDR monitor on DP-1, Biri ignores the
+HDR request and uses the usual SDR format selection. An explicit `max-bpc`
+still applies.
 
 ### `hot-corners`
 

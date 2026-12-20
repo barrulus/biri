@@ -160,7 +160,7 @@ pub type TtyRendererError<'render> = <TtyRenderer<'render> as RendererSuper>::Er
 type GbmDrmCompositor = DrmCompositor<
     GbmAllocator<DeviceFd>,
     GbmFramebufferExporter<DeviceFd>,
-    (OutputPresentationFeedback, Duration),
+    (OutputPresentationFeedback, Duration, bool),
     DeviceFd,
 >;
 
@@ -1611,7 +1611,8 @@ impl Tty {
         // existing scanout order. Force 8-bit to diagnose driver modeset failures.
         let force_8bit = self.config.borrow().debug.disable_10bit_output
             || std::env::var_os("NIRI_HDR_FORCE_8BIT").is_some();
-        let mut using_10bit_formats = config.hdr.is_some() && hdr_supported && !force_8bit;
+        let hdr_enabled = config.hdr.is_some() && hdr_supported;
+        let mut using_10bit_formats = hdr_enabled && !force_8bit;
         let mut hdr_color_formats = Vec::new();
 
         if using_10bit_formats {
@@ -1706,7 +1707,7 @@ impl Tty {
 
         let mut color_formats: &[Fourcc] = if using_10bit_formats {
             &hdr_color_formats
-        } else if config.hdr.is_none() && !force_8bit {
+        } else if !hdr_enabled && !force_8bit {
             &SUPPORTED_COLOR_FORMATS_10BIT
         } else {
             &SDR_COLOR_FORMATS
@@ -1716,7 +1717,7 @@ impl Tty {
         debug!(
             ?color_formats,
             force_8bit,
-            hdr = config.hdr.is_some(),
+            hdr = hdr_enabled,
             "creating DRM compositor"
         );
         let mut res = DrmCompositor::new(
@@ -1855,7 +1856,7 @@ impl Tty {
 
         // Stage the initial connector color state (SDR, with the configured max bpc) so it
         // rides the initial modeset as part of the same atomic commit.
-        let max_bpc = effective_max_bpc(&config, &max_bpc_range);
+        let max_bpc = effective_max_bpc(&config, hdr_supported, &max_bpc_range);
         if let Err(err) = compositor.use_color_state(ConnectorColorState {
             colorspace: Colorspace::Default,
             hdr_metadata: None,
@@ -1934,6 +1935,10 @@ impl Tty {
         assert!(res.is_none(), "crtc must not have already existed");
 
         niri.add_output(output.clone(), Some(refresh_interval(mode)), vrr_enabled);
+        // Start with SDR until the first successful page flip.
+        if let Some(state) = niri.output_state.get_mut(&output) {
+            state.presented_hdr = Some(false);
+        }
 
         if niri.monitors_active {
             // Redraw the new monitor.
@@ -2140,7 +2145,19 @@ impl Tty {
 
         // Mark the last frame as submitted.
         match surface.compositor.frame_submitted() {
-            Ok(Some((mut feedback, target_presentation_time))) => {
+            Ok(Some((mut feedback, target_presentation_time, hdr_active))) => {
+                // frame_submitted can already have submitted the next frame. Report
+                // the blend space that travelled with this presentation feedback.
+                if output_state.presented_hdr != Some(hdr_active) {
+                    output_state.presented_hdr = Some(hdr_active);
+                    if let Some(info) = device.known_crtcs.get(&crtc) {
+                        if let Some(ipc) = self.ipc_outputs.lock().unwrap().get_mut(&info.id) {
+                            ipc.hdr_active = hdr_active;
+                            niri.ipc_outputs_changed = true;
+                        }
+                    }
+                }
+
                 let refresh = match refresh_interval {
                     Some(refresh) => {
                         if output_state.frame_clock.vrr() {
@@ -2281,7 +2298,7 @@ impl Tty {
             let hdr_config = output_config.and_then(|o| o.hdr.clone());
             let hdr_allowed = hdr_config.is_some() && surface.hdr_supported;
             let max_bpc = output_config
-                .map(|o| effective_max_bpc(o, &surface.max_bpc_range))
+                .map(|o| effective_max_bpc(o, surface.hdr_supported, &surface.max_bpc_range))
                 .unwrap_or(None);
             let always_on = hdr_config.as_ref().is_some_and(|h| h.mode == HdrMode::On);
             let reference_luminance = hdr_config
@@ -2325,9 +2342,11 @@ impl Tty {
                 }
             };
 
-            if surface.compositor.pending_color_state() != desired
-                && surface.failed_color_state != Some(desired)
-            {
+            if surface.compositor.pending_color_state() == desired {
+                // Leaving fullscreen ends a failed auto-HDR attempt. Allow a fresh
+                // test on the next transition without retrying every frame.
+                surface.failed_color_state = None;
+            } else if surface.failed_color_state != Some(desired) {
                 match surface.compositor.use_color_state(desired) {
                     Ok(()) => {
                         surface.failed_color_state = None;
@@ -2497,7 +2516,7 @@ impl Tty {
                 if !res.is_empty {
                     let presentation_feedbacks =
                         niri.take_presentation_feedbacks(output, &res.states);
-                    let data = (presentation_feedbacks, target_presentation_time);
+                    let data = (presentation_feedbacks, target_presentation_time, blend_hdr);
 
                     match drm_compositor.queue_frame(data) {
                         Ok(()) => {
@@ -2760,21 +2779,22 @@ impl Tty {
                     });
                 let vrr_enabled = surface.is_some_and(|surface| surface.compositor.vrr_enabled());
 
-                let logical = niri
-                    .global_space
-                    .outputs()
-                    .find(|output| {
-                        if VirtualOutputMarker::is_virtual(output) {
-                            return false;
-                        }
+                let mapped_output = niri.global_space.outputs().find(|output| {
+                    if VirtualOutputMarker::is_virtual(output) {
+                        return false;
+                    }
 
-                        let Some(tty_state) = output.user_data().get::<TtyOutputState>() else {
-                            return false;
-                        };
+                    let Some(tty_state) = output.user_data().get::<TtyOutputState>() else {
+                        return false;
+                    };
 
-                        tty_state.node == *node && tty_state.crtc == crtc
-                    })
-                    .map(logical_output);
+                    tty_state.node == *node && tty_state.crtc == crtc
+                });
+                let logical = mapped_output.map(logical_output);
+                let hdr_active = mapped_output
+                    .and_then(|output| niri.output_state.get(output))
+                    .and_then(|state| state.presented_hdr)
+                    .unwrap_or(false);
 
                 let id = device.known_crtcs.get(&crtc).map(|info| info.id);
                 let id = id.unwrap_or_else(|| {
@@ -2805,6 +2825,7 @@ impl Tty {
                     logical,
                     max_bpc,
                     hdr_supported: surface.is_some_and(|s| s.hdr_supported),
+                    hdr_active,
                 };
 
                 ipc_outputs.insert(id, ipc_output);
@@ -2847,6 +2868,7 @@ impl Tty {
                 logical,
                 max_bpc: None,
                 hdr_supported: false,
+                hdr_active: false,
             };
 
             ipc_outputs.insert(*output_id, ipc_output);
@@ -4297,13 +4319,14 @@ impl ConnectorProperties {
 /// `max bpc` property at all.
 fn effective_max_bpc(
     output: &niri_config::Output,
+    hdr_supported: bool,
     range: &Option<RangeInclusive<u32>>,
 ) -> Option<u32> {
     let range = range.as_ref()?;
     let requested = output
         .max_bpc
         .map(|max_bpc| max_bpc.0 as u32)
-        .or_else(|| output.hdr.is_some().then_some(10))?;
+        .or_else(|| (hdr_supported && output.hdr.is_some()).then_some(10))?;
     Some(requested.clamp(*range.start(), *range.end()))
 }
 
@@ -4390,6 +4413,24 @@ mod tests {
     use crate::backend::tty::{
         build_hdr_metadata, calculate_drm_mode_from_modeline, calculate_mode_cvt, EdidHdrInfo,
     };
+
+    #[test]
+    fn hdr_bit_depth_respects_sink_and_explicit_override() {
+        use super::effective_max_bpc;
+        use niri_config::output::MaxBpc;
+
+        let mut output = niri_config::Output {
+            hdr: Some(Default::default()),
+            ..Default::default()
+        };
+        let range = Some(8..=12);
+        assert_eq!(effective_max_bpc(&output, false, &range), None);
+        assert_eq!(effective_max_bpc(&output, true, &range), Some(10));
+        assert_eq!(effective_max_bpc(&output, true, &Some(8..=8)), Some(8));
+        output.max_bpc = Some(MaxBpc(niri_ipc::MaxBpc::_8));
+        assert_eq!(effective_max_bpc(&output, false, &range), Some(8));
+        assert_eq!(effective_max_bpc(&output, true, &range), Some(8));
+    }
 
     #[test]
     fn hdr_metadata_luminance_priorities() {
