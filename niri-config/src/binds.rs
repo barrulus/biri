@@ -342,6 +342,8 @@ pub enum Action {
         #[knuffel(property(name = "scope"), default)] MruScope,
         #[knuffel(property(name = "filter"), default)] MruFilter,
     ),
+    FocusPanelNext,
+    FocusPanelPrevious,
     FocusColumnLeft,
     #[knuffel(skip)]
     FocusColumnLeftUnderMouse,
@@ -628,6 +630,10 @@ pub enum Action {
     #[knuffel(skip)]
     GlobalShortcutDeactivateAction(u32),
     #[knuffel(skip)]
+    XxHotkeyPress(u32),
+    #[knuffel(skip)]
+    XxHotkeyRelease(u32),
+    #[knuffel(skip)]
     ForceSendFrameCallbacks,
 
     // Doesn't look like knuffel allows gating on #[cfg(test)]...
@@ -732,6 +738,8 @@ impl From<niri_ipc::Action> for Action {
                     Some(niri_ipc::RecentWindowsFilter::AppId) => MruFilter::AppId,
                 },
             ),
+            niri_ipc::Action::FocusPanelNext {} => Self::FocusPanelNext,
+            niri_ipc::Action::FocusPanelPrevious {} => Self::FocusPanelPrevious,
             niri_ipc::Action::FocusColumnLeft {} => Self::FocusColumnLeft,
             niri_ipc::Action::FocusColumnRight {} => Self::FocusColumnRight,
             niri_ipc::Action::FocusColumnFirst {} => Self::FocusColumnFirst,

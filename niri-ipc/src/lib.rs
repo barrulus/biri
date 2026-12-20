@@ -263,7 +263,7 @@ pub enum Action {
     },
     /// Open the screenshot UI.
     Screenshot {
-        ///  Whether to show the mouse pointer by default in the screenshot UI.
+        /// Whether to show the mouse pointer by default in the screenshot UI.
         #[serde(default = "default_true")]
         #[cfg_attr(feature = "clap", arg(short = 'p', long, action = clap::ArgAction::Set, default_value_t = true))]
         show_pointer: bool,
@@ -473,6 +473,10 @@ pub enum Action {
         #[serde(default)]
         filter: Option<RecentWindowsFilter>,
     },
+    /// Focus the next layer-shell panel with on-demand focus.
+    FocusPanelNext {},
+    /// Focus the previous layer-shell panel with on-demand focus.
+    FocusPanelPrevious {},
     /// Focus the column to the left.
     FocusColumnLeft {},
     /// Focus the column to the right.

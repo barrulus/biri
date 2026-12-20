@@ -207,6 +207,32 @@ Keep all of your `keyboard` blocks together in one `input` section (ideally in o
 >
 > These settings are picked up by some other programs too, like GDM.
 
+> [!TIP]
+>
+> <sup>Since: next release</sup>
+>
+> If you prefer to switch layouts with a modifier combo like <kbd>Alt</kbd><kbd>Shift</kbd>, consider using a niri release bind instead of an xkb option.
+> A niri bind still lets applications use <kbd>Alt</kbd><kbd>Shift</kbd><kbd>X</kbd> hotkeys.
+>
+> ```kdl
+> input {
+>     keyboard {
+>         xkb {
+>             layout "us,ru"
+>             // Do not put grp:alt_shift_toggle here.
+>             options "compose:ralt,ctrl:nocaps"
+>         }
+>     }
+> }
+>
+> binds {
+>     // Instead, use a niri release bind.
+>     Alt+Shift {
+>         release { switch-layout "next"; }
+>     }
+> }
+> ```
+
 When using multiple layouts, niri can remember the current layout globally (the default) or per-window.
 You can control this with the `track-layout` option.
 

@@ -58,6 +58,9 @@ bash scripts/packaging/install.sh %{buildroot} systemd
 %{_bindir}/niri
 %{_bindir}/niri-session
 %{_datadir}/wayland-sessions/niri.desktop
+%{_datadir}/applications/rs.bxt.niri.desktop
+%{_datadir}/icons/hicolor/scalable/apps/niri.svg
+%{_datadir}/icons/hicolor/512x512/apps/niri.png
 %{_datadir}/xdg-desktop-portal/niri-portals.conf
 %{_prefix}/lib/systemd/user/niri.service
 %{_prefix}/lib/systemd/user/niri-shutdown.target

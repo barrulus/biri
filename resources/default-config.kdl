@@ -14,7 +14,10 @@ input {
 
             // For example:
             // layout "us,ru"
-            // options "grp:win_space_toggle,compose:ralt,ctrl:nocaps"
+            // options "compose:ralt,ctrl:nocaps"
+
+            // For switching layouts, it's better to use a niri release bind
+            // rather than an xkb option. Search below for switch-layout.
 
             // If this section is empty, niri will fetch xkb settings
             // from org.freedesktop.locale1. You can control these using
@@ -736,6 +739,13 @@ binds {
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
+    // You can also use a release bind to switch the layout.
+    // This is better than using an xkb option because this release bind
+    // still lets the applications use Alt+Shift+X hotkeys.
+    // Alt+Shift {
+    //     release { switch-layout "next"; }
+    // }
+
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
@@ -758,6 +768,11 @@ binds {
     // The allow-inhibiting=false property can be applied to other binds as well,
     // which ensures niri always processes them, even when an inhibitor is active.
     Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+
+    // Shortcuts to move focus between layer-shell panels
+    // that can be focused on-demand.
+    Ctrl+Alt+Tab { focus-panel-next; }
+    Ctrl+Alt+Shift+Tab { focus-panel-previous; }
 
     // The quit action will show a confirmation dialog to avoid accidental exits.
     Mod+Shift+E { quit; }
