@@ -28,6 +28,7 @@ use crate::render_helpers::xray::Xray;
 
 pub mod aux_texture;
 pub mod background_effect;
+pub mod blend;
 pub mod blur;
 pub mod border;
 pub mod capture;

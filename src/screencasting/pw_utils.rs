@@ -1250,7 +1250,9 @@ impl Cast {
         cursor_data: &CursorData<CastRenderElement<GlesRenderer>>,
         size: Size<i32, Physical>,
         scale: Scale<f64>,
+        reference_luminance: f64,
     ) -> bool {
+        crate::render_helpers::blend::set_sdr_capture_blend(renderer, reference_luminance);
         let mut inner = self.inner.borrow_mut();
 
         let CastState::Ready {
