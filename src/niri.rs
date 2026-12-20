@@ -320,6 +320,9 @@ pub struct Niri {
     // while `monitors_active` is true.
     pub power_off_skip_isolated: bool,
 
+    // Whether to clean up the renderer cache at the end of this event loop iteration.
+    pub cleanup_renderer_cache: bool,
+
     /// Whether the laptop lid is closed.
     ///
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
@@ -1254,6 +1257,12 @@ impl State {
 
         #[cfg(feature = "dbus")]
         self.niri.update_locked_hint();
+
+        // Clean up the renderer cache after everything else.
+        if self.niri.cleanup_renderer_cache {
+            self.niri.cleanup_renderer_cache = false;
+            self.backend.cleanup_texture_cache();
+        }
 
         // Clear the time so it's fetched afresh next iteration.
         self.niri.clock.clear();
@@ -3719,6 +3728,13 @@ impl Niri {
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
                     let throttle_fps = state.niri.send_throttle_frame_callbacks();
+
+                    // Let's also clean up the texture cache here so DMA-BUFs don't build up
+                    // when some client keeps making new ones. Normally the cleanup runs during
+                    // rendering, but if there's no rendering for a while (for example, the monitors
+                    // are powered off), then buffers start building up.
+                    state.niri.cleanup_renderer_cache = true;
+
                     // Keep this timer running at least once a second.
                     let secs = 1. / f64::max(throttle_fps, 1.);
                     TimeoutAction::ToDuration(Duration::from_secs_f64(secs))
@@ -3827,6 +3843,7 @@ impl Niri {
             blocker_cleared_rx,
             monitors_active: true,
             power_off_skip_isolated: false,
+            cleanup_renderer_cache: false,
             is_lid_closed: false,
             ignore_power_key_until: None,
             touchpad_disabled_by_toggle: false,
