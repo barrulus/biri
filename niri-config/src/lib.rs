@@ -1848,6 +1848,7 @@ mod tests {
                             },
                         ),
                         icc_profile: None,
+                        linear_compositing: false,
                         mode: Some(
                             Mode {
                                 custom: false,
@@ -1900,6 +1901,7 @@ mod tests {
                         max_bpc: None,
                         hdr: None,
                         icc_profile: None,
+                        linear_compositing: false,
                         mode: Some(
                             Mode {
                                 custom: true,
@@ -1933,6 +1935,7 @@ mod tests {
                         max_bpc: None,
                         hdr: None,
                         icc_profile: None,
+                        linear_compositing: false,
                         mode: None,
                         modeline: Some(
                             Modeline {

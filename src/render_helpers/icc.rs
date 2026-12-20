@@ -1,4 +1,4 @@
-//! Convert ICC-tagged surfaces into sRGB, then calibrate the final SDR display.
+//! Convert ICC-tagged surfaces into Rec.2020, then calibrate the final SDR display.
 //! Captures share the source conversion but skip the device transform.
 use std::path::Path;
 
@@ -11,7 +11,9 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Frame as _, FrameContext as _, ImportMem, Offscreen};
+use smithay::backend::renderer::{
+    Frame as _, FrameContext as _, ImportMem, Offscreen, Texture as _,
+};
 use smithay::output::Output;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
@@ -25,14 +27,37 @@ use crate::utils::{expand_home, output_size};
 
 const N: usize = 33;
 
-fn display_lut(data: &[u8]) -> Result<Vec<u8>> {
+// A gamma shaper gives the 33-cube enough samples near black. The shaders
+// decode it before blending and apply its inverse before the display lookup.
+fn working_profile() -> Result<Profile> {
+    use lcms2::{CIExyY, CIExyYTRIPLE, ToneCurve};
+    let xy = |x, y| CIExyY { x, y, Y: 1. };
+    let primaries = CIExyYTRIPLE {
+        Red: xy(0.708, 0.292),
+        Green: xy(0.170, 0.797),
+        Blue: xy(0.131, 0.046),
+    };
+    let curve = ToneCurve::new(2.2);
+    Ok(Profile::new_rgb(
+        &xy(0.3127, 0.3290),
+        &primaries,
+        &[&curve; 3],
+    )?)
+}
+
+fn display_lut(data: &[u8], wide: bool) -> Result<Vec<u8>> {
     let display = Profile::new_icc(data)?;
     ensure!(
         display.device_class() == ProfileClassSignature::DisplayClass
             && display.color_space() == ColorSpaceSignature::RgbData,
         "expected an RGB display profile"
     );
-    build_lut(&Profile::new_srgb(), &display, Intent::RelativeColorimetric)
+    let input = if wide {
+        working_profile()?
+    } else {
+        Profile::new_srgb()
+    };
+    build_lut(&input, &display, Intent::RelativeColorimetric)
 }
 
 pub fn source_lut(data: &[u8]) -> Result<Vec<u8>> {
@@ -45,7 +70,7 @@ pub fn source_lut(data: &[u8]) -> Result<Vec<u8>> {
         ) && source.color_space() == ColorSpaceSignature::RgbData,
         "expected an RGB profile"
     );
-    build_lut(&source, &Profile::new_srgb(), Intent::Perceptual)
+    build_lut(&source, &working_profile()?, Intent::RelativeColorimetric)
 }
 
 fn build_lut(source: &Profile, display: &Profile, intent: Intent) -> Result<Vec<u8>> {
@@ -83,18 +108,24 @@ fn build_lut(source: &Profile, display: &Profile, intent: Intent) -> Result<Vec<
 #[derive(Debug, Default)]
 pub struct OutputProfile {
     path: Option<String>,
-    active: Option<(Id, GlesTexture)>,
+    active: Option<GlesTexture>,
+    scene: Option<GlesTexture>,
+    id: Option<Id>,
+    failed: bool,
+    wide: bool,
+    auto_name: Option<String>,
+    auto_path: Option<String>,
 }
 
 impl OutputProfile {
-    fn load(renderer: &mut GlesRenderer, path: &Path) -> Result<GlesTexture> {
+    fn load(renderer: &mut GlesRenderer, path: &Path, wide: bool) -> Result<GlesTexture> {
         ensure!(
             Shaders::get(renderer).icc.is_some(),
             "ICC shader unavailable"
         );
         let expanded = expand_home(path)?;
         let data = std::fs::read(expanded.as_deref().unwrap_or(path))?;
-        let lut = display_lut(&data)?;
+        let lut = display_lut(&data, wide)?;
         Ok(renderer.import_memory(
             &lut,
             Fourcc::Abgr8888,
@@ -107,41 +138,122 @@ impl OutputProfile {
         &mut self,
         renderer: &mut GlesRenderer,
         output: &Output,
+        name: &niri_config::OutputName,
         path: Option<String>,
         hdr: bool,
+        linear: bool,
+        levels: f32,
     ) -> Option<IccElement> {
-        if self.path != path {
-            self.path = path;
-            self.active =
-                self.path
-                    .as_deref()
-                    .and_then(|path| match Self::load(renderer, Path::new(path)) {
-                        Ok(tex) => Some((Id::new(), tex)),
-                        Err(err) => {
-                            warn!(
-                                "cannot apply ICC profile {path:?} to {}: {err:#}",
-                                output.name()
-                            );
-                            None
-                        }
-                    });
+        let path = if path.as_deref() == Some("auto") {
+            let key = name.format_make_model_serial_or_connector();
+            if self.auto_name.as_ref() != Some(&key) {
+                self.auto_path = auto_profile(&key, &name.connector);
+                self.auto_name = Some(key);
+            }
+            self.auto_path.clone()
+        } else {
+            self.auto_name = None;
+            path
+        };
+        let size = output
+            .current_mode()?
+            .size
+            .to_logical(1)
+            .to_buffer(1, Transform::Normal);
+        if self.scene.as_ref().is_some_and(|tex| tex.size() != size) || !linear {
+            self.scene = None;
         }
-        if hdr {
+        if linear
+            && !self.failed
+            && Shaders::get(renderer).texture_hdr.is_some()
+            && Shaders::get(renderer).icc.is_some()
+        {
+            let result = (|| -> Result<()> {
+                if self.scene.is_none() {
+                    self.scene = Some(renderer.create_buffer(Fourcc::Abgr16161616f, size)?);
+                    self.id = None;
+                }
+                renderer.stage_scene(self.scene.as_ref().unwrap())?;
+                Ok(())
+            })();
+            if let Err(err) = result {
+                warn!("FP16 unavailable on {}: {err:#}", output.name());
+                self.failed = true;
+                self.scene = None;
+            }
+        }
+        let wide = self.scene.is_some();
+        if self.path != path || self.wide != wide {
+            self.id = None;
+            self.wide = wide;
+            self.path = path;
+            self.active = self.path.as_deref().and_then(|path| {
+                Self::load(renderer, Path::new(path), wide)
+                    .map_err(|err| {
+                        warn!(
+                            "cannot apply ICC profile {path:?} to {}: {err:#}",
+                            output.name()
+                        );
+                    })
+                    .ok()
+            });
+        }
+        let lut = if hdr { None } else { self.active.clone() };
+        if !wide && lut.is_none() {
             return None;
         }
-        let (id, lut) = self.active.as_ref()?;
         Some(IccElement {
-            id: id.clone(),
-            lut: lut.clone(),
+            id: self.id.get_or_insert_with(Id::new).clone(),
+            lut,
+            scene: self.scene.clone(),
+            hdr,
+            levels,
             area: Rectangle::from_size(output_size(output)),
         })
     }
 }
 
+fn auto_profile(key: &str, connector: &str) -> Option<String> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share"))
+        })?;
+    match match_profile(&base.join("icc"), key, connector) {
+        Some(file) => file.into_os_string().into_string().ok(),
+        None => {
+            warn!(
+                "no ICC profile for {key:?} or {connector:?} in {}",
+                base.join("icc").display()
+            );
+            None
+        }
+    }
+}
+
+fn match_profile(directory: &Path, key: &str, connector: &str) -> Option<std::path::PathBuf> {
+    for stem in [key, connector] {
+        if stem.contains('/') || stem.is_empty() {
+            continue;
+        }
+        for ext in ["icc", "icm"] {
+            let file = directory.join(format!("{stem}.{ext}"));
+            if file.is_file() {
+                return Some(file);
+            }
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone)]
 pub struct IccElement {
     id: Id,
-    lut: GlesTexture,
+    lut: Option<GlesTexture>,
+    pub scene: Option<GlesTexture>,
+    hdr: bool,
+    levels: f32,
     area: Rectangle<f64, Logical>,
 }
 
@@ -177,24 +289,46 @@ impl RenderElement<GlesRenderer> for IccElement {
         _cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
         let size = frame.transformation().transform_size(dst.size);
-        let capture = {
-            let mut guard = frame.renderer();
-            guard.as_mut().create_buffer(
-                Fourcc::Abgr8888,
-                size.to_logical(1).to_buffer(1, Transform::Normal),
-            )?
+        let capture = if let Some(scene) = &self.scene {
+            if !frame.resolve_scene()? {
+                return Err(GlesError::FramebufferBindingError);
+            }
+            scene.clone()
+        } else {
+            let capture = {
+                let mut guard = frame.renderer();
+                guard.as_mut().create_buffer(
+                    Fourcc::Abgr8888,
+                    size.to_logical(1).to_buffer(1, Transform::Normal),
+                )?
+            };
+            capture::capture_framebuffer_region(frame, Rectangle::from_size(size), &capture)?;
+            capture
         };
-        capture::capture_framebuffer_region(frame, Rectangle::from_size(size), &capture)?;
+        let mode = if self.scene.is_none() {
+            0f32
+        } else if self.hdr {
+            3.
+        } else if self.lut.is_some() {
+            2.
+        } else {
+            1.
+        };
         let shader = ShaderRenderElement::new(
             ProgramType::Icc,
             self.area.size,
             None,
             1.,
             1.,
-            vec![Uniform::new("screen_size", (size.w as f32, size.h as f32))].into(),
+            vec![
+                Uniform::new("screen_size", (size.w as f32, size.h as f32)),
+                Uniform::new("output_mode", mode),
+                Uniform::new("levels", self.levels),
+            ]
+            .into(),
             [
-                ("screen_tex".into(), capture),
-                ("icc_lut".into(), self.lut.clone()),
+                ("screen_tex".into(), capture.clone()),
+                ("icc_lut".into(), self.lut.clone().unwrap_or(capture)),
             ]
             .into(),
             Kind::Unspecified,
@@ -240,9 +374,9 @@ impl<'render> RenderElement<TtyRenderer<'render>> for IccElement {
 pub(super) fn snapshot(
     renderer: &mut GlesRenderer,
     texture: &GlesTexture,
-    lut: std::sync::Arc<[u8]>,
+    content: super::blend::ContentColor,
 ) -> Result<GlesTexture> {
-    use super::blend::{ContentColor, FrameBlendState};
+    use super::blend::FrameBlendState;
     use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer, Texture};
 
     let program = Shaders::get(renderer)
@@ -255,9 +389,8 @@ pub(super) fn snapshot(
     let mut fb = renderer.bind(&mut target)?;
     let mut frame = renderer.render(&mut fb, area.size, Transform::Normal)?;
     frame.clear(Color32F::TRANSPARENT, &[area])?;
-    let content = ContentColor::Icc(lut);
     content.bind_icc(&mut frame)?;
-    let mut uniforms = FrameBlendState::uniforms_for_blend_space(&frame).to_vec();
+    let mut uniforms = FrameBlendState::uniforms_for_content(&frame, content.clone()).to_vec();
     uniforms.extend(content.icc_uniforms());
     let result = frame.render_texture_from_to(
         texture,
@@ -281,7 +414,18 @@ pub(super) fn snapshot(
 type SourceTextures = std::cell::RefCell<Vec<(std::sync::Weak<[u8]>, GlesTexture)>>;
 
 impl super::blend::ContentColor {
-    pub(super) fn icc_uniforms(&self) -> [Uniform<'static>; 2] {
+    pub(super) fn icc_uniforms(&self) -> impl Iterator<Item = Uniform<'static>> {
+        let gamut = if let Self::Parametric(desc) = self {
+            let m = super::primaries::to_rec2020(desc.primaries).unwrap_or_else(|| {
+                super::primaries::to_rec2020(
+                    smithay::wayland::color::management::ImageDescription::SRGB.primaries,
+                )
+                .unwrap()
+            });
+            Some(super::shaders::mat3_uniform("niri_gamut", m))
+        } else {
+            None
+        };
         [
             Uniform::new("icc_lut", 1i32),
             Uniform::new(
@@ -293,6 +437,8 @@ impl super::blend::ContentColor {
                 },
             ),
         ]
+        .into_iter()
+        .chain(gamut)
     }
 
     pub(super) fn bind_icc(&self, frame: &mut GlesFrame) -> Result<(), GlesError> {
@@ -351,7 +497,10 @@ mod tests {
     #[test]
     fn icc_identity_lattice() {
         let data = Profile::new_srgb().icc().unwrap();
-        for bytes in [display_lut(&data).unwrap(), source_lut(&data).unwrap()] {
+        for bytes in [
+            display_lut(&data, false).unwrap(),
+            source_lut(&working_profile().unwrap().icc().unwrap()).unwrap(),
+        ] {
             assert_eq!(bytes.len(), N * N * N * 8);
             for (i, expected) in [
                 (0, [0, 0, 0]),
@@ -376,14 +525,31 @@ mod tests {
         );
         let data = profile.icc().unwrap();
         let midpoint = N * N * N / 2 * 4;
-        assert!(display_lut(&data).unwrap()[midpoint].abs_diff(64) <= 1);
-        assert!(source_lut(&data).unwrap()[midpoint].abs_diff(128) <= 1);
+        assert!(display_lut(&data, false).unwrap()[midpoint].abs_diff(64) <= 1);
+        assert!(source_lut(&data).unwrap()[midpoint].abs_diff(127) <= 2);
+    }
+
+    #[test]
+    fn match_by_identity_before_connector() {
+        let dir = xshell::Shell::new().unwrap().create_temp_dir().unwrap();
+        let path = dir.path();
+        assert_eq!(match_profile(path, "Vendor Panel 42", "DP-1"), None);
+        std::fs::write(path.join("DP-1.icc"), []).unwrap();
+        assert_eq!(
+            match_profile(path, "../DP-1", "DP-1"),
+            Some(path.join("DP-1.icc"))
+        );
+        std::fs::write(path.join("Vendor Panel 42.icm"), []).unwrap();
+        assert_eq!(
+            match_profile(path, "Vendor Panel 42", "DP-1"),
+            Some(path.join("Vendor Panel 42.icm"))
+        );
     }
 
     #[test]
     fn icc_bad_profiles() {
         assert!(source_lut(b"").is_err());
-        assert!(display_lut(b"bad").is_err());
+        assert!(display_lut(b"bad", false).is_err());
         let mut data = Profile::new_srgb().icc().unwrap();
         data[8] = 3;
         assert!(source_lut(&data).is_err());
@@ -410,7 +576,7 @@ fn icc_gpu_lookup() {
     assert!(shaders.postprocess_and_clip.is_some());
 
     // Swap red and blue so a missing shader cannot pass as an identity transform.
-    let mut bytes = display_lut(&Profile::new_srgb().icc().unwrap()).unwrap();
+    let mut bytes = display_lut(&Profile::new_srgb().icc().unwrap(), false).unwrap();
     for pixel in bytes.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
@@ -428,22 +594,51 @@ fn icc_gpu_lookup() {
 
         FrameBlendState::init(&mut renderer);
         let tex = renderer
-            .import_memory(&[25, 50, 100, 125], Fourcc::Abgr8888, (1, 1).into(), false)
+            .import_memory(&[100, 50, 25, 125], Fourcc::Abgr8888, (1, 1).into(), false)
             .unwrap();
-        let mut target = snapshot(&mut renderer, &tex, bytes.into()).unwrap();
-        let fb = renderer.bind(&mut target).unwrap();
-        let mapping = renderer
-            .copy_framebuffer(&fb, Rectangle::from_size((1, 1).into()), Fourcc::Abgr8888)
-            .unwrap();
-        drop(fb);
-        let pixel = renderer.map_texture(&mapping).unwrap();
-        assert!(
-            pixel
-                .iter()
-                .zip([100, 50, 25, 125])
-                .all(|(v, e)| v.abs_diff(e) <= 1),
-            "{pixel:?}"
+        use super::blend::ContentColor;
+        use smithay::wayland::color::management::{
+            Chromaticities, ImageDescription, Primaries, PrimariesOption,
+        };
+        let p3 = |named| {
+            ContentColor::from_description(Some(ImageDescription {
+                primaries: if named {
+                    PrimariesOption {
+                        named: Some(Primaries::DisplayP3),
+                        values: None,
+                    }
+                } else {
+                    PrimariesOption {
+                        named: None,
+                        values: Some(Chromaticities::from_named(Primaries::DisplayP3)),
+                    }
+                },
+                ..ImageDescription::SRGB
+            }))
+        };
+        let srgb = ContentColor::Icc(
+            source_lut(&Profile::new_srgb().icc().unwrap())
+                .unwrap()
+                .into(),
         );
+        // D65 Display P3 (0.8,0.4,0.2) transformed to sRGB, then premultiplied.
+        for (content, expected) in [
+            (srgb, [100, 50, 25, 125]),
+            (p3(true), [107, 46, 15, 125]),
+            (p3(false), [107, 46, 15, 125]),
+        ] {
+            let mut target = snapshot(&mut renderer, &tex, content).unwrap();
+            let fb = renderer.bind(&mut target).unwrap();
+            let mapping = renderer
+                .copy_framebuffer(&fb, Rectangle::from_size((1, 1).into()), Fourcc::Abgr8888)
+                .unwrap();
+            drop(fb);
+            let pixel = renderer.map_texture(&mapping).unwrap();
+            assert!(
+                pixel.iter().zip(expected).all(|(v, e)| v.abs_diff(e) <= 1),
+                "{pixel:?}"
+            );
+        }
     }
 
     for transform in [Transform::Normal, Transform::_90] {
@@ -453,7 +648,10 @@ fn icc_gpu_lookup() {
         let mut fb = renderer.bind(&mut target).unwrap();
         let elem = IccElement {
             id: Id::new(),
-            lut: lut.clone(),
+            lut: Some(lut.clone()),
+            scene: None,
+            hdr: false,
+            levels: 255.,
             area: Rectangle::from_size(transform.transform_size((32., 16.).into())),
         };
         tracker
@@ -478,5 +676,122 @@ fn icc_gpu_lookup() {
                 "{pixel:?}"
             );
         }
+    }
+}
+
+#[test]
+fn fp16_scene_resolve() {
+    use super::blend::{set_frame_blend, FrameBlendState};
+    use smithay::backend::egl::native::EGLSurfacelessDisplay;
+    use smithay::backend::egl::{EGLContext, EGLDisplay};
+    use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
+
+    let mut renderer = unsafe {
+        let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();
+        GlesRenderer::new(EGLContext::new(&display).unwrap()).unwrap()
+    };
+    super::resources::init(&mut renderer);
+    super::shaders::init(&mut renderer);
+    FrameBlendState::init(&mut renderer);
+    renderer
+        .with_context(|gl| unsafe {
+            use smithay::backend::renderer::gles::ffi;
+            let renderer = gl.GetString(ffi::RENDERER);
+            if !renderer.is_null() {
+                eprintln!(
+                    "FP16 test renderer {:?}",
+                    std::ffi::CStr::from_ptr(renderer.cast())
+                );
+            }
+        })
+        .unwrap();
+    let size = (16, 8).into();
+    let scene: GlesTexture = renderer.create_buffer(Fourcc::Abgr16161616f, size).unwrap();
+    let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
+    for transform in [Transform::Normal, Transform::_90] {
+        for (hdr, expected) in [(false, 188u8), (true, 130)] {
+            let area: Rectangle<i32, Physical> =
+                Rectangle::from_size(transform.transform_size((16, 8).into()));
+            let elem = IccElement {
+                id: Id::new(),
+                lut: None,
+                scene: Some(scene.clone()),
+                hdr,
+                levels: 255.,
+                area: Rectangle::from_size(area.size.to_logical(1).to_f64()),
+            };
+            renderer.stage_scene(&scene).unwrap();
+            set_frame_blend(&mut renderer, hdr.then_some(203.), true);
+            let mut fb = renderer.bind(&mut target).unwrap();
+            let mut frame = renderer.render(&mut fb, (16, 8).into(), transform).unwrap();
+            frame.clear(Color32F::new(0., 0., 0., 1.), &[area]).unwrap();
+            frame
+                .draw_solid(area, &[area], Color32F::new(0.5, 0.5, 0.5, 0.5))
+                .unwrap();
+            RenderElement::<GlesRenderer>::draw(
+                &elem,
+                &mut frame,
+                elem.src(),
+                area,
+                &[area],
+                &[],
+                None,
+            )
+            .unwrap();
+            let _ = frame.finish().unwrap();
+            set_frame_blend(&mut renderer, None, false);
+            let mapping = renderer
+                .copy_framebuffer(&fb, Rectangle::from_size(size), Fourcc::Abgr8888)
+                .unwrap();
+            drop(fb);
+            for pixel in renderer.map_texture(&mapping).unwrap().chunks_exact(4) {
+                assert!(
+                    pixel[..3].iter().all(|v| v.abs_diff(expected) <= 2),
+                    "{transform:?} HDR={hdr}: {pixel:?}"
+                );
+            }
+        }
+    }
+
+    // Half-white over black should match the display. Over transparent black,
+    // the encoded result must remain premultiplied and retain alpha.
+    super::blend::set_sdr_capture_blend(&mut renderer, Some(203.));
+    let mut fb = renderer.bind(&mut target).unwrap();
+    let _sync = capture::render_sdr(
+        &mut renderer,
+        &mut fb,
+        (16, 8).into(),
+        |renderer, target| {
+            let mut frame = renderer.render(target, (16, 8).into(), Transform::Normal)?;
+            let full = Rectangle::from_size((16, 8).into());
+            frame.clear(Color32F::TRANSPARENT, &[full])?;
+            frame.clear(
+                Color32F::new(0., 0., 0., 1.),
+                &[Rectangle::from_size((8, 8).into())],
+            )?;
+            frame.draw_solid(full, &[full], Color32F::new(0.5, 0.5, 0.5, 0.5))?;
+            Ok(frame.finish()?)
+        },
+    )
+    .unwrap();
+    let mapping = renderer
+        .copy_framebuffer(&fb, Rectangle::from_size(size), Fourcc::Abgr8888)
+        .unwrap();
+    drop(fb);
+    for (i, pixel) in renderer
+        .map_texture(&mapping)
+        .unwrap()
+        .chunks_exact(4)
+        .enumerate()
+    {
+        let expected = if i % 16 < 8 {
+            [188, 188, 188, 255]
+        } else {
+            [128; 4]
+        };
+        assert!(
+            pixel.iter().zip(expected).all(|(v, e)| v.abs_diff(e) <= 1),
+            "{i}: {pixel:?}"
+        );
     }
 }

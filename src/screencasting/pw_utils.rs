@@ -262,6 +262,31 @@ fn make_video_params(
         pod::property!(FormatProperties::VideoFormat, Id, format),
     ];
 
+    // Both DMA-BUF and shared-memory captures contain full-range sRGB.
+    for (key, value) in [
+        (
+            FormatProperties::VideoColorRange,
+            SPA_VIDEO_COLOR_RANGE_0_255,
+        ),
+        (
+            FormatProperties::VideoColorMatrix,
+            SPA_VIDEO_COLOR_MATRIX_RGB,
+        ),
+        (
+            FormatProperties::VideoColorPrimaries,
+            SPA_VIDEO_COLOR_PRIMARIES_BT709,
+        ),
+        (
+            FormatProperties::VideoTransferFunction,
+            SPA_VIDEO_TRANSFER_SRGB,
+        ),
+    ] {
+        properties.push(pod::Property::new(
+            key.0,
+            pod::Value::Id(spa::utils::Id(value)),
+        ));
+    }
+
     if !modifiers.is_empty() {
         let dont_fixate = if modifiers.len() > 1 {
             PropertyFlags::DONT_FIXATE
@@ -1250,7 +1275,7 @@ impl Cast {
         cursor_data: &CursorData<CastRenderElement<GlesRenderer>>,
         size: Size<i32, Physical>,
         scale: Scale<f64>,
-        reference_luminance: f64,
+        reference_luminance: Option<f64>,
     ) -> bool {
         crate::render_helpers::blend::set_sdr_capture_blend(renderer, reference_luminance);
         let mut inner = self.inner.borrow_mut();

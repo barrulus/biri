@@ -3257,6 +3257,17 @@ impl Niri {
         }
     }
 
+    pub(crate) fn linear_capture_reference(&self, output: &Output) -> Option<f64> {
+        let name = output.user_data().get::<OutputName>()?;
+        let linear = self
+            .config
+            .borrow()
+            .outputs
+            .find(name)?
+            .uses_linear_compositing();
+        linear.then(|| self.output_capture_reference_luminance(output))
+    }
+
     pub(crate) fn output_capture_reference_luminance(&self, output: &Output) -> f64 {
         let desc = self.output_blend_description(output);
         desc.luminances
@@ -3511,7 +3522,7 @@ impl Niri {
             .outputs
             .0
             .iter()
-            .any(|o| o.hdr.is_some() || o.icc_profile.is_some());
+            .any(|o| o.uses_linear_compositing());
         let color_management_state = ColorManagementState::new::<State, _>(
             &display_handle,
             // ext_linear is what Mesa's Vulkan WSI needs (in combination with sRGB primaries
@@ -3521,11 +3532,16 @@ impl Niri {
             // `render_helpers::blend` for how the linear content is composited.
             [
                 CmTransferFunction::Srgb,
+                CmTransferFunction::CompoundPower24,
                 CmTransferFunction::Gamma22,
                 CmTransferFunction::ExtLinear,
                 CmTransferFunction::St2084Pq,
             ],
-            [CmPrimaries::Srgb, CmPrimaries::Bt2020],
+            [
+                CmPrimaries::Srgb,
+                CmPrimaries::Bt2020,
+                CmPrimaries::DisplayP3,
+            ],
             // Mastering-metadata features so HDR clients can convey it without erroring.
             // Extended target volume: the mastering metadata is forwarded to the sink (HDR
             // infoframe) rather than used for gamut mapping, so target volumes exceeding the
@@ -8182,10 +8198,7 @@ impl Niri {
 
                         screencopy.damage(damages);
 
-                        set_sdr_capture_blend(
-                            renderer,
-                            self.output_capture_reference_luminance(output),
-                        );
+                        set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
                         let render_result =
                             screencopy
                                 .buffer()
@@ -8241,7 +8254,7 @@ impl Niri {
             elements.push(elem);
         });
 
-        set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+        set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
         let Some(damage_tracker) = self.screencopy_state.damage_tracker(manager) else {
             error!("screencopy queue must not be deleted as long as frames exist");
             bail!("screencopy queue missing");
@@ -8376,7 +8389,7 @@ impl Niri {
                 .collect();
 
             let buffer_size = Size::<i32, BufferCoords>::from((size.w, size.h));
-            set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+            set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
             if !self.capture_image_copy_frame(
                 renderer,
                 s,
@@ -8474,7 +8487,7 @@ impl Niri {
                 })
                 .collect();
 
-            set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+            set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
             if !self.capture_image_copy_frame(
                 renderer,
                 s,
@@ -8573,7 +8586,7 @@ impl Niri {
                 continue;
             }
 
-            set_sdr_capture_blend(renderer, DEFAULT_REFERENCE_LUMINANCE);
+            set_sdr_capture_blend(renderer, None);
             let res = render_to_shm(renderer, &mut s.damage_tracker, &buffer, elements, states);
             match res {
                 Ok(()) => {
@@ -8826,7 +8839,7 @@ impl Niri {
                 RenderTarget::Screencast,
                 RenderTarget::ScreenCapture,
             ];
-            set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(&output));
+            set_sdr_capture_blend(renderer, self.linear_capture_reference(&output));
             let screenshot = targets.map(|target| {
                 let ctx = RenderCtx {
                     renderer,
@@ -8911,7 +8924,7 @@ impl Niri {
         let size = transform.transform_size(size);
 
         let scale = Scale::from(output.current_scale().fractional_scale());
-        set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+        set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
         let ctx = RenderCtx {
             renderer,
             target: RenderTarget::ScreenCapture,
@@ -8974,7 +8987,7 @@ impl Niri {
         }
         let pointer_count = elements.len();
 
-        set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+        set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
         let ctx = RenderCtx {
             renderer,
             target,
@@ -9154,7 +9167,7 @@ impl Niri {
             let size = transform.transform_size(size);
 
             let scale = output.current_scale().fractional_scale();
-            set_sdr_capture_blend(renderer, self.output_capture_reference_luminance(output));
+            set_sdr_capture_blend(renderer, self.linear_capture_reference(output));
             let ctx = RenderCtx {
                 renderer,
                 target: RenderTarget::ScreenCapture,
@@ -10131,7 +10144,10 @@ fn surface_tree_hdr_description(surface: &WlSurface) -> Option<ImageDescription>
                     .cached_state
                     .get::<ColorManagementSurfaceCachedState>();
                 if let Some(desc) = guard.current().description {
-                    if desc.is_hdr() {
+                    if matches!(
+                        desc.transfer,
+                        CmTransferFunction::St2084Pq | CmTransferFunction::ExtLinear
+                    ) {
                         found = Some(desc);
                     }
                 }

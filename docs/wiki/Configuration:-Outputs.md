@@ -392,7 +392,7 @@ output "eDP-1" {
 }
 ```
 
-On the TTY backend, Biri converts the composited sRGB desktop to the monitor's
+On the TTY backend, Biri converts the composited desktop to the monitor's
 device values using Little CMS with relative colorimetric intent. It applies
 embedded video card calibration curves (`vcgt`) after conversion. Avoid loading
 the same calibration with a separate gamma utility. The cursor is composited
@@ -404,12 +404,41 @@ Changing or removing the path takes effect on configuration reload. If the
 profile cannot be read or used, Biri logs a warning and uses uncalibrated SDR.
 Use an absolute path or a path starting with `~/`.
 
-Configuring `icc-profile` or `hdr` at startup enables Wayland color management.
-Clients can supply RGB ICC v2 or v4 display or color-space profiles. Biri
-converts tagged surfaces into sRGB with perceptual intent before compositing.
-Colors outside the sRGB working gamut can be clipped. Untagged surfaces use
-sRGB. Restart after enabling the first or removing the last color-managed
-output to change protocol availability.
+For automatic matching, set `icc-profile "auto"`. Biri looks under
+`$XDG_DATA_HOME/icc` (normally `~/.local/share/icc`) for the monitor's
+`Make Model Serial.icc` first, then its connector name, for example `DP-1.icc`.
+It also tries `.icm` after `.icc` for each name. Matching is case sensitive.
+Biri caches the result until you reconnect the monitor or switch away from
+`"auto"` and back. If neither name matches, the output uses uncalibrated sRGB.
+
+### `linear-compositing`
+
+On the TTY backend, use this flag to blend in linear light on an SDR display
+without a profile. Configuring `icc-profile` or `hdr` enables this automatically.
+
+```kdl
+output "DP-1" {
+    linear-compositing
+}
+```
+
+Biri uses a half-float RGBA framebuffer with linear Rec.2020 primaries. It
+converts colors to the display encoding and dithers at the output bit depth.
+This uses an extra eight bytes per pixel and disables direct scanout and
+hardware cursor planes. If the GPU cannot render to this format, Biri falls
+back to blending in the output encoding.
+
+Any of these three settings at startup enables Wayland color management.
+Clients can supply RGB ICC v2 or v4 display or color-space profiles, Display P3,
+Rec.2020, sRGB or custom primaries. Untagged surfaces, including untagged
+XWayland windows, use sRGB. Restart after enabling the first or removing the
+last color-managed output to change protocol availability.
+
+Screenshots and screencasts use SDR sRGB. They apply source conversions and
+tone map HDR highlights without embedding the monitor calibration. Managed
+captures blend in linear light and retain window transparency. Global shaders
+sampling the composited desktop on a managed output receive linear Rec.2020
+values and can encounter values above 1.0.
 
 ### `hdr`
 
@@ -428,16 +457,14 @@ if the driver rejects the 10-bit formats. An explicit `max-bpc` takes precedence
 The optional `mode` property controls when the output is in HDR:
 
 - `mode="auto"` (the default): the output stays SDR and switches into HDR while a fullscreen
-  application shows HDR content (passthrough). Applications are told to prefer HDR (PQ / BT.2020)
+  application shows HDR content. Applications are told to prefer HDR (PQ / BT.2020)
   once they are the active fullscreen window, so clients that listen for preference changes (SDL3
   games, mpv with `--target-colorspace-hint`) switch to HDR when they go fullscreen. Entering and
   leaving HDR is a modeset (expect a brief blank).
 - `mode="on"`: the output is always in HDR. SDR content (the desktop, windowed applications) is
   composited into the HDR blend space, windowed HDR content displays correctly alongside it, and
   applications are told to prefer HDR upfront — use this for games that only probe HDR support once
-  at startup. There is no modeset when entering or leaving fullscreen. Costs: SDR-only fullscreen
-  applications lose direct scanout on this output, and the cursor is rendered without the cursor
-  plane.
+  at startup. There is no modeset when entering or leaving fullscreen. Linear compositing disables direct scanout and hardware cursor planes.
 
 The optional `reference-luminance` child (in cd/m²) is the luminance that SDR white (full white in
 an SDR application) is displayed at while the output is in HDR. Defaults to 203 (the BT.2408

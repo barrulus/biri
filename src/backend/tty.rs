@@ -2294,10 +2294,11 @@ impl Tty {
         // The connector state is only *staged* here; smithay applies it inside its own commit
         // as a single atomic modeset together with mode, CRTC and plane state (committing
         // connector color properties standalone hangs some drivers, notably nvidia).
-        let (blend_hdr, hdr_content, reference_luminance, icc_path) = {
+        let (blend_hdr, hdr_content, reference_luminance, icc_path, linear) = {
             let config = self.config.borrow();
             let output_config = config.outputs.find(&surface.name);
             let icc_path = output_config.and_then(|o| o.icc_profile.clone());
+            let linear = output_config.is_some_and(|o| o.uses_linear_compositing());
             let hdr_config = output_config.and_then(|o| o.hdr.clone());
             let hdr_allowed = hdr_config.is_some() && surface.hdr_supported;
             let max_bpc = output_config
@@ -2375,6 +2376,7 @@ impl Tty {
                 hdr_desc.is_some(),
                 reference_luminance,
                 icc_path,
+                linear,
             )
         };
 
@@ -2406,13 +2408,24 @@ impl Tty {
             shader_time: niri.window_shader_start.elapsed().as_secs_f32(),
         };
         let mut elements = niri.render_to_vec(ctx, output, true);
-        let icc = surface
-            .icc
-            .element(renderer.as_gles_renderer(), output, icc_path, blend_hdr);
+        let levels = match surface.compositor.format() {
+            Fourcc::Argb2101010
+            | Fourcc::Abgr2101010
+            | Fourcc::Xrgb2101010
+            | Fourcc::Xbgr2101010 => 1023.,
+            _ => 255.,
+        };
+        let icc = surface.icc.element(
+            renderer.as_gles_renderer(),
+            output,
+            &surface.name,
+            icc_path,
+            blend_hdr,
+            linear,
+            levels,
+        );
+        let scene = icc.as_ref().is_some_and(|elem| elem.scene.is_some());
         let calibrated = icc.is_some();
-        if let Some(elem) = icc {
-            elements.insert(0, elem.into());
-        }
 
         // Visualize the damage, if enabled.
         if niri.debug_draw_damage {
@@ -2421,6 +2434,11 @@ impl Tty {
             } else {
                 error!("missing output state for output {}", output.name());
             }
+        }
+
+        // The resolve must run after every draw, including damage overlays.
+        if let Some(elem) = icc {
+            elements.insert(0, elem.into());
         }
 
         // Overlay planes are disabled by default as they cause weird performance issues on my
@@ -2475,11 +2493,12 @@ impl Tty {
         };
 
         // Hand them over to the DRM.
-        set_frame_blend(renderer.as_gles_renderer(), blend);
+        set_frame_blend(renderer.as_gles_renderer(), blend, scene);
         let drm_compositor = &mut surface.compositor;
         let render_frame_result =
             drm_compositor.render_frame::<_, _>(&mut renderer, &elements, [0.; 4], flags);
-        set_frame_blend(renderer.as_gles_renderer(), None);
+        renderer.as_gles_renderer().cancel_scene();
+        set_frame_blend(renderer.as_gles_renderer(), None, false);
         match render_frame_result {
             Ok(res) => {
                 // Global post-process shader ping-pong: the element wrote each pass's captured

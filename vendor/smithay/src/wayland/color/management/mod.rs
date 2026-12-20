@@ -527,7 +527,12 @@ pub fn send_image_description_info(info: &WpImageDescriptionInfoV1, desc: &Image
     if let Some(named) = desc.primaries.named {
         info.primaries_named(named);
     }
-    info.tf_named(desc.transfer);
+    // The ambiguous sRGB name was retired in protocol version 2.
+    info.tf_named(match desc.transfer {
+        TransferFunction::Srgb if info.version() >= 2 => TransferFunction::CompoundPower24,
+        TransferFunction::CompoundPower24 if info.version() < 2 => TransferFunction::Srgb,
+        tf => tf,
+    });
     // The primary color volume luminances must always be sent; clients (e.g. winewayland's
     // HDR display detection) read the reference white from here.
     let (min_lum, max_lum, reference_lum) = desc.luminances_or_default();

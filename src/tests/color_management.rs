@@ -137,7 +137,10 @@ fn feedback_preferred_defaults_to_srgb() {
     f.double_roundtrip(id);
 
     let client = f.client(id);
-    assert_eq!(client.state.info_tf, Some(TransferFunction::Srgb));
+    assert_eq!(
+        client.state.info_tf,
+        Some(TransferFunction::CompoundPower24)
+    );
     assert_eq!(client.state.info_primaries, Some(Primaries::Srgb));
 }
 
@@ -501,7 +504,7 @@ fn auto_hdr_follows_fullscreen_content_across_mixed_outputs() {
         let tf = if expected_hdr {
             TransferFunction::St2084Pq
         } else {
-            TransferFunction::Srgb
+            TransferFunction::CompoundPower24
         };
         assert_eq!(f.client(id).state.info_tf, Some(tf));
     }
@@ -605,7 +608,10 @@ fn subsurface_receives_color_feedback_when_moving_to_sdr() {
     assert_eq!(f.client(id).state.preferred_changed.len(), 1);
     f.client(id).requery_preferred();
     f.double_roundtrip(id);
-    assert_eq!(f.client(id).state.info_tf, Some(TransferFunction::Srgb));
+    assert_eq!(
+        f.client(id).state.info_tf,
+        Some(TransferFunction::CompoundPower24)
+    );
     assert_eq!(f.client(id).state.preferred_changed.len(), 1);
 }
 
@@ -675,4 +681,24 @@ fn icc_file_range_and_surface_lifetime() {
     cm.unset_image_description();
     surface.commit();
     f.double_roundtrip(id);
+}
+
+#[test]
+fn wide_sdr_primaries_do_not_engage_hdr() {
+    for primaries in [Primaries::DisplayP3, Primaries::Bt2020] {
+        let mut f = fixture_with_hdr_mode(niri_config::output::HdrMode::Auto);
+        let id = f.add_client();
+        let surface = fullscreen_window(&mut f, id);
+        let _cm = f.client(id).create_and_attach_hdr_description(
+            &surface,
+            TransferFunction::CompoundPower24,
+            primaries,
+            RenderIntent::Perceptual,
+        );
+        f.roundtrip(id);
+        surface.commit();
+        f.double_roundtrip(id);
+        let output = f.niri_output(1);
+        assert!(f.niri().output_hdr_image_description(&output).is_none());
+    }
 }

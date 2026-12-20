@@ -4,7 +4,7 @@ precision highp float;
 
 varying vec2 v_coords;
 
-uniform sampler2D tex;
+uniform highp sampler2D tex;
 uniform vec2 half_pixel;
 uniform float offset;
 

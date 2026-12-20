@@ -7,6 +7,7 @@ uniform float niri_panel_dim;
 uniform float niri_alpha;
 uniform sampler2D niri_panel_tex;
 
+vec4 niri_blend(vec4 color);
 void main() {
     vec3 s = niri_panel_inv * vec3(niri_v_coords, 1.0);
     // Same positive finite denominator policy as ProjectedQuad::uv.
@@ -22,5 +23,5 @@ void main() {
     vec4 color = texture2D(niri_panel_tex, uv);
     // Depth dim: darken rgb only (premultiplied texture, so scale rgb).
     color.rgb *= niri_panel_dim;
-    gl_FragColor = color * niri_alpha;
+    gl_FragColor = niri_blend(color * niri_alpha);
 }
