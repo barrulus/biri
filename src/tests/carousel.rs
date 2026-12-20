@@ -136,7 +136,7 @@ fn rendered_workspace_rings(outputs: u8) -> Fixture {
     for output in 1..=outputs {
         f.niri_focus_output(output);
         for index in 1..3 {
-            f.niri().layout.switch_workspace_down();
+            f.niri().layout.switch_workspace_down(true);
             f.niri_complete_animations();
             let window = f.client(client).create_window();
             let surface = window.surface.clone();
@@ -151,9 +151,9 @@ fn rendered_workspace_rings(outputs: u8) -> Fixture {
             f.double_roundtrip(client);
             f.niri_complete_animations();
         }
-        f.niri().layout.switch_workspace_up();
+        f.niri().layout.switch_workspace_up(true);
         f.niri_complete_animations();
-        f.niri().layout.switch_workspace_up();
+        f.niri().layout.switch_workspace_up(true);
         f.niri_complete_animations();
     }
     f.niri_focus_output(1);
@@ -1447,4 +1447,170 @@ fn egl_carousel_zoom_reveals_independent_output_rings() {
             .id(),
         remote_active
     );
+}
+
+// Suspension must account for indirect rendering and outputs without scanout.
+fn update_scanout_from_render(f: &mut Fixture, output: &smithay::output::Output) {
+    use smithay::backend::renderer::damage::OutputDamageTracker;
+
+    use crate::render_helpers::{RenderCtx, RenderTarget};
+    let state = f.niri_state();
+    state.niri.layout.update_render_elements(None);
+    let states = state
+        .backend
+        .with_primary_renderer(|renderer| {
+            let elements = state.niri.render_to_vec(
+                RenderCtx {
+                    renderer,
+                    target: RenderTarget::Output,
+                    xray: None,
+                    shader_time: 0.,
+                },
+                output,
+                false,
+            );
+            let elements: Vec<_> = elements.into_iter().rev().collect();
+            OutputDamageTracker::from_output(output)
+                .damage_output(0, &elements)
+                .unwrap()
+                .1
+        })
+        .unwrap();
+    state.niri.update_primary_scanout_output(output, &states);
+    state.refresh_and_flush_clients();
+}
+
+#[test]
+fn egl_carousel_visible_window_must_not_suspend() {
+    let mut f = rendered_setup(1, false, 0.);
+    let output = f.niri_output(1);
+    update_scanout_from_render(&mut f, &output);
+
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    let (size, pixels) = render_host(&mut f, false);
+    assert!(
+        marker_bounds(size, &pixels, 0).is_some(),
+        "window is visibly rendered in carousel"
+    );
+    update_scanout_from_render(&mut f, &output);
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    let client = f.state.clients[0].id;
+    f.double_roundtrip(client);
+    let state = f.niri_state();
+    let mapped = state
+        .niri
+        .layout
+        .windows_for_output(&output)
+        .next()
+        .unwrap();
+    let surface = mapped.toplevel().wl_surface();
+    let suspended = smithay::wayland::compositor::with_states(surface, |states| {
+        let attrs = states
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .unwrap()
+            .lock()
+            .unwrap();
+        attrs.current_server_state().states.contains(
+            smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Suspended)
+    });
+    assert!(
+        !suspended,
+        "carousel visibly displays this window, but received Suspended"
+    );
+}
+
+#[test]
+fn virtual_output_visible_window_must_not_suspend() {
+    use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel;
+    let mut f = Fixture::new();
+    f.add_output(1, (960, 640));
+    let client = f.add_client();
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(client);
+    let window = f.client(client).window(&surface);
+    window.attach_color_buffer([u32::MAX, 0, 0, u32::MAX]);
+    window.set_size(400, 400);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    f.niri_complete_animations();
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    f.double_roundtrip(client);
+    let window = f.client(client).window(&surface);
+    let last = &window.configures_received.last().unwrap().1;
+    assert!(
+        !last.states.contains(&xdg_toplevel::State::Suspended),
+        "active visible window on a headless output received Suspended: {last:?}"
+    );
+}
+
+#[test]
+fn egl_hidden_window_suspends_and_carousel_resumes_it() {
+    use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel;
+
+    let mut f = rendered_setup(1, false, 0.);
+    let client = f.state.clients[0].id;
+    let surface = f.state.clients[0].state.windows[0].surface.clone();
+    let output = f.niri_output(1);
+    f.niri().layout.switch_workspace_down(true);
+    f.niri_complete_animations();
+    update_scanout_from_render(&mut f, &output);
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    f.double_roundtrip(client);
+    assert!(f
+        .client(client)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .states
+        .contains(&xdg_toplevel::State::Suspended));
+
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    let (size, pixels) = render_host(&mut f, false);
+    assert!(marker_bounds(size, &pixels, 0).is_some());
+    update_scanout_from_render(&mut f, &output);
+    f.double_roundtrip(client);
+    assert!(!f
+        .client(client)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .states
+        .contains(&xdg_toplevel::State::Suspended));
+
+    f.niri().layout.close_overview();
+    f.niri_complete_animations();
+    update_scanout_from_render(&mut f, &output);
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    f.double_roundtrip(client);
+    assert!(f
+        .client(client)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .states
+        .contains(&xdg_toplevel::State::Suspended));
+
+    f.niri().layout.switch_workspace_up(true);
+    f.niri_complete_animations();
+    f.double_roundtrip(client);
+    assert!(!f
+        .client(client)
+        .window(&surface)
+        .configures_received
+        .last()
+        .unwrap()
+        .1
+        .states
+        .contains(&xdg_toplevel::State::Suspended));
 }
