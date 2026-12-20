@@ -1483,7 +1483,11 @@ impl Tty {
         let supports_hdr_metadata = surface
             .hdr_metadata_supported(connector.handle())
             .unwrap_or(false);
-        let edid_hdr = get_edid_info(&device.drm, connector.handle())
+        let edid = get_edid_data(&device.drm, connector.handle()).ok();
+        let icc = crate::render_helpers::icc::OutputProfile::from_edid(edid.as_deref());
+        let edid_hdr = edid
+            .as_deref()
+            .and_then(|data| libdisplay_info::info::Info::parse_edid(data).ok())
             .map(|info| EdidHdrInfo::from_edid(&info))
             .unwrap_or_default();
         let hdr_supported = supports_bt2020 && supports_hdr_metadata && edid_hdr.pq;
@@ -1920,7 +1924,7 @@ impl Tty {
             edid_hdr,
             max_bpc_range,
             failed_color_state: None,
-            icc: Default::default(),
+            icc,
             last_blend: None,
             compositor,
             dmabuf_feedback,
@@ -4225,10 +4229,7 @@ fn pick_mode(
     mode.map(|m| (*m, fallback))
 }
 
-fn get_edid_info(
-    device: &DrmDevice,
-    connector: connector::Handle,
-) -> anyhow::Result<libdisplay_info::info::Info> {
+fn get_edid_data(device: &DrmDevice, connector: connector::Handle) -> anyhow::Result<Vec<u8>> {
     let (_, info, value) =
         find_drm_property(device, connector, "EDID").context("no EDID property")?;
     let blob = info
@@ -4236,10 +4237,9 @@ fn get_edid_info(
         .convert_value(value)
         .as_blob()
         .context("EDID was not blob type")?;
-    let data = device
+    device
         .get_property_blob(blob)
-        .context("error getting EDID blob value")?;
-    libdisplay_info::info::Info::parse_edid(&data).context("error parsing EDID")
+        .context("error getting EDID blob value")
 }
 
 /// Builds the HDR static metadata to signal on the connector for a client's image description:
@@ -4421,7 +4421,10 @@ fn make_output_name(
     connector: connector::Handle,
     connector_name: String,
 ) -> OutputName {
-    let info = get_edid_info(device, connector)
+    let info = get_edid_data(device, connector)
+        .and_then(|data| {
+            libdisplay_info::info::Info::parse_edid(&data).context("error parsing EDID")
+        })
         .map_err(|err| warn!("error getting EDID info for {connector_name}: {err:?}"))
         .ok();
     OutputName {

@@ -407,9 +407,11 @@ Use an absolute path or a path starting with `~/`.
 For automatic matching, set `icc-profile "auto"`. Biri looks under
 `$XDG_DATA_HOME/icc` (normally `~/.local/share/icc`) for the monitor's
 `Make Model Serial.icc` first, then its connector name, for example `DP-1.icc`.
-It also tries `.icm` after `.icc` for each name. Matching is case sensitive.
+If neither matches, Biri also checks for `edid-<hash>.icc` files created by
+colord. The hash is the lowercase MD5 checksum of the complete EDID, including
+extension blocks. Biri tries `.icm` after `.icc` for each name. Matching is case sensitive.
 Biri caches the result until you reconnect the monitor or switch away from
-`"auto"` and back. If neither name matches, the output uses uncalibrated sRGB.
+`"auto"` and back. If no file matches, the output uses uncalibrated sRGB.
 
 ### `linear-compositing`
 

@@ -113,11 +113,26 @@ pub struct OutputProfile {
     id: Option<Id>,
     failed_size: Option<smithay::utils::Size<i32, Buffer>>,
     wide: bool,
+    edid_stem: Option<String>,
     auto_name: Option<String>,
     auto_path: Option<String>,
 }
 
 impl OutputProfile {
+    pub(crate) fn from_edid(data: Option<&[u8]>) -> Self {
+        use pango::glib::{compute_checksum_for_data, ChecksumType};
+
+        // colord names profiles after the entire raw EDID, including extension blocks.
+        let edid_stem = data
+            .filter(|bytes| !bytes.is_empty())
+            .and_then(|bytes| compute_checksum_for_data(ChecksumType::Md5, bytes))
+            .map(|digest| format!("edid-{digest}"));
+        Self {
+            edid_stem,
+            ..Self::default()
+        }
+    }
+
     fn load(renderer: &mut GlesRenderer, path: &Path, wide: bool) -> Result<GlesTexture> {
         ensure!(
             Shaders::get(renderer).icc.is_some(),
@@ -147,7 +162,7 @@ impl OutputProfile {
         let path = if path.as_deref() == Some("auto") {
             let key = name.format_make_model_serial_or_connector();
             if self.auto_name.as_ref() != Some(&key) {
-                self.auto_path = auto_profile(&key, &name.connector);
+                self.auto_path = auto_profile(&key, &name.connector, self.edid_stem.as_deref());
                 self.auto_name = Some(key);
             }
             self.auto_path.clone()
@@ -218,18 +233,18 @@ impl OutputProfile {
     }
 }
 
-fn auto_profile(key: &str, connector: &str) -> Option<String> {
+fn auto_profile(key: &str, connector: &str, edid: Option<&str>) -> Option<String> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| {
             Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share"))
         })?;
-    match match_profile(&base.join("icc"), key, connector) {
+    match match_profile(&base.join("icc"), key, connector, edid) {
         Some(file) => file.into_os_string().into_string().ok(),
         None => {
             warn!(
-                "no ICC profile for {key:?} or {connector:?} in {}",
+                "no ICC profile for {key:?} ({connector}) in {}",
                 base.join("icc").display()
             );
             None
@@ -237,8 +252,13 @@ fn auto_profile(key: &str, connector: &str) -> Option<String> {
     }
 }
 
-fn match_profile(directory: &Path, key: &str, connector: &str) -> Option<std::path::PathBuf> {
-    for stem in [key, connector] {
+fn match_profile(
+    directory: &Path,
+    key: &str,
+    connector: &str,
+    edid: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    for stem in [key, connector].into_iter().chain(edid) {
         if stem.contains('/') || stem.is_empty() {
             continue;
         }
@@ -538,17 +558,44 @@ mod tests {
     fn match_by_identity_before_connector() {
         let dir = xshell::Shell::new().unwrap().create_temp_dir().unwrap();
         let path = dir.path();
-        assert_eq!(match_profile(path, "Vendor Panel 42", "DP-1"), None);
+        assert_eq!(match_profile(path, "Vendor Panel 42", "DP-1", None), None);
         std::fs::write(path.join("DP-1.icc"), []).unwrap();
         assert_eq!(
-            match_profile(path, "../DP-1", "DP-1"),
+            match_profile(path, "../DP-1", "DP-1", None),
             Some(path.join("DP-1.icc"))
         );
         std::fs::write(path.join("Vendor Panel 42.icm"), []).unwrap();
         assert_eq!(
-            match_profile(path, "Vendor Panel 42", "DP-1"),
+            match_profile(path, "Vendor Panel 42", "DP-1", None),
             Some(path.join("Vendor Panel 42.icm"))
         );
+    }
+
+    #[test]
+    fn edid_profile_fallback() {
+        let dir = xshell::Shell::new().unwrap().create_temp_dir().unwrap();
+        let path = dir.path();
+        let mut bytes: Vec<u8> = (0..=255).collect();
+        let find = |data: Option<&[u8]>| {
+            let output = OutputProfile::from_edid(data);
+            match_profile(path, "Vendor Panel 42", "DP-1", output.edid_stem.as_deref())
+        };
+        let icc = path.join("edid-e2c865db4162bed963bfaa9ef6ac18f0.icc");
+        let icm = icc.with_extension("icm");
+        std::fs::write(&icm, []).unwrap();
+        assert_eq!(find(Some(&bytes)), Some(icm));
+        std::fs::write(&icc, []).unwrap();
+        assert_eq!(find(Some(&bytes)), Some(icc));
+        bytes[255] ^= 1;
+        assert_eq!(find(Some(&bytes)), None);
+        bytes[255] ^= 1;
+        assert_eq!(find(None), None);
+        assert!(OutputProfile::from_edid(Some(&[])).edid_stem.is_none());
+        for name in ["DP-1.icm", "Vendor Panel 42.icc"] {
+            let file = path.join(name);
+            std::fs::write(&file, []).unwrap();
+            assert_eq!(find(Some(&bytes)), Some(file));
+        }
     }
 
     #[test]
@@ -748,9 +795,10 @@ fn fp16_scene_resolve() {
         ..mode
     };
     output.change_current_state(Some(large), None, None, None);
+    let edid = std::env::var_os("BIRI_TEST_EDID").map(|file| std::fs::read(file).unwrap());
     let mut calibration = OutputProfile {
         failed_size: Some((32, 16).into()),
-        ..Default::default()
+        ..OutputProfile::from_edid(edid.as_deref())
     };
     let fallback = calibration
         .element(
@@ -766,32 +814,91 @@ fn fp16_scene_resolve() {
     assert!(fallback.scene.is_none());
     assert!(fallback.lut.is_some());
     let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
+    // Half-white encodes to 188 in sRGB. The display curve squares that
+    // value to 138, but must be bypassed for HDR and restored afterward.
+    let half_white = Color32F::new(0.5, 0.5, 0.5, 0.5);
+    let mut cases = vec![
+        (None, false, half_white, [188u8; 3]),
+        (path.clone(), false, half_white, [138; 3]),
+        (path.clone(), true, half_white, [130; 3]),
+        (path.clone(), false, half_white, [138; 3]),
+        (bad, false, half_white, [188; 3]),
+        (path.clone(), false, half_white, [138; 3]),
+        (None, false, half_white, [188; 3]),
+    ];
+
+    // Compare the entire GPU pipeline to a direct sRGB -> display transform.
+    // Optionally exercise real monitor profiles without checking them into git.
+    let extra = std::env::var_os("BIRI_TEST_ICC_PROFILES").unwrap_or_default();
+    let paths = std::iter::once(dir.path().join("display.icc"))
+        .chain(std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty()));
+    // With BIRI_TEST_EDID, also resolve a colord profile in XDG_DATA_HOME/icc.
+    let auto = edid.as_ref().map(|_| {
+        let stem = calibration.edid_stem.as_deref().unwrap();
+        let file = auto_profile("DP-1", "DP-1", Some(stem)).unwrap();
+        assert_eq!(Path::new(&file).file_stem().unwrap(), stem);
+        std::path::PathBuf::from(file)
+    });
+    for file in paths.chain(auto.iter().cloned()) {
+        let config = if auto.as_ref() == Some(&file) {
+            "auto"
+        } else {
+            file.to_str().unwrap()
+        };
+        let data = std::fs::read(&file).unwrap();
+        let display = Profile::new_icc(&data).unwrap();
+        let reference = CmsTransform::<[u16; 3], [u16; 3]>::new(
+            &Profile::new_srgb(),
+            PixelFormat::RGB_16,
+            &display,
+            PixelFormat::RGB_16,
+            Intent::RelativeColorimetric,
+        )
+        .unwrap();
+        for rgb in [[204u8, 128, 89], [64, 160, 192]] {
+            let mut pixel = [rgb.map(|v| u16::from(v) * 257)];
+            reference.transform_in_place(&mut pixel);
+            if let Tag::VcgtCurves(curves) = display.read_tag(TagSignature::VcgtTag) {
+                for (v, curve) in pixel[0].iter_mut().zip(curves.iter()) {
+                    *v = curve.eval(*v);
+                }
+            }
+            let expected = pixel[0].map(|v| ((u32::from(v) + 128) / 257) as u8);
+            let [r, g, b] = rgb.map(|v| f32::from(v) / 255.);
+            cases.push((
+                Some(config.to_owned()),
+                false,
+                Color32F::new(r, g, b, 1.),
+                expected,
+            ));
+        }
+    }
     for transform in [Transform::Normal, Transform::_90] {
         output.change_current_state(Some(mode), Some(transform), None, None);
-        // Half-white encodes to 188 in sRGB. The display curve squares that
-        // value to 138, but must be bypassed for HDR and restored afterward.
-        for (config, hdr, expected) in [
-            (None, false, 188u8),
-            (path.clone(), false, 138),
-            (path.clone(), true, 130),
-            (path.clone(), false, 138),
-            (bad.clone(), false, 188),
-            (path.clone(), false, 138),
-            (None, false, 188),
-        ] {
+        for (config, hdr, color, expected) in cases.iter().cloned() {
             let area: Rectangle<i32, Physical> =
                 Rectangle::from_size(transform.transform_size((16, 8).into()));
             let elem = calibration
-                .element(&mut renderer, &output, &name, config, hdr, true, 255.)
+                .element(
+                    &mut renderer,
+                    &output,
+                    &name,
+                    config.clone(),
+                    hdr,
+                    true,
+                    255.,
+                )
                 .unwrap();
             assert!(elem.scene.is_some());
+            if config.as_deref() == Some("auto") {
+                assert_eq!(calibration.path.as_deref().map(Path::new), auto.as_deref());
+                assert!(elem.lut.is_some());
+            }
             set_frame_blend(&mut renderer, hdr.then_some(203.), true);
             let mut fb = renderer.bind(&mut target).unwrap();
             let mut frame = renderer.render(&mut fb, (16, 8).into(), transform).unwrap();
             frame.clear(Color32F::new(0., 0., 0., 1.), &[area]).unwrap();
-            frame
-                .draw_solid(area, &[area], Color32F::new(0.5, 0.5, 0.5, 0.5))
-                .unwrap();
+            frame.draw_solid(area, &[area], color).unwrap();
             RenderElement::<GlesRenderer>::draw(
                 &elem,
                 &mut frame,
@@ -810,8 +917,8 @@ fn fp16_scene_resolve() {
             drop(fb);
             for pixel in renderer.map_texture(&mapping).unwrap().as_chunks::<4>().0 {
                 assert!(
-                    pixel[..3].iter().all(|v| v.abs_diff(expected) <= 2),
-                    "{transform:?} HDR={hdr}: {pixel:?}"
+                    pixel[..3].iter().zip(expected).all(|(v,e)| v.abs_diff(e) <= 2),
+                    "{transform:?} HDR={hdr} profile={config:?} expected {expected:?}, got {pixel:?}"
                 );
             }
         }
