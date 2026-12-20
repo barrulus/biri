@@ -1553,7 +1553,7 @@ fn egl_hidden_window_suspends_and_carousel_resumes_it() {
 
     let mut f = rendered_setup(1, false, 0.);
     let client = f.state.clients[0].id;
-    let surface = f.state.clients[0].windows[0].surface.clone();
+    let surface = f.state.clients[0].state.windows[0].surface.clone();
     let output = f.niri_output(1);
     f.niri().layout.switch_workspace_down(true);
     f.niri_complete_animations();
