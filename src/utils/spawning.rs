@@ -302,6 +302,12 @@ pub fn run_spawnserver() -> anyhow::Result<()> {
 }
 
 fn prepare_spawnserver() -> Option<async_process::Child> {
+    // The unit test binary runs libtest instead of main(), so re-executing it
+    // with numeric rlimits as arguments recursively runs matching tests.
+    if cfg!(test) {
+        return None;
+    }
+
     let _span = tracy_client::span!();
 
     let mut spawnserver = if std::fs::exists("/proc/self/exe").map_err(|_| ()) == Ok(true) {

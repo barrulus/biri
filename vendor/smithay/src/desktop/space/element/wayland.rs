@@ -1,0 +1,54 @@
+use wayland_server::protocol::wl_surface::WlSurface;
+
+use crate::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use crate::backend::renderer::element::{AsRenderElements, Kind};
+use crate::backend::renderer::{ImportAll, Renderer};
+use crate::utils::{IsAlive, Physical, Point, Scale};
+
+/// A custom surface tree
+#[derive(Debug)]
+pub struct SurfaceTree {
+    surface: WlSurface,
+}
+
+impl SurfaceTree {
+    /// Create a surface tree from a surface
+    pub fn from_surface(surface: &WlSurface) -> Self {
+        SurfaceTree {
+            surface: surface.clone(),
+        }
+    }
+}
+
+impl IsAlive for SurfaceTree {
+    #[inline]
+    fn alive(&self) -> bool {
+        self.surface.alive()
+    }
+}
+
+impl<R> AsRenderElements<R> for SurfaceTree
+where
+    R: Renderer + ImportAll,
+    R::TextureId: Clone + 'static,
+{
+    type RenderElement = WaylandSurfaceRenderElement<R>;
+
+    #[profiling::function]
+    fn render_elements<C: From<WaylandSurfaceRenderElement<R>>>(
+        &self,
+        renderer: &mut R,
+        location: Point<i32, Physical>,
+        scale: Scale<f64>,
+        alpha: f32,
+    ) -> Vec<C> {
+        crate::backend::renderer::element::surface::render_elements_from_surface_tree(
+            renderer,
+            &self.surface,
+            location,
+            scale,
+            alpha,
+            Kind::Unspecified,
+        )
+    }
+}

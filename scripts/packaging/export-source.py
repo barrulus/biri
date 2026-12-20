@@ -39,7 +39,7 @@ def export(output):
         (stage / '.biri-source.json').write_text(json.dumps(identity, indent=2) + '\n')
         (stage / '.cargo').mkdir(exist_ok=True)
         with (stage / '.cargo/config.toml').open('w') as config:
-            subprocess.run(['cargo', 'vendor', '--locked', '--versioned-dirs', 'vendor'], cwd=stage, stdout=config, check=True)
+            subprocess.run(['cargo', 'vendor', '--locked', '--versioned-dirs', 'vendor/cargo'], cwd=stage, stdout=config, check=True)
         subprocess.run([
             'tar', '--sort=name', f'--mtime=@{epoch}', '--owner=0', '--group=0', '--numeric-owner',
             '-czf', str(output / 'source.tar.gz'), '-C', str(work), 'biri-checkout',

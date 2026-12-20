@@ -3381,7 +3381,11 @@ impl State {
                     .toggle_workspace_visibility(workspace_name.clone());
                 if focus && now_visible == Some(true) {
                     let reference = WorkspaceReference::Name(workspace_name);
-                    self.do_action(Action::FocusWorkspace(reference, false), allow_when_locked, time);
+                    self.do_action(
+                        Action::FocusWorkspace(reference, false),
+                        allow_when_locked,
+                        time,
+                    );
                 } else {
                     // FIXME: granular
                     self.niri.queue_redraw_all();
@@ -3396,7 +3400,11 @@ impl State {
                 let exists = self.niri.layout.unhide_workspace(&workspace_name).is_some();
                 if focus && exists {
                     let reference = WorkspaceReference::Name(workspace_name);
-                    self.do_action(Action::FocusWorkspace(reference, false), allow_when_locked, time);
+                    self.do_action(
+                        Action::FocusWorkspace(reference, false),
+                        allow_when_locked,
+                        time,
+                    );
                 } else {
                     // FIXME: granular
                     self.niri.queue_redraw_all();
