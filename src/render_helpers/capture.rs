@@ -85,12 +85,13 @@ pub(super) fn render_sdr(
     size: Size<i32, Physical>,
     draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget) -> anyhow::Result<SyncPoint>,
 ) -> anyhow::Result<SyncPoint> {
-    use super::blend::{begin_linear_capture, set_sdr_capture_blend, FrameBlendState};
-    use super::shaders::Shaders;
     use smithay::backend::allocator::Fourcc;
     use smithay::backend::renderer::gles::Uniform;
     use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer};
     use smithay::utils::Transform;
+
+    use super::blend::{begin_linear_capture, set_sdr_capture_blend, FrameBlendState};
+    use super::shaders::Shaders;
 
     let Some(reference) = FrameBlendState::capture_reference(renderer) else {
         return draw(renderer, target);

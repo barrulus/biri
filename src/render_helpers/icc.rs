@@ -401,8 +401,9 @@ pub(super) fn snapshot(
     texture: &GlesTexture,
     content: super::blend::ContentColor,
 ) -> Result<GlesTexture> {
-    use super::blend::FrameBlendState;
     use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer, Texture};
+
+    use super::blend::FrameBlendState;
 
     let program = Shaders::get(renderer)
         .texture_hdr
@@ -648,10 +649,11 @@ fn icc_gpu_lookup() {
         let tex = renderer
             .import_memory(&[100, 50, 25, 125], Fourcc::Abgr8888, (1, 1).into(), false)
             .unwrap();
-        use super::blend::ContentColor;
         use smithay::wayland::color::management::{
             Chromaticities, ImageDescription, Primaries, PrimariesOption,
         };
+
+        use super::blend::ContentColor;
         let p3 = |named| {
             ContentColor::from_description(Some(ImageDescription {
                 primaries: if named {
@@ -733,11 +735,12 @@ fn icc_gpu_lookup() {
 
 #[test]
 fn fp16_scene_resolve() {
-    use super::blend::{set_frame_blend, FrameBlendState};
     use smithay::backend::egl::native::EGLSurfacelessDisplay;
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
     use smithay::output::{Mode, PhysicalProperties, Subpixel};
+
+    use super::blend::{set_frame_blend, FrameBlendState};
 
     let mut renderer = unsafe {
         let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();

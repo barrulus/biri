@@ -2615,7 +2615,9 @@ impl GlesFrame<'_, '_> {
             return Ok(false);
         };
         self.target.0 = destination;
-        self.target.0.make_current(&self.renderer.gl, &self.renderer.egl)?;
+        self.target
+            .0
+            .make_current(&self.renderer.gl, &self.renderer.egl)?;
         Ok(true)
     }
 
@@ -2637,7 +2639,10 @@ impl GlesFrame<'_, '_> {
             self.renderer.gl.Disable(ffi::BLEND);
         }
 
-        if let GlesTargetInternal::Texture { sync_lock: Some(sync_lock), .. } = &mut self.target.0
+        if let GlesTargetInternal::Texture {
+            sync_lock: Some(sync_lock),
+            ..
+        } = &mut self.target.0
             && self.renderer.capabilities.contains(&Capability::Fencing)
         {
             sync_lock.update_write(&self.renderer.gl);

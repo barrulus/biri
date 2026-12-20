@@ -820,10 +820,7 @@ where
                 {
                     data_init.init(obj, IccBuilder::default());
                 } else {
-                    resource.post_error(
-                        wp_color_manager_v1::Error::UnsupportedFeature,
-                        "ICC disabled",
-                    );
+                    resource.post_error(wp_color_manager_v1::Error::UnsupportedFeature, "ICC disabled");
                 }
             }
             Request::CreateWindowsScrgb { image_description } => {
@@ -1028,9 +1025,7 @@ fn set_pending_description(
     icc: Option<Arc<[u8]>>,
 ) -> bool {
     compositor::with_states(surface, |states| {
-        let mut guard = states
-            .cached_state
-            .get::<ColorManagementSurfaceCachedState>();
+        let mut guard = states.cached_state.get::<ColorManagementSurfaceCachedState>();
         let pending = guard.pending();
         let new = ColorManagementSurfaceCachedState {
             icc,
@@ -1180,8 +1175,7 @@ where
                     },
                 );
                 // Reserve the upper identity range for ICC objects, without retaining files.
-                static NEXT: std::sync::atomic::AtomicU32 =
-                    std::sync::atomic::AtomicU32::new(1 << 31);
+                static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1 << 31);
                 let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if image.version() >= 2 {
                     image.ready2(0, id);
