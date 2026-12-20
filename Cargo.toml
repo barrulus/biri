@@ -43,7 +43,7 @@ default-features = false
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Smithay/smithay.git"
-rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
+rev = "ac5991ed2ac4280bf2af99003f21279dc7a9275f"
 # path = "../smithay/smithay-drm-extras"
 
 [package]
@@ -79,12 +79,12 @@ drm-ffi = "0.9.1"
 fastrand = "2.5.0"
 futures-util = { version = "0.3", default-features = false, features = ["std", "io"] }
 git-version = "0.3.9"
-glam = "0.33"
+glam = "0.34"
 input = { version = "0.10.0", features = ["libinput_1_21"] }
 keyframe = { version = "1.1.1", default-features = false }
 lcms2 = "6.3.0"
 libc = "0.2.189"
-libdisplay-info = { version = "0.3.0", features = ["v0_2"] }
+libdisplay-info = "0.3.0"
 log = { version = "0.4", features = ["max_level_trace", "release_max_level_debug"] }
 niri-config = { version = "26.4.0", path = "niri-config" }
 niri-ipc = { version = "26.4.0", path = "niri-ipc", features = ["clap"] }
@@ -126,6 +126,11 @@ features = [
     "use_system_lib",
     "wayland_frontend",
 ]
+
+[patch.crates-io]
+# Support libdisplay-info v0.4.
+# FIXME: remove this once v0.4 support is upstreamed.
+libdisplay-info = { git = "https://github.com/PolyMeilex/libdisplay-info-rs", rev = "a2890463af474e4ec3f0037d54d53caba2b9f38b" }
 
 [dev-dependencies]
 approx = "0.5.1"
@@ -183,6 +188,9 @@ assets = [
     { source = "resources/niri-portals.conf", dest = "/usr/share/xdg-desktop-portal/", mode = "644" },
     { source = "resources/niri.service", dest = "/usr/lib/systemd/user/", mode = "644" },
     { source = "resources/niri-shutdown.target", dest = "/usr/lib/systemd/user/", mode = "644" },
+    { source = "resources/rs.bxt.niri.desktop", dest = "/usr/share/applications/rs.bxt.niri.desktop", mode = "644" },
+    { source = "resources/niri.png", dest = "/usr/share/icons/hicolor/256x256/apps/niri.png", mode = "644" },
+    { source = "resources/niri.svg", dest = "/usr/share/icons/hicolor/scalable/apps/niri.svg", mode = "644" },
 ]
 [package.metadata.generate-rpm.requires]
 alacritty = "*"
@@ -198,4 +206,7 @@ assets = [
     ["resources/niri-portals.conf", "/usr/share/xdg-desktop-portal/", "644"],
     ["resources/niri.service", "/usr/lib/systemd/user/", "644"],
     ["resources/niri-shutdown.target", "/usr/lib/systemd/user/", "644"],
+    ["resources/rs.bxt.niri.desktop", "usr/share/applications/rs.bxt.niri.desktop", "644"],
+    ["resources/niri.png", "usr/share/icons/hicolor/256x256/apps/niri.png", "644"],
+    ["resources/niri.svg", "usr/share/icons/hicolor/scalable/apps/niri.svg", "644"],
 ]

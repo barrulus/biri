@@ -1,10 +1,13 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
+use calloop::timer::Timer;
+use calloop::{LoopHandle, RegistrationToken};
 use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::space::SpaceElement as _;
+use smithay::desktop::utils::surface_primary_scanout_output;
 use smithay::desktop::{PopupKind, PopupManager, Window};
 use smithay::output::{self, Output};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -28,6 +31,7 @@ use crate::layout::{
     ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
     LayoutElementRenderSnapshot, SizingMode,
 };
+use crate::niri::State;
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::BackgroundEffectElement;
 use crate::render_helpers::blend::BlendSurfaceRenderElement;
@@ -48,6 +52,8 @@ use crate::utils::{
     with_toplevel_last_uncommitted_configure, with_toplevel_role, with_toplevel_role_and_current,
     ResizeEdge,
 };
+
+const SUSPENDED_STATE_SINCE: u32 = 6;
 
 #[derive(Debug)]
 pub struct Mapped {
@@ -202,6 +208,9 @@ pub struct Mapped {
 
     /// Most recent monotonic time when the window had the focus.
     focus_timestamp: Option<Duration>,
+
+    /// Suspended XDG toplevel state machine.
+    suspend: Suspend,
 }
 
 niri_render_elements! {
@@ -284,6 +293,17 @@ enum RequestSizeOnce {
     UseWindowSize,
 }
 
+/// Suspended XDG toplevel state machine.
+#[derive(Debug, Default)]
+enum Suspend {
+    #[default]
+    Visible,
+    AwaitingSuspension {
+        timer: RegistrationToken,
+    },
+    Suspended,
+}
+
 impl Mapped {
     pub fn new(window: Window, rules: ResolvedWindowRules, hook: HookId, config: &Config) -> Self {
         let surface = window.wl_surface().expect("no X11 support");
@@ -324,6 +344,7 @@ impl Mapped {
             is_pending_maximized: false,
             uncommitted_maximized: Vec::new(),
             focus_timestamp: None,
+            suspend: Suspend::default(),
         };
 
         rv.is_maximized = rv.sizing_mode().is_maximized();
@@ -651,6 +672,88 @@ impl Mapped {
     /// Returns the physical bbox needed to fit a screenshot of this window.
     pub fn capture_bbox(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
         self.window.bbox_with_popups().to_physical_precise_up(scale)
+    }
+
+    /// Marks the window as visible and drops the suspended XDG toplevel state.
+    ///
+    /// Returns `true` if the toplevel state was changed and it needs a configure.
+    pub fn mark_visible(&mut self, event_loop: &LoopHandle<'static, State>) -> bool {
+        match std::mem::replace(&mut self.suspend, Suspend::Visible) {
+            Suspend::Visible => return false,
+            Suspend::AwaitingSuspension { timer } => {
+                event_loop.remove(timer);
+                return false;
+            }
+            Suspend::Suspended => (),
+        };
+
+        let toplevel = self.toplevel();
+        if toplevel.xdg_toplevel().version() < SUSPENDED_STATE_SINCE {
+            return false;
+        }
+
+        toplevel.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Suspended);
+        });
+        true
+    }
+
+    /// Marks the window as invisible to track the suspended XDG toplevel state.
+    pub fn mark_invisible(&mut self, event_loop: &LoopHandle<'static, State>) {
+        match self.suspend {
+            Suspend::Visible => (),
+            Suspend::AwaitingSuspension { .. } | Suspend::Suspended => return,
+        };
+
+        // A 3 second timer matches Mutter.
+        // https://gitlab.gnome.org/GNOME/mutter/-/blob/fda760cace8a8bbca4ee9e0b267d406f8a7184fe/src/core/window.c#L110
+        let timer = Timer::from_duration(Duration::from_secs(3));
+        let surface = self.toplevel().wl_surface().downgrade();
+        let id = self.id();
+        let token = event_loop
+            .insert_source(timer, move |_, _, state| {
+                if let Ok(surface) = surface.upgrade() {
+                    if let Some((mapped, _)) =
+                        state.niri.layout.find_window_and_output_mut(&surface)
+                    {
+                        // Toplevel unmapping and remapping can retain the surface but the id will
+                        // change.
+                        if id == mapped.id() {
+                            match std::mem::replace(&mut mapped.suspend, Suspend::Suspended) {
+                                Suspend::AwaitingSuspension { .. } => (),
+                                s => error!("{id:?}: expected AwaitingSuspension, got {s:?}"),
+                            }
+
+                            let toplevel = mapped.toplevel();
+                            if toplevel.xdg_toplevel().version() >= SUSPENDED_STATE_SINCE {
+                                toplevel.with_pending_state(|state| {
+                                    state.states.set(xdg_toplevel::State::Suspended);
+                                });
+                                // Configure will be sent from refresh_layout() in the loop
+                                // callback.
+                            }
+                        }
+                    }
+                }
+                calloop::timer::TimeoutAction::Drop
+            })
+            .unwrap();
+        self.suspend = Suspend::AwaitingSuspension { timer: token };
+    }
+
+    pub fn is_marked_visible(&self) -> bool {
+        matches!(self.suspend, Suspend::Visible)
+    }
+
+    /// Returns whether a window has any surface with a primary scanout output set.
+    pub fn has_scanout_output(&self) -> bool {
+        let mut found_visible = false;
+        self.window.with_surfaces(|surface, states| {
+            if surface_primary_scanout_output(surface, states).is_some() {
+                found_visible = true;
+            }
+        });
+        found_visible
     }
 }
 
@@ -1130,6 +1233,8 @@ impl LayoutElement for Mapped {
         let _span =
             trace_span!("send_pending_configure", surface = ?toplevel.wl_surface().id()).entered();
 
+        let mut only_set_suspended = false;
+
         // If the window needs a configure, send it regardless.
         let has_pending_changes = self.needs_configure
             || with_toplevel_role(self.toplevel(), |role| {
@@ -1138,17 +1243,35 @@ impl LayoutElement for Mapped {
                     return false;
                 }
 
-                let current_server_size = role.current_server_state().size;
+                let mut current_server_state = role.current_server_state();
                 let server_pending = role.server_pending.as_mut().unwrap();
 
                 // With UseWindowSize, we do not consider size-only changes, because we will
                 // request the current window size and do not expect it to actually change.
                 if let Some(RequestSizeOnce::UseWindowSize) = self.request_size_once {
-                    server_pending.size = current_server_size;
+                    server_pending.size = current_server_state.size;
                 }
 
-                let server_pending = role.server_pending.as_ref().unwrap();
-                *server_pending != role.current_server_state()
+                if server_pending
+                    .states
+                    .contains(xdg_toplevel::State::Suspended)
+                {
+                    // The new state has Suspended; check if the current one didn't.
+                    if current_server_state
+                        .states
+                        .set(xdg_toplevel::State::Suspended)
+                    {
+                        // Check if the only change is setting the Suspended state.
+                        if *server_pending == current_server_state {
+                            only_set_suspended = true;
+                        }
+
+                        // The new state contains Suspended and the old one didn't.
+                        return true;
+                    }
+                }
+
+                *server_pending != current_server_state
             });
 
         if has_pending_changes {
@@ -1169,7 +1292,14 @@ impl LayoutElement for Mapped {
             // and such immediately, even when it's hidden. This especially matters for cases like
             // tabbed columns which compute their width based on all windows in the column, even
             // hidden ones.
-            self.needs_frame_callback = true;
+            //
+            // However, if the only change is going to Suspended state, don't send an extra frame
+            // callback. No "new frame" is required even if the client wants to acknowledge it, and
+            // furthermore, this extra frame callback makes some clients immediately think that they
+            // are no longer suspended (e.g. mpv).
+            if !only_set_suspended {
+                self.needs_frame_callback = true;
+            }
 
             if self.animate_next_configure {
                 self.animate_serials.push(serial);

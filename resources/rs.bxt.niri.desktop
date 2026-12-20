@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Biri
+Icon=niri
+Type=Application
+Exec=niri
+NoDisplay=true

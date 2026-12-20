@@ -62,6 +62,7 @@ use crate::input::click_grab::ClickGrab;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, Niri, PointerVisibility, State};
+use crate::protocols::xx_hotkey::XxHotkeyManagerState;
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::{center, get_monotonic_time, with_toplevel_role, CastSessionId, ResizeEdge};
@@ -228,6 +229,10 @@ impl State {
             TabletToolTip { event } => self.on_tablet_tool_tip::<I>(event),
             TabletToolProximity { event } => self.on_tablet_tool_proximity::<I>(event),
             TabletToolButton { event } => self.on_tablet_tool_button::<I>(event),
+            // These are not wired in Smithay's wp_tablet implementation yet.
+            TabletPadButton { event: _ } => (),
+            TabletPadRing { event: _ } => (),
+            TabletPadStrip { event: _ } => (),
             GestureSwipeBegin { event } => self.on_gesture_swipe_begin::<I>(event),
             GestureSwipeUpdate { event } => self.on_gesture_swipe_update::<I>(event),
             GestureSwipeEnd { event } => self.on_gesture_swipe_end::<I>(event),
@@ -809,6 +814,7 @@ impl State {
                         &config,
                         &this.niri.screenshot_ui,
                         &mut this.niri.window_mru_ui,
+                        &this.niri.xx_hotkey_state,
                         #[cfg(feature = "dbus")]
                         &this.niri.global_shortcuts_portal_binds,
                         this.niri.keyboard_focus.is_overview(),
@@ -1230,7 +1236,7 @@ impl State {
                     self.niri.do_screen_transition(renderer, delay_ms);
                 });
             }
-            Action::ScreenshotScreen(write_to_disk, show_pointer, path) => {
+            Action::ScreenshotScreen(write_to_disk, show_pointer, send_notification, path) => {
                 let active = self.niri.layout.active_output().cloned();
                 if let Some(active) = active {
                     self.backend.with_primary_renderer(|renderer| {
@@ -1239,6 +1245,7 @@ impl State {
                             &active,
                             write_to_disk,
                             show_pointer,
+                            send_notification,
                             path,
                         ) {
                             warn!("error taking screenshot: {err:?}");
@@ -1264,11 +1271,11 @@ impl State {
                 self.niri.screenshot_ui.toggle_pointer();
                 self.niri.queue_redraw_all();
             }
-            Action::Screenshot(show_cursor, path) => {
-                self.open_screenshot_ui(show_cursor, path);
+            Action::Screenshot(show_cursor, send_notification, path) => {
+                self.open_screenshot_ui(show_cursor, send_notification, path);
                 self.niri.cancel_mru();
             }
-            Action::ScreenshotWindow(write_to_disk, show_pointer, path) => {
+            Action::ScreenshotWindow(write_to_disk, show_pointer, send_notification, path) => {
                 let focus = self.niri.layout.focus_with_output();
                 if let Some((mapped, output)) = focus {
                     self.backend.with_primary_renderer(|renderer| {
@@ -1278,6 +1285,7 @@ impl State {
                             mapped,
                             write_to_disk,
                             show_pointer,
+                            send_notification,
                             path,
                         ) {
                             warn!("error taking screenshot: {err:?}");
@@ -1289,6 +1297,7 @@ impl State {
                 id,
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
             } => {
                 let id = MappedId::specific(id);
@@ -1300,6 +1309,7 @@ impl State {
                             mapped,
                             write_to_disk,
                             show_pointer,
+                            send_notification,
                             path,
                         ) {
                             warn!("error taking screenshot: {err:?}");
@@ -1509,6 +1519,12 @@ impl State {
 
                     self.focus_window(&window);
                 }
+            }
+            Action::FocusPanelNext => {
+                self.niri.focus_panel(true);
+            }
+            Action::FocusPanelPrevious => {
+                self.niri.focus_panel(false);
             }
             Action::SwitchLayout(action) => {
                 let keyboard = &self.niri.seat.get_keyboard().unwrap();
@@ -2082,7 +2098,7 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
-            Action::FocusWorkspaceDown => {
+            Action::FocusWorkspaceDown(skip_animation) => {
                 // Lens world: with the carousel settled on a remote output, vertical
                 // workspace navigation drives THAT output's workspaces (shown in the
                 // centered lens panel), not the host's. No cursor warp: focus doesn't
@@ -2090,7 +2106,7 @@ impl State {
                 if self.niri.layout.carousel_lens_switch_workspace(false) {
                     self.niri.queue_redraw_all();
                 } else {
-                    self.niri.layout.switch_workspace_down();
+                    self.niri.layout.switch_workspace_down(!skip_animation);
                     self.maybe_warp_cursor_to_focus();
                     self.niri.layer_shell_on_demand_focus = None;
                     // FIXME: granular
@@ -2102,18 +2118,18 @@ impl State {
                     self.niri.queue_redraw_all();
                 } else if let Some(output) = self.niri.output_under_cursor() {
                     if let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) {
-                        mon.switch_workspace_down();
+                        mon.switch_workspace_down(true);
                         self.maybe_warp_cursor_to_focus();
                         self.niri.layer_shell_on_demand_focus = None;
                         self.niri.queue_redraw(&output);
                     }
                 }
             }
-            Action::FocusWorkspaceUp => {
+            Action::FocusWorkspaceUp(skip_animation) => {
                 if self.niri.layout.carousel_lens_switch_workspace(true) {
                     self.niri.queue_redraw_all();
                 } else {
-                    self.niri.layout.switch_workspace_up();
+                    self.niri.layout.switch_workspace_up(!skip_animation);
                     self.maybe_warp_cursor_to_focus();
                     self.niri.layer_shell_on_demand_focus = None;
                     // FIXME: granular
@@ -2125,14 +2141,15 @@ impl State {
                     self.niri.queue_redraw_all();
                 } else if let Some(output) = self.niri.output_under_cursor() {
                     if let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) {
-                        mon.switch_workspace_up();
+                        mon.switch_workspace_up(true);
                         self.maybe_warp_cursor_to_focus();
                         self.niri.layer_shell_on_demand_focus = None;
                         self.niri.queue_redraw(&output);
                     }
                 }
             }
-            Action::FocusWorkspace(reference) => {
+            Action::FocusWorkspace(reference, skip_animation) => {
+                let animate = !skip_animation;
                 let is_name = matches!(reference, WorkspaceReference::Name(_));
                 let Some((output, index)) = self.niri.resolve_workspace_reference(reference) else {
                     return;
@@ -2140,16 +2157,18 @@ impl State {
 
                 if let Some(output) = output {
                     self.niri.layout.focus_output(&output);
-                    self.niri.layout.switch_workspace(index, is_name);
+                    self.niri.layout.switch_workspace(index, is_name, animate);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 } else {
                     let config = &self.niri.config;
                     if config.borrow().input.workspace_auto_back_and_forth {
-                        self.niri.layout.switch_workspace_auto_back_and_forth(index);
+                        self.niri
+                            .layout
+                            .switch_workspace_auto_back_and_forth(index, animate);
                     } else {
-                        self.niri.layout.switch_workspace(index, is_name);
+                        self.niri.layout.switch_workspace(index, is_name, animate);
                     }
                     self.maybe_warp_cursor_to_focus();
                 }
@@ -2158,8 +2177,8 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
-            Action::FocusWorkspacePrevious => {
-                self.niri.layout.switch_workspace_previous();
+            Action::FocusWorkspacePrevious(skip_animation) => {
+                self.niri.layout.switch_workspace_previous(!skip_animation);
                 self.maybe_warp_cursor_to_focus();
                 self.niri.layer_shell_on_demand_focus = None;
                 // FIXME: granular
@@ -3362,7 +3381,11 @@ impl State {
                     .toggle_workspace_visibility(workspace_name.clone());
                 if focus && now_visible == Some(true) {
                     let reference = WorkspaceReference::Name(workspace_name);
-                    self.do_action(Action::FocusWorkspace(reference), allow_when_locked, time);
+                    self.do_action(
+                        Action::FocusWorkspace(reference, false),
+                        allow_when_locked,
+                        time,
+                    );
                 } else {
                     // FIXME: granular
                     self.niri.queue_redraw_all();
@@ -3377,7 +3400,11 @@ impl State {
                 let exists = self.niri.layout.unhide_workspace(&workspace_name).is_some();
                 if focus && exists {
                     let reference = WorkspaceReference::Name(workspace_name);
-                    self.do_action(Action::FocusWorkspace(reference), allow_when_locked, time);
+                    self.do_action(
+                        Action::FocusWorkspace(reference, false),
+                        allow_when_locked,
+                        time,
+                    );
                 } else {
                     // FIXME: granular
                     self.niri.queue_redraw_all();
@@ -3412,6 +3439,16 @@ impl State {
                     };
                     shell.deactivate_action(action, time, &mut self.niri.activation_state);
                 }
+            }
+            Action::XxHotkeyPress(id) => {
+                let serial = SERIAL_COUNTER.next_serial();
+                let hotkeys = &mut self.niri.xx_hotkey_state;
+                hotkeys.press(id, serial, time.millis());
+            }
+            Action::XxHotkeyRelease(id) => {
+                let serial = SERIAL_COUNTER.next_serial();
+                let hotkeys = &mut self.niri.xx_hotkey_state;
+                hotkeys.release(id, serial, time.millis());
             }
             Action::ForceSendFrameCallbacks => {
                 self.niri.force_send_frame_callbacks();
@@ -3947,6 +3984,7 @@ impl State {
             &config,
             &self.niri.screenshot_ui,
             &mut self.niri.window_mru_ui,
+            &self.niri.xx_hotkey_state,
             #[cfg(feature = "dbus")]
             &self.niri.global_shortcuts_portal_binds,
             self.niri.keyboard_focus.is_overview(),
@@ -4010,7 +4048,10 @@ impl State {
                 }
             }
 
-            if is_mru_open || self.niri.mods_with_mouse_binds.contains(&modifiers) {
+            if is_mru_open
+                || self.niri.mods_with_mouse_binds.contains(&modifiers)
+                || self.niri.xx_hotkey_state.has_mouse_bind(modifiers)
+            {
                 if let Some(bind) = match button {
                     // Screenshot UI takes precedence over binds.
                     Some(MouseButton::Left) if self.niri.screenshot_ui.is_open() => None,
@@ -6925,6 +6966,7 @@ fn make_binds_iter<'a>(
     config: &'a Config,
     screenshot_ui: &'a ScreenshotUi,
     mru: &'a mut WindowMruUi,
+    hotkeys: &'a XxHotkeyManagerState,
     #[cfg(feature = "dbus")] global_shortcuts: &'a GlobalShortcutsPortalBinds,
     overview_focused: bool,
     mods: Modifiers,
@@ -6957,11 +6999,43 @@ fn make_binds_iter<'a>(
         .chain(mru_open_binds)
         .chain(overview_binds);
 
-    // The GlobalShortcuts portal binds go last.
+    // Binds requested by clients go last: the GlobalShortcuts portal, then xx-hotkey.
+    // GlobalShortcuts is prioritized as it has a higher visibility and consent from the user.
     #[cfg(feature = "dbus")]
     let all_binds = all_binds.chain(global_shortcuts.binds());
+    let all_binds = all_binds.chain(hotkeys.binds());
 
     all_binds
+}
+
+/// Returns whether the config has a bind that takes precedence over a client bind with this key.
+pub fn has_bind_shadowing_xx_hotkey(
+    config: &Config,
+    #[cfg(feature = "dbus")] global_shortcuts: &GlobalShortcutsPortalBinds,
+    mod_key: ModKey,
+    key: Key,
+) -> bool {
+    let recent_windows = &config.recent_windows;
+    let mru_binds = recent_windows.on.then_some(recent_windows.binds.iter());
+    let binds = config.binds.0.iter().chain(mru_binds.into_iter().flatten());
+
+    #[cfg(feature = "dbus")]
+    let binds = binds.chain(global_shortcuts.binds());
+
+    let mut binds = binds;
+
+    match key.trigger {
+        Trigger::Keysym(keysym) => find_bind(
+            binds,
+            mod_key,
+            Some(keysym),
+            &[],
+            key.modifiers,
+            config.input.disable_power_key_handling,
+        )
+        .is_some(),
+        trigger => binds.any(|bind| bind_matches_trigger(bind, trigger, mod_key, key.modifiers)),
+    }
 }
 
 #[cfg(test)]

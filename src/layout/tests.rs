@@ -1282,13 +1282,13 @@ impl Op {
                 layout.center_window(id.as_ref());
             }
             Op::CenterVisibleColumns => layout.center_visible_columns(),
-            Op::FocusWorkspaceDown => layout.switch_workspace_down(),
-            Op::FocusWorkspaceUp => layout.switch_workspace_up(),
-            Op::FocusWorkspace(idx) => layout.switch_workspace(idx, false),
+            Op::FocusWorkspaceDown => layout.switch_workspace_down(true),
+            Op::FocusWorkspaceUp => layout.switch_workspace_up(true),
+            Op::FocusWorkspace(idx) => layout.switch_workspace(idx, false, true),
             Op::FocusWorkspaceAutoBackAndForth(idx) => {
-                layout.switch_workspace_auto_back_and_forth(idx)
+                layout.switch_workspace_auto_back_and_forth(idx, true)
             }
-            Op::FocusWorkspacePrevious => layout.switch_workspace_previous(),
+            Op::FocusWorkspacePrevious => layout.switch_workspace_previous(true),
             Op::MoveWindowToWorkspaceDown(focus) => layout.move_to_workspace_down(focus),
             Op::MoveWindowToWorkspaceUp(focus) => layout.move_to_workspace_up(focus),
             Op::MoveWindowToWorkspace {
@@ -2158,7 +2158,7 @@ fn toggle_sticky_restores_window_to_original_workspace() {
     layout.verify_invariants();
     assert!(layout.is_sticky_window(&1));
 
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.verify_invariants();
     assert_ne!(layout.active_workspace().unwrap().id(), original_ws_id);
 
@@ -2330,7 +2330,7 @@ fn hide_unhide_workspace_by_name() {
         .workspaces()
         .position(|(_, _, ws)| ws.name() == Some(&"ws1".to_string()))
         .unwrap();
-    layout.switch_workspace(idx, true);
+    layout.switch_workspace(idx, true, true);
     layout.verify_invariants();
     assert_eq!(ws1_state(&layout), Some((false, true)));
     assert_eq!(layout.unhide_workspace("ws1"), Some(true));

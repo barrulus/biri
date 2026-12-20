@@ -18,7 +18,7 @@ case "$format" in
     tumbleweed)
         # The container's /usr/etc policy omits %doc payloads; validate the full package.
         mkdir -p /etc/zypp/zypp.conf.d
-        printf 'rpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/excludedocs.conf
+        printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/zz-biri-docs.conf
         zypper --non-interactive refresh
         zypper --non-interactive dup --no-recommends
         zypper --non-interactive install --no-recommends --allow-unsigned-rpm /output/packages/biri-[0-9]*.x86_64.rpm
@@ -38,7 +38,9 @@ printf '%s\n' "$libraries"
 if grep -Fq 'not found' <<< "$libraries"; then exit 1; fi
 /usr/bin/niri --version
 /usr/bin/niri validate --config /usr/share/doc/biri/default-config.kdl
-for file in /usr/bin/niri-session /usr/share/wayland-sessions/niri.desktop \
+desktop_icon=/usr/share/icons/hicolor
+for file in "$desktop_icon/scalable/apps/niri.svg" "$desktop_icon/512x512/apps/niri.png" \
+    /usr/share/applications/rs.bxt.niri.desktop /usr/bin/niri-session /usr/share/wayland-sessions/niri.desktop \
     /usr/share/xdg-desktop-portal/niri-portals.conf /usr/share/licenses/biri/LICENSE \
     /usr/share/doc/biri/shaders/README.md /usr/share/bash-completion/completions/niri \
     /usr/share/fish/vendor_completions.d/niri.fish /usr/share/zsh/site-functions/_niri; do
@@ -57,5 +59,5 @@ esac
 # Verify it explicitly, then validate the remaining standard desktop-entry fields.
 grep -Fxq 'DesktopNames=niri' /usr/share/wayland-sessions/niri.desktop
 sed '/^DesktopNames=/d' /usr/share/wayland-sessions/niri.desktop > /tmp/biri-session.desktop
-desktop-file-validate /tmp/biri-session.desktop
+desktop-file-validate /tmp/biri-session.desktop /usr/share/applications/rs.bxt.niri.desktop
 python3 /source/scripts/packaging/check-installed.py /output/source.json
