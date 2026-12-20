@@ -5317,15 +5317,28 @@ impl Niri {
             let carousel = self.carousel_panels_needed();
             let mut panel_workspaces = HashSet::new();
             if carousel {
-                if let Some(state) = self.layout.active_output().and_then(|o| self.output_state.get(o)) {
-                    panel_workspaces.extend(state.panel_hits.borrow().iter().map(|hit| hit.workspace));
+                if let Some(state) = self
+                    .layout
+                    .active_output()
+                    .and_then(|o| self.output_state.get(o))
+                {
+                    panel_workspaces
+                        .extend(state.panel_hits.borrow().iter().map(|hit| hit.workspace));
                 }
             }
 
             // Virtual outputs have no primary scanout. Use layout visibility there;
             // during the ordinary overview conservatively keep all exposed workspaces awake.
-            for output in self.output_state.keys().filter(|o| crate::backend::VirtualOutputMarker::is_virtual(o)) {
-                additionally_visible.extend(self.layout.visible_windows_for_output(output).map(|w| w.id()));
+            for output in self
+                .output_state
+                .keys()
+                .filter(|o| crate::backend::VirtualOutputMarker::is_virtual(o))
+            {
+                additionally_visible.extend(
+                    self.layout
+                        .visible_windows_for_output(output)
+                        .map(|w| w.id()),
+                );
             }
             self.layout.with_windows(|mapped, output, workspace, _| {
                 let Some(output) = output else { return };
