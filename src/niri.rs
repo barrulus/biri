@@ -3504,12 +3504,14 @@ impl Niri {
             GammaControlManagerState::new::<State, _>(&display_handle, move |client| {
                 is_tty && !client.get_data::<ClientState>().unwrap().restricted
             });
-        // Advertise color management only when at least one output opts into HDR in the config. This
-        // keeps HDR fully opt-in and off by default — with no `hdr` config, niri behaves exactly as
-        // before. Actual HDR signalling is additionally restricted to the TTY backend (it lives in
-        // `Tty::render`), so advertising on winit/headless is harmless. (Snapshot taken at startup;
-        // toggling `hdr` in the config needs a restart to (un)advertise the global.)
-        let advertise_color_management = config.borrow().outputs.0.iter().any(|o| o.hdr.is_some());
+        // Protocol visibility is fixed at startup. Physical display calibration and
+        // HDR signalling are handled by the TTY backend.
+        let advertise_color_management = config
+            .borrow()
+            .outputs
+            .0
+            .iter()
+            .any(|o| o.hdr.is_some() || o.icc_profile.is_some());
         let color_management_state = ColorManagementState::new::<State, _>(
             &display_handle,
             // ext_linear is what Mesa's Vulkan WSI needs (in combination with sRGB primaries
@@ -3530,6 +3532,7 @@ impl Niri {
             // primary volume are fine. Windows scRGB: rendered with a dedicated blend-space
             // encode (see `render_helpers::blend`).
             [
+                Feature::IccV2V4,
                 Feature::Parametric,
                 Feature::SetMasteringDisplayPrimaries,
                 Feature::SetPrimaries,
@@ -10199,6 +10202,7 @@ niri_render_elements! {
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
         GlobalShader = GlobalShaderElement,
+        Icc = crate::render_helpers::icc::IccElement,
         ScopedShader = ScopedShaderElement,
         // Consolidated carousel: projected output face.
         Panel = PanelRenderElement,

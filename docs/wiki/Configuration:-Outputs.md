@@ -20,6 +20,7 @@ output "eDP-1" {
     backdrop-color "#001100"
     // max-bpc 8
     // hdr
+    // icc-profile "~/profiles/laptop.icc"
 
     hot-corners {
         // off
@@ -381,13 +382,42 @@ output "HDMI-A-1" {
 }
 ```
 
+### `icc-profile`
+
+Use a measured RGB display profile for each physical monitor. For example,
+
+```kdl
+output "eDP-1" {
+    icc-profile "~/.local/share/icc/laptop.icc"
+}
+```
+
+On the TTY backend, Biri converts the composited sRGB desktop to the monitor's
+device values using Little CMS with relative colorimetric intent. It applies
+embedded video card calibration curves (`vcgt`) after conversion. Avoid loading
+the same calibration with a separate gamma utility. The cursor is composited
+in software and direct scanout is disabled while calibration is active.
+Screenshots and screencasts omit the monitor transform. HDR frames bypass
+the SDR profile, which resumes when the output returns to SDR.
+
+Changing or removing the path takes effect on configuration reload. If the
+profile cannot be read or used, Biri logs a warning and uses uncalibrated SDR.
+Use an absolute path or a path starting with `~/`.
+
+Configuring `icc-profile` or `hdr` at startup enables Wayland color management.
+Clients can supply RGB ICC v2 or v4 display or color-space profiles. Biri
+converts tagged surfaces into sRGB with perceptual intent before compositing.
+Colors outside the sRGB working gamut can be clipped. Untagged surfaces use
+sRGB. Restart after enabling the first or removing the last color-managed
+output to change protocol availability.
+
 ### `hdr`
 
 <sup>Since: next release</sup>
 
 HDR10 is experimental and off by default. Add an `hdr` node to an output and
-restart Biri so applications can discover Wayland color management. Restart
-again after removing the last HDR output to stop advertising the protocol.
+restart Biri so applications can discover Wayland color management. The protocol
+also stays available when an `icc-profile` is configured at startup.
 
 On the TTY backend, Biri checks the display for PQ (ST 2084) support and
 the connector for BT.2020 and HDR metadata. Check `hdr_supported` in

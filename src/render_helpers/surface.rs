@@ -62,9 +62,24 @@ pub fn render_snapshot_from_surface_tree(
                     return;
                 };
 
+                let icc = states
+                    .cached_state
+                    .get::<ColorManagementSurfaceCachedState>()
+                    .current()
+                    .icc
+                    .clone();
+                let texture = match icc {
+                    Some(lut) => {
+                        super::icc::snapshot(renderer, texture, lut).unwrap_or_else(|err| {
+                            warn!("failed to convert ICC snapshot: {err:#}");
+                            texture.clone()
+                        })
+                    }
+                    None => texture.clone(),
+                };
                 let buffer = TextureBuffer::from_texture(
                     renderer,
-                    texture.clone(),
+                    texture,
                     f64::from(data.buffer_scale()),
                     data.buffer_transform(),
                     Vec::new(),
@@ -135,13 +150,16 @@ pub fn push_elements_from_surface_tree<R>(
                     // Content carrying an HDR image description is already encoded in the
                     // output blend space and must not be re-encoded when composited;
                     // Windows-scRGB content instead needs the dedicated absolute encode.
-                    let content = ContentColor::from_description(
-                        states
+                    let content = {
+                        let mut guard = states
                             .cached_state
-                            .get::<ColorManagementSurfaceCachedState>()
-                            .current()
-                            .description,
-                    );
+                            .get::<ColorManagementSurfaceCachedState>();
+                        let state = guard.current();
+                        match &state.icc {
+                            Some(lut) => ContentColor::Icc(lut.clone()),
+                            None => ContentColor::from_description(state.description),
+                        }
+                    };
 
                     match WaylandSurfaceRenderElement::from_surface(
                         renderer, surface, states, location, alpha, kind,

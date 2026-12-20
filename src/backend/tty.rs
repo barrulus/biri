@@ -422,6 +422,7 @@ struct Surface {
     /// The last color state we tried to stage and the driver rejected. Tracked so a rejected
     /// state isn't re-tested every frame (each test is an atomic TEST_ONLY commit).
     failed_color_state: Option<ConnectorColorState>,
+    icc: crate::render_helpers::icc::OutputProfile,
     /// The blend space of the last rendered frame: `Some(reference luminance)` = HDR, `None`
     /// = SDR. Blend changes alter shader output without damaging anything, so a change forces
     /// a full redraw.
@@ -1919,6 +1920,7 @@ impl Tty {
             edid_hdr,
             max_bpc_range,
             failed_color_state: None,
+            icc: Default::default(),
             last_blend: None,
             compositor,
             dmabuf_feedback,
@@ -2292,9 +2294,10 @@ impl Tty {
         // The connector state is only *staged* here; smithay applies it inside its own commit
         // as a single atomic modeset together with mode, CRTC and plane state (committing
         // connector color properties standalone hangs some drivers, notably nvidia).
-        let (blend_hdr, hdr_content, reference_luminance) = {
+        let (blend_hdr, hdr_content, reference_luminance, icc_path) = {
             let config = self.config.borrow();
             let output_config = config.outputs.find(&surface.name);
+            let icc_path = output_config.and_then(|o| o.icc_profile.clone());
             let hdr_config = output_config.and_then(|o| o.hdr.clone());
             let hdr_allowed = hdr_config.is_some() && surface.hdr_supported;
             let max_bpc = output_config
@@ -2371,6 +2374,7 @@ impl Tty {
                     .is_some(),
                 hdr_desc.is_some(),
                 reference_luminance,
+                icc_path,
             )
         };
 
@@ -2402,6 +2406,13 @@ impl Tty {
             shader_time: niri.window_shader_start.elapsed().as_secs_f32(),
         };
         let mut elements = niri.render_to_vec(ctx, output, true);
+        let icc = surface
+            .icc
+            .element(renderer.as_gles_renderer(), output, icc_path, blend_hdr);
+        let calibrated = icc.is_some();
+        if let Some(elem) = icc {
+            elements.insert(0, elem.into());
+        }
 
         // Visualize the damage, if enabled.
         if niri.debug_draw_damage {
@@ -2431,11 +2442,11 @@ impl Tty {
             if debug.enable_overlay_planes {
                 flags.insert(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
             }
-            if debug.disable_direct_scanout {
+            if calibrated || debug.disable_direct_scanout {
                 flags.remove(primary_scanout_flag);
                 flags.remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
             }
-            if debug.disable_cursor_plane || global_shader_reads_cursor {
+            if calibrated || debug.disable_cursor_plane || global_shader_reads_cursor {
                 flags.remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
             }
             if debug.skip_cursor_only_updates_during_vrr {

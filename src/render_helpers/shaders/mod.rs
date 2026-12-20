@@ -23,6 +23,7 @@ pub struct Shaders {
     pub decorations: RefCell<HashMap<u64, ShaderProgram>>,
     pub panel: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
+    pub icc: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
@@ -47,6 +48,7 @@ pub enum ProgramType {
     Decoration(u64),
     Panel,
     Shadow,
+    Icc,
     Resize,
     DragPhysics,
     Close,
@@ -64,13 +66,19 @@ impl Shaders {
 
         let texture_hdr = renderer
             .compile_custom_texture_shader(
-                concat!(include_str!("texture_hdr.frag"), include_str!("hdr.frag"),),
+                concat!(
+                    include_str!("texture_hdr.frag"),
+                    include_str!("lut.frag"),
+                    include_str!("hdr.frag"),
+                ),
                 &[
                     UniformName::new("niri_hdr_pq", UniformType::_1f),
                     UniformName::new("niri_ref_lum_scale", UniformType::_1f),
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
@@ -119,6 +127,15 @@ impl Shaders {
         })
         .ok();
 
+        let icc = ShaderProgram::compile(
+            renderer,
+            concat!(include_str!("icc.frag"), include_str!("lut.frag")),
+            &[UniformName::new("screen_size", UniformType::_2f)],
+            &["screen_tex", "icc_lut"],
+        )
+        .map_err(|err| warn!("error compiling ICC shader: {err:?}"))
+        .ok();
+
         let shadow = ShaderProgram::compile(
             renderer,
             concat!(
@@ -146,6 +163,7 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("lut.frag"),
                     include_str!("rounding_alpha.frag"),
                     include_str!("hdr.frag"),
                     "\nvec4 postprocess(vec4 color) { return color; }",
@@ -160,6 +178,8 @@ impl Shaders {
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
@@ -172,6 +192,7 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("lut.frag"),
                     include_str!("rounding_alpha.frag"),
                     include_str!("postprocess.frag"),
                     include_str!("hdr.frag"),
@@ -193,6 +214,8 @@ impl Shaders {
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
@@ -265,6 +288,7 @@ impl Shaders {
             decorations: RefCell::new(HashMap::new()),
             panel,
             shadow,
+            icc,
             clipped_surface,
             postprocess_and_clip,
             resize,
@@ -328,6 +352,7 @@ impl Shaders {
                 .or_else(|| self.border.clone()),
             ProgramType::Panel => self.panel.clone(),
             ProgramType::Shadow => self.shadow.clone(),
+            ProgramType::Icc => self.icc.clone(),
             ProgramType::Resize => self
                 .custom_resize
                 .borrow()

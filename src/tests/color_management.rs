@@ -640,3 +640,39 @@ fn changing_hdr_reference_white_updates_only_the_configured_output() {
     assert_eq!(f.niri().output_capture_reference_luminance(&sdr), 203.);
     assert!(!f.niri().output_blend_description(&sdr).is_hdr());
 }
+
+#[test]
+fn icc_file_range_and_surface_lifetime() {
+    use std::os::fd::AsFd;
+
+    use smithay::utils::SealedFile;
+
+    let config = Config::parse_mem(r#"output "headless-1" { icc-profile "test.icc"; }"#).unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (800, 600));
+    let id = f.add_client();
+    f.double_roundtrip(id);
+    let client = f.client(id);
+    let surface = client.create_window().surface.clone();
+    let manager = client.state.color_manager.as_ref().unwrap();
+    let creator = manager.create_icc_creator(&client.qh, ());
+    let data = lcms2::Profile::new_srgb().icc().unwrap();
+    let file = SealedFile::with_data(c"icc", &[b"prefix".as_slice(), &data].concat()).unwrap();
+    creator.set_icc_file(file.as_fd(), 6, data.len() as u32);
+    let image = creator.create(&client.qh, ());
+    let cm = manager.get_surface(&surface, &client.qh, ());
+    let invalid = manager.create_icc_creator(&client.qh, ());
+    invalid.set_icc_file(file.as_fd(), 0, 6);
+    let failed = invalid.create(&client.qh, ());
+    f.double_roundtrip(id);
+    assert_eq!(f.client(id).state.ready_identities.len(), 1);
+    assert_eq!(f.client(id).state.failed_descriptions, 1);
+    failed.destroy();
+    cm.set_image_description(&image, RenderIntent::Perceptual);
+    image.destroy();
+    surface.commit();
+    f.double_roundtrip(id);
+    cm.unset_image_description();
+    surface.commit();
+    f.double_roundtrip(id);
+}

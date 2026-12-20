@@ -32,11 +32,13 @@ pub const DEFAULT_REFERENCE_LUMINANCE: f64 = 203.;
 
 /// How a surface's content relates to the output blend space, derived from its committed
 /// image description.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ContentColor {
     /// Electrical sRGB content; encoded into the blend space on HDR outputs.
     #[default]
     Sdr,
+    /// ICC source to the sRGB working space.
+    Icc(std::sync::Arc<[u8]>),
     /// Client content already encoded as HDR PQ in the output blend space.
     /// Passes through numerically on HDR frames, and is converted back to SDR for capture.
     HdrPq,
@@ -219,6 +221,8 @@ pub fn set_frame_blend(renderer: &mut GlesRenderer, reference_luminance: Option<
                         Uniform::new("niri_linear", 0.0f32),
                         Uniform::new("niri_linear_scale", 0.0f32),
                         Uniform::new("niri_linear_to_ref", 0.0f32),
+                        Uniform::new("icc_lut", 1i32),
+                        Uniform::new("niri_icc", 0.0f32),
                         Uniform::new("niri_hdr_to_sdr", 0.0f32),
                     ],
                 )));
@@ -304,7 +308,7 @@ impl<R: Renderer> BlendSurfaceRenderElement<R> {
     }
 
     pub fn content(&self) -> ContentColor {
-        self.content
+        self.content.clone()
     }
 }
 
@@ -345,7 +349,7 @@ fn adjust_tex_program_for_content(
                 Some(saved)
             }
         }
-        ContentColor::Linear { .. } => {
+        ContentColor::Icc(_) | ContentColor::Linear { .. } => {
             let program = Shaders::get_from_frame(frame).texture_hdr.clone();
             let saved = frame.take_tex_program_override();
             // Prefer the frame override's program; on SDR frames (no override) fall back to
@@ -354,7 +358,9 @@ fn adjust_tex_program_for_content(
                 // Shader failed to compile at startup (already warned); render raw.
                 return None;
             };
-            let uniforms = FrameBlendState::uniforms_for_content(frame, content).to_vec();
+            let mut uniforms =
+                FrameBlendState::uniforms_for_content(frame, content.clone()).to_vec();
+            uniforms.extend(content.icc_uniforms());
             frame.set_tex_program_override(Some((program, uniforms)));
             Some(saved)
         }
@@ -420,7 +426,8 @@ impl RenderElement<GlesRenderer> for BlendSurfaceRenderElement<GlesRenderer> {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        let saved = adjust_tex_program_for_content(frame, self.content);
+        self.content.bind_icc(frame)?;
+        let saved = adjust_tex_program_for_content(frame, self.content.clone());
         let res = RenderElement::<GlesRenderer>::draw(
             &self.inner,
             frame,
@@ -433,6 +440,7 @@ impl RenderElement<GlesRenderer> for BlendSurfaceRenderElement<GlesRenderer> {
         if let Some(saved) = saved {
             frame.set_tex_program_override(saved);
         }
+        self.content.unbind_icc(frame)?;
         res
     }
 
@@ -442,7 +450,7 @@ impl RenderElement<GlesRenderer> for BlendSurfaceRenderElement<GlesRenderer> {
             .hdr_pq
             .get();
         if !matches!(
-            (self.content, hdr),
+            (&self.content, hdr),
             (ContentColor::Sdr, false) | (ContentColor::HdrPq, true)
         ) {
             return None;
@@ -464,11 +472,13 @@ impl<'render> RenderElement<TtyRenderer<'render>>
         cache: Option<&UserDataMap>,
     ) -> Result<(), TtyRendererError<'render>> {
         let gles_frame = frame.as_gles_frame();
-        let saved = adjust_tex_program_for_content(gles_frame, self.content);
+        self.content.bind_icc(gles_frame)?;
+        let saved = adjust_tex_program_for_content(gles_frame, self.content.clone());
         let res = RenderElement::draw(&self.inner, frame, src, dst, damage, opaque_regions, cache);
         if let Some(saved) = saved {
             frame.as_gles_frame().set_tex_program_override(saved);
         }
+        self.content.unbind_icc(frame.as_gles_frame())?;
         res
     }
 
@@ -481,7 +491,7 @@ impl<'render> RenderElement<TtyRenderer<'render>>
             .hdr_pq
             .get();
         if !matches!(
-            (self.content, hdr),
+            (&self.content, hdr),
             (ContentColor::Sdr, false) | (ContentColor::HdrPq, true)
         ) {
             return None;

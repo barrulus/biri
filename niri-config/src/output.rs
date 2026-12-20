@@ -66,6 +66,8 @@ pub struct Output {
     pub max_bpc: Option<MaxBpc>,
     #[knuffel(child)]
     pub hdr: Option<Hdr>,
+    #[knuffel(child, unwrap(argument))]
+    pub icc_profile: Option<String>,
     #[knuffel(child)]
     pub mode: Option<Mode>,
     #[knuffel(child)]
@@ -119,6 +121,7 @@ impl Default for Output {
             position: None,
             max_bpc: None,
             hdr: None,
+            icc_profile: None,
             mode: None,
             modeline: None,
             variable_refresh_rate: None,
