@@ -19,6 +19,7 @@ output "eDP-1" {
     // isolated
     backdrop-color "#001100"
     // max-bpc 8
+    // hdr
 
     hot-corners {
         // off
@@ -377,6 +378,54 @@ Valid values are `6`, `8`, `10`, `12`, `14`, `16`.
 // Set 8 max-bpc on HDMI-A-1 to lower the bandwidth.
 output "HDMI-A-1" {
     max-bpc 8
+}
+```
+
+### `hdr`
+
+<sup>Since: next release</sup>
+
+HDR10 is experimental and off by default. Add an `hdr` node to an output and
+restart Biri so applications can discover Wayland color management. Restart
+again after removing the last HDR output to stop advertising the protocol.
+
+On the TTY backend, Biri checks the display for PQ (ST 2084) support and
+the connector for BT.2020 and HDR metadata. Check `hdr_supported` in
+`niri msg --json outputs` for each connected display. This reports capability,
+not the current signal. Biri tries 10-bit scanout and can fall back to 8-bit
+if the driver rejects the 10-bit formats. An explicit `max-bpc` takes precedence.
+
+The optional `mode` property controls when the output is in HDR:
+
+- `mode="auto"` (the default): the output stays SDR and switches into HDR while a fullscreen
+  application shows HDR content (passthrough). Applications are told to prefer HDR (PQ / BT.2020)
+  once they are the active fullscreen window, so clients that listen for preference changes (SDL3
+  games, mpv with `--target-colorspace-hint`) switch to HDR when they go fullscreen. Entering and
+  leaving HDR is a modeset (expect a brief blank).
+- `mode="on"`: the output is always in HDR. SDR content (the desktop, windowed applications) is
+  composited into the HDR blend space, windowed HDR content displays correctly alongside it, and
+  applications are told to prefer HDR upfront — use this for games that only probe HDR support once
+  at startup. There is no modeset when entering or leaving fullscreen. Costs: SDR-only fullscreen
+  applications lose direct scanout on this output, and the cursor is rendered without the cursor
+  plane.
+
+The optional `reference-luminance` child (in cd/m²) is the luminance that SDR white (full white in
+an SDR application) is displayed at while the output is in HDR. Defaults to 203 (the BT.2408
+reference); raise it if the SDR desktop looks too dim next to HDR content.
+
+Screenshots and screencasts convert HDR content to SDR.
+
+```kdl
+// Enable HDR on the internal display.
+output "eDP-1" {
+    hdr
+}
+
+// Games that only probe HDR at startup: advertise HDR upfront.
+output "DP-1" {
+    hdr mode="on" {
+        reference-luminance 203
+    }
 }
 ```
 

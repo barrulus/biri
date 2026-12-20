@@ -113,6 +113,7 @@ impl Winit {
                 vrr_enabled: false,
                 logical: Some(logical_output(&output)),
                 max_bpc: None,
+                hdr_supported: false,
             },
         )])));
 

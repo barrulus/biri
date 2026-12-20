@@ -16,6 +16,8 @@ use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
 
 pub struct Shaders {
+    pub texture_hdr: Option<GlesTexProgram>,
+    pub texture_hdr_to_sdr: Option<GlesTexProgram>,
     pub border: Option<ShaderProgram>,
     pub decoration_light: Option<ShaderProgram>,
     pub decorations: RefCell<HashMap<u64, ShaderProgram>>,
@@ -59,6 +61,33 @@ pub enum ProgramType {
 impl Shaders {
     fn compile(renderer: &mut GlesRenderer) -> Self {
         let _span = tracy_client::span!("Shaders::compile");
+
+        let texture_hdr = renderer
+            .compile_custom_texture_shader(
+                concat!(include_str!("texture_hdr.frag"), include_str!("hdr.frag"),),
+                &[
+                    UniformName::new("niri_hdr_pq", UniformType::_1f),
+                    UniformName::new("niri_ref_lum_scale", UniformType::_1f),
+                    UniformName::new("niri_linear", UniformType::_1f),
+                    UniformName::new("niri_linear_scale", UniformType::_1f),
+                    UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
+                ],
+            )
+            .map_err(|err| {
+                warn!("error compiling HDR texture shader: {err:?}");
+            })
+            .ok();
+
+        let texture_hdr_to_sdr = renderer
+            .compile_custom_texture_shader(
+                include_str!("texture_hdr_to_sdr.frag"),
+                &[UniformName::new("niri_ref_lum_scale", UniformType::_1f)],
+            )
+            .map_err(|err| {
+                warn!("error compiling HDR-to-SDR texture shader: {err:?}");
+            })
+            .ok();
 
         let border = compile_decoration_program(renderer, None)
             .map_err(|err| warn!("error compiling border shader: {err:?}"))
@@ -118,6 +147,7 @@ impl Shaders {
                 concat!(
                     include_str!("clipped_surface.frag"),
                     include_str!("rounding_alpha.frag"),
+                    include_str!("hdr.frag"),
                     "\nvec4 postprocess(vec4 color) { return color; }",
                 ),
                 &[
@@ -125,6 +155,12 @@ impl Shaders {
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
                     UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                    UniformName::new("niri_hdr_pq", UniformType::_1f),
+                    UniformName::new("niri_ref_lum_scale", UniformType::_1f),
+                    UniformName::new("niri_linear", UniformType::_1f),
+                    UniformName::new("niri_linear_scale", UniformType::_1f),
+                    UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
             .map_err(|err| {
@@ -138,6 +174,7 @@ impl Shaders {
                     include_str!("clipped_surface.frag"),
                     include_str!("rounding_alpha.frag"),
                     include_str!("postprocess.frag"),
+                    include_str!("hdr.frag"),
                 ),
                 &[
                     UniformName::new("niri_scale", UniformType::_1f),
@@ -151,6 +188,12 @@ impl Shaders {
                     UniformName::new("alpha_mask_enabled", UniformType::_1i),
                     UniformName::new("alpha_threshold", UniformType::_1f),
                     UniformName::new("surface_tex", UniformType::_1i),
+                    UniformName::new("niri_hdr_pq", UniformType::_1f),
+                    UniformName::new("niri_ref_lum_scale", UniformType::_1f),
+                    UniformName::new("niri_linear", UniformType::_1f),
+                    UniformName::new("niri_linear_scale", UniformType::_1f),
+                    UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
             .map_err(|err| {
@@ -187,8 +230,16 @@ impl Shaders {
 
         let gradient_fade = renderer
             .compile_custom_texture_shader(
-                include_str!("gradient_fade.frag"),
-                &[UniformName::new("cutoff", UniformType::_2f)],
+                concat!(include_str!("gradient_fade.frag"), include_str!("hdr.frag")),
+                &[
+                    UniformName::new("cutoff", UniformType::_2f),
+                    UniformName::new("niri_hdr_pq", UniformType::_1f),
+                    UniformName::new("niri_ref_lum_scale", UniformType::_1f),
+                    UniformName::new("niri_linear", UniformType::_1f),
+                    UniformName::new("niri_linear_scale", UniformType::_1f),
+                    UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
+                ],
             )
             .map_err(|err| {
                 warn!("error compiling gradient fade shader: {err:?}");
@@ -207,6 +258,8 @@ impl Shaders {
             .expect("importing a 1x1 black texture must not fail");
 
         Self {
+            texture_hdr,
+            texture_hdr_to_sdr,
             border,
             decoration_light,
             decorations: RefCell::new(HashMap::new()),
@@ -307,6 +360,7 @@ impl Shaders {
 }
 
 pub fn init(renderer: &mut GlesRenderer) {
+    crate::render_helpers::blend::FrameBlendState::init(renderer);
     let shaders = Shaders::compile(renderer);
     let data = renderer.egl_context().user_data();
     if !data.insert_if_missing(|| shaders) {

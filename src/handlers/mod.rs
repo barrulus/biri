@@ -15,6 +15,7 @@ use std::time::Duration;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{InputEvent, TabletToolDescriptor};
+
 use smithay::desktop::{PopupKind, PopupManager};
 use smithay::input::dnd::{self, DnDGrab, DndGrabHandler, DndTarget};
 use smithay::input::pointer::{self, CursorIcon, CursorImageStatus, Focus, PointerHandle};
@@ -77,6 +78,11 @@ use crate::protocols::ext_workspace::{self, ExtWorkspaceHandler, ExtWorkspaceMan
 use crate::protocols::foreign_toplevel::{
     self, ForeignToplevelHandler, ForeignToplevelManagerState,
 };
+use smithay::reexports::wayland_protocols::wp::color_management::v1::server::wp_image_description_info_v1::WpImageDescriptionInfoV1;
+use smithay::wayland::color::management::{
+    send_image_description_info, ColorManagementHandler, ColorManagementState, ImageDescription,
+};
+
 use crate::protocols::gamma_control::{GammaControlHandler, GammaControlManagerState};
 use crate::protocols::mutter_x11_interop::MutterX11InteropHandler;
 use crate::protocols::output_management::{OutputManagementHandler, OutputManagementManagerState};
@@ -735,6 +741,37 @@ impl GammaControlHandler for State {
                 None
             }
         }
+    }
+}
+
+impl ColorManagementHandler for State {
+    fn color_management_state(&mut self) -> &mut ColorManagementState {
+        &mut self.niri.color_management_state
+    }
+
+    fn image_description_changed(&mut self, _surface: &WlSurface) {
+        // The stored description is picked up by the TTY render loop on the next frame, which
+        // reconciles HDR signalling. A redraw is already scheduled by the surface commit.
+    }
+
+    fn description_for_output(&mut self, output: &Output) -> ImageDescription {
+        self.niri.output_blend_description(output)
+    }
+
+    fn preferred_description_for_surface(&mut self, surface: &WlSurface) -> ImageDescription {
+        self.niri.preferred_surface_description(surface)
+    }
+
+    fn schedule_image_description_info(
+        &mut self,
+        info: WpImageDescriptionInfoV1,
+        desc: ImageDescription,
+    ) {
+        // Deferred to an idle so the destructor `done` event is sent after the creating request
+        // dispatch returns (see the trait method docs).
+        self.niri.event_loop.insert_idle(move |_state| {
+            send_image_description_info(&info, &desc);
+        });
     }
 }
 

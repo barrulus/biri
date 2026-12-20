@@ -1631,6 +1631,9 @@ pub struct Output {
     pub logical: Option<LogicalOutput>,
     /// Maximum bits per channel (bit depth), if known.
     pub max_bpc: Option<u8>,
+    /// Whether the active connector and sink support HDR10 (PQ and BT.2020).
+    #[serde(default)]
+    pub hdr_supported: bool,
 }
 
 /// Output mode.
