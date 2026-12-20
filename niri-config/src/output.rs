@@ -128,7 +128,7 @@ impl Default for Output {
             max_bpc: None,
             hdr: None,
             icc_profile: None,
-            linear_compositing:false,
+            linear_compositing: false,
             mode: None,
             modeline: None,
             variable_refresh_rate: None,

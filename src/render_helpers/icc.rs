@@ -111,7 +111,7 @@ pub struct OutputProfile {
     active: Option<GlesTexture>,
     scene: Option<GlesTexture>,
     id: Option<Id>,
-    failed: bool,
+    failed_size: Option<smithay::utils::Size<i32, Buffer>>,
     wide: bool,
     auto_name: Option<String>,
     auto_path: Option<String>,
@@ -163,8 +163,13 @@ impl OutputProfile {
         if self.scene.as_ref().is_some_and(|tex| tex.size() != size) || !linear {
             self.scene = None;
         }
+        // Avoid retrying every frame, but a smaller mode may fit even when
+        // the previous FP16 allocation failed. Re-enabling also retries.
+        if !linear || self.failed_size != Some(size) {
+            self.failed_size = None;
+        }
         if linear
-            && !self.failed
+            && self.failed_size.is_none()
             && Shaders::get(renderer).texture_hdr.is_some()
             && Shaders::get(renderer).icc.is_some()
         {
@@ -178,7 +183,7 @@ impl OutputProfile {
             })();
             if let Err(err) = result {
                 warn!("FP16 unavailable on {}: {err:#}", output.name());
-                self.failed = true;
+                self.failed_size = Some(size);
                 self.scene = None;
             }
         }
@@ -577,7 +582,7 @@ fn icc_gpu_lookup() {
 
     // Swap red and blue so a missing shader cannot pass as an identity transform.
     let mut bytes = display_lut(&Profile::new_srgb().icc().unwrap(), false).unwrap();
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let lut = renderer
@@ -667,7 +672,7 @@ fn icc_gpu_lookup() {
             .copy_framebuffer(&fb, Rectangle::from_size((32, 16).into()), Fourcc::Abgr8888)
             .unwrap();
         drop(fb);
-        for pixel in renderer.map_texture(&mapping).unwrap().chunks_exact(4) {
+        for pixel in renderer.map_texture(&mapping).unwrap().as_chunks::<4>().0 {
             assert!(
                 pixel
                     .iter()
@@ -685,6 +690,7 @@ fn fp16_scene_resolve() {
     use smithay::backend::egl::native::EGLSurfacelessDisplay;
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
+    use smithay::output::{Mode, PhysicalProperties, Subpixel};
 
     let mut renderer = unsafe {
         let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();
@@ -706,21 +712,79 @@ fn fp16_scene_resolve() {
         })
         .unwrap();
     let size = (16, 8).into();
-    let scene: GlesTexture = renderer.create_buffer(Fourcc::Abgr16161616f, size).unwrap();
+
+    let name = niri_config::OutputName {
+        connector: "DP-1".into(),
+        make: None,
+        model: None,
+        serial: None,
+    };
+    let output = Output::new(
+        name.connector.clone(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: String::new(),
+            model: String::new(),
+            serial_number: String::new(),
+        },
+    );
+    let mode = Mode {
+        size: (16, 8).into(),
+        refresh: 60_000,
+    };
+    let dir = xshell::Shell::new().unwrap().create_temp_dir().unwrap();
+    let path = dir.path().join("display.icc");
+    let mut profile = Profile::new_srgb();
+    let curve = lcms2::ToneCurve::new(2.);
+    profile.write_tag(TagSignature::VcgtTag, Tag::VcgtCurves([&curve; 3]));
+    std::fs::write(&path, profile.icc().unwrap()).unwrap();
+    let path = Some(path.to_str().unwrap().to_owned());
+    let bad = Some(dir.path().join("missing.icc").to_str().unwrap().to_owned());
+    // Simulate a failed allocation. Keep the SDR calibration in fallback
+    // mode, then retry FP16 when switching to the smaller test mode.
+    let large = Mode {
+        size: (32, 16).into(),
+        ..mode
+    };
+    output.change_current_state(Some(large), None, None, None);
+    let mut calibration = OutputProfile {
+        failed_size: Some((32, 16).into()),
+        ..Default::default()
+    };
+    let fallback = calibration
+        .element(
+            &mut renderer,
+            &output,
+            &name,
+            path.clone(),
+            false,
+            true,
+            255.,
+        )
+        .unwrap();
+    assert!(fallback.scene.is_none());
+    assert!(fallback.lut.is_some());
     let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
     for transform in [Transform::Normal, Transform::_90] {
-        for (hdr, expected) in [(false, 188u8), (true, 130)] {
+        output.change_current_state(Some(mode), Some(transform), None, None);
+        // Half-white encodes to 188 in sRGB. The display curve squares that
+        // value to 138, but must be bypassed for HDR and restored afterward.
+        for (config, hdr, expected) in [
+            (None, false, 188u8),
+            (path.clone(), false, 138),
+            (path.clone(), true, 130),
+            (path.clone(), false, 138),
+            (bad.clone(), false, 188),
+            (path.clone(), false, 138),
+            (None, false, 188),
+        ] {
             let area: Rectangle<i32, Physical> =
                 Rectangle::from_size(transform.transform_size((16, 8).into()));
-            let elem = IccElement {
-                id: Id::new(),
-                lut: None,
-                scene: Some(scene.clone()),
-                hdr,
-                levels: 255.,
-                area: Rectangle::from_size(area.size.to_logical(1).to_f64()),
-            };
-            renderer.stage_scene(&scene).unwrap();
+            let elem = calibration
+                .element(&mut renderer, &output, &name, config, hdr, true, 255.)
+                .unwrap();
+            assert!(elem.scene.is_some());
             set_frame_blend(&mut renderer, hdr.then_some(203.), true);
             let mut fb = renderer.bind(&mut target).unwrap();
             let mut frame = renderer.render(&mut fb, (16, 8).into(), transform).unwrap();
@@ -744,7 +808,7 @@ fn fp16_scene_resolve() {
                 .copy_framebuffer(&fb, Rectangle::from_size(size), Fourcc::Abgr8888)
                 .unwrap();
             drop(fb);
-            for pixel in renderer.map_texture(&mapping).unwrap().chunks_exact(4) {
+            for pixel in renderer.map_texture(&mapping).unwrap().as_chunks::<4>().0 {
                 assert!(
                     pixel[..3].iter().all(|v| v.abs_diff(expected) <= 2),
                     "{transform:?} HDR={hdr}: {pixel:?}"
@@ -752,6 +816,17 @@ fn fp16_scene_resolve() {
             }
         }
     }
+
+    // Disabling linear compositing also clears a failure at the same size.
+    calibration.failed_size = Some(size);
+    assert!(calibration
+        .element(&mut renderer, &output, &name, None, false, false, 255.)
+        .is_none());
+    let retry = calibration
+        .element(&mut renderer, &output, &name, None, false, true, 255.)
+        .unwrap();
+    assert!(retry.scene.is_some());
+    renderer.cancel_scene();
 
     // Half-white over black should match the display. Over transparent black,
     // the encoded result must remain premultiplied and retain alpha.
@@ -781,7 +856,9 @@ fn fp16_scene_resolve() {
     for (i, pixel) in renderer
         .map_texture(&mapping)
         .unwrap()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
     {
         let expected = if i % 16 < 8 {
