@@ -18,7 +18,7 @@ case "$format" in
     tumbleweed)
         # The container's /usr/etc policy omits %doc payloads; validate the full package.
         mkdir -p /etc/zypp/zypp.conf.d
-        printf 'rpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/excludedocs.conf
+        printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/zz-biri-docs.conf
         zypper --non-interactive refresh
         zypper --non-interactive dup --no-recommends
         zypper --non-interactive install --no-recommends --allow-unsigned-rpm /output/packages/biri-[0-9]*.x86_64.rpm
