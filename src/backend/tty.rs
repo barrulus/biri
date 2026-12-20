@@ -462,17 +462,35 @@ struct EdidHdrInfo {
 
 impl EdidHdrInfo {
     fn from_edid(info: &libdisplay_info::info::Info) -> Self {
-        let hdr = info.hdr_static_metadata();
-        let colorimetry = info.supported_signal_colorimetry();
+        // Read CTA blocks through the version-independent API. Forcing the v0_2
+        // bindings conflicts with upstream's automatic detection of libdisplay-info 0.4.
+        let Some(edid) = info.edid() else {
+            return Self::default();
+        };
+        let mut result = Self::default();
+        let mut found_hdr = false;
         let lum_u16 = |v: f32| v.clamp(0.0, u16::MAX as f32).round() as u16;
-        Self {
-            pq: hdr.pq,
-            bt2020_rgb: colorimetry.bt2020_rgb,
-            max_luminance: lum_u16(hdr.desired_content_max_luminance),
-            // EDID reports cd/m²; the infoframe field is in 0.0001 cd/m² units.
-            min_luminance: lum_u16(hdr.desired_content_min_luminance * 10000.),
-            max_frame_avg_luminance: lum_u16(hdr.desired_content_max_frame_avg_luminance),
+        for extension in edid.extensions() {
+            let Some(cta) = libdisplay_info::cta::CTA::from_extension(extension) else {
+                continue;
+            };
+            for block in cta.data_blocks() {
+                if let Some(colorimetry) = block.colorimetry() {
+                    result.bt2020_rgb |= colorimetry.bt2020_rgb;
+                }
+                if let Some(hdr) = block.hdr_static_metadata().filter(|_| !found_hdr) {
+                    found_hdr = true;
+                    result.pq = hdr.eotfs.is_some_and(|eotfs| eotfs.pq);
+                    result.max_luminance = lum_u16(hdr.desired_content_max_luminance.unwrap_or(0.));
+                    // EDID reports cd/m²; the infoframe uses 0.0001 cd/m² units.
+                    result.min_luminance =
+                        lum_u16(hdr.desired_content_min_luminance.unwrap_or(0.) * 10000.);
+                    result.max_frame_avg_luminance =
+                        lum_u16(hdr.desired_content_max_frame_avg_luminance.unwrap_or(0.));
+                }
+            }
         }
+        result
     }
 }
 
@@ -4411,6 +4429,54 @@ mod tests {
     use crate::backend::tty::{
         build_hdr_metadata, calculate_drm_mode_from_modeline, calculate_mode_cvt, EdidHdrInfo,
     };
+
+    fn edid_with_cta_blocks(blocks: &[u8]) -> libdisplay_info::info::Info {
+        let mut bytes = [0_u8; 256];
+        bytes[..8].copy_from_slice(&[0, 255, 255, 255, 255, 255, 255, 0]);
+        bytes[8..10].copy_from_slice(&[0x04, 0x43]); // ABC manufacturer.
+        bytes[18] = 1;
+        bytes[19] = 4;
+        bytes[20] = 0x80; // Digital input.
+        bytes[126] = 1;
+        bytes[128..132].copy_from_slice(&[2, 3, (4 + blocks.len()) as u8, 0]);
+        bytes[132..132 + blocks.len()].copy_from_slice(blocks);
+        for block in bytes.chunks_exact_mut(128) {
+            block[127] = 0_u8.wrapping_sub(
+                block[..127]
+                    .iter()
+                    .fold(0_u8, |sum, x| sum.wrapping_add(*x)),
+            );
+        }
+        libdisplay_info::info::Info::parse_edid(&bytes).unwrap()
+    }
+
+    #[test]
+    fn hdr_edid_capabilities_and_luminance() {
+        // CTA HDR static metadata: PQ, type 1, 400/200 cd/m², unspecified minimum.
+        // CTA colorimetry: BT.2020 RGB.
+        let info = edid_with_cta_blocks(&[0xe6, 6, 4, 1, 96, 64, 0, 0xe3, 5, 0x80, 0]);
+        let hdr = EdidHdrInfo::from_edid(&info);
+        assert!(hdr.pq);
+        assert!(hdr.bt2020_rgb);
+        assert_eq!(hdr.max_luminance, 400);
+        assert_eq!(hdr.max_frame_avg_luminance, 200);
+        assert_eq!(hdr.min_luminance, 0);
+    }
+
+    #[test]
+    fn hdr_edid_does_not_infer_missing_capabilities() {
+        let info = edid_with_cta_blocks(&[]);
+        let hdr = EdidHdrInfo::from_edid(&info);
+        assert!(!hdr.pq);
+        assert!(!hdr.bt2020_rgb);
+        assert_eq!(hdr.max_luminance, 0);
+
+        let info = edid_with_cta_blocks(&[0xe3, 6, 4, 1]);
+        let hdr = EdidHdrInfo::from_edid(&info);
+        assert!(hdr.pq);
+        assert!(!hdr.bt2020_rgb);
+        assert_eq!(hdr.max_luminance, 0);
+    }
 
     #[test]
     fn hdr_bit_depth_respects_sink_and_explicit_override() {
