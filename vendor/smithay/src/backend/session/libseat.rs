@@ -3,22 +3,29 @@
 //!
 //! This requires libseat to be available on the system.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::os::unix::io::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::path::Path;
-use std::rc::{Rc, Weak};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use calloop::channel::{self, Channel};
-use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use libseat::{Seat, SeatEvent};
-use rustix::fs::OFlags;
-use rustix::io::Errno;
-use tracing::{debug, info_span, instrument};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    os::unix::io::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
+    path::Path,
+    rc::{Rc, Weak},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use rustix::{fs::OFlags, io::Errno};
+
+use calloop::{
+    EventSource, Poll, PostAction, Readiness, Token, TokenFactory,
+    channel::{self, Channel},
+};
 
 use crate::backend::session::{AsErrno, Event as SessionEvent, Session};
+
+use tracing::{debug, info_span, instrument};
 
 #[derive(Debug)]
 struct LibSeatSessionImpl {
@@ -223,8 +230,7 @@ impl EventSource for LibSeatSessionNotifier {
                     }
                 },
                 channel::Event::Closed => {
-                    // Tx is stored inside of Seat, and Rc<Seat> is stored in LibSeatSessionNotifier
-                    // so this is unreachable
+                    // Tx is stored inside of Seat, and Rc<Seat> is stored in LibSeatSessionNotifier so this is unreachable
                 }
             })
             .map_err(|_| Error::SessionLost)
@@ -235,8 +241,7 @@ impl EventSource for LibSeatSessionNotifier {
 
         self.token = Some(factory.token());
         let mut seat = self.internal.seat.borrow_mut();
-        // Safety: the seat fd cannot be close without removing the LibSeatSessionNotifier from the
-        // event loop
+        // Safety: the seat fd cannot be close without removing the LibSeatSessionNotifier from the event loop
         unsafe {
             poll.register(
                 seat.get_fd().unwrap(),

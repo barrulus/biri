@@ -1,9 +1,5 @@
-use std::cmp::Ordering;
-use std::marker::PhantomData;
-use std::ops::Add;
-use std::time::Duration;
-
 use rustix::time::{ClockId, Timespec};
+use std::{cmp::Ordering, marker::PhantomData, ops::Add, time::Duration};
 
 /// Marker for clock source that never returns a negative [`Time`]
 pub trait NonNegativeClockSource: ClockSource {}
@@ -221,8 +217,8 @@ where
         let rhs = rhs.into();
         let tv_nsec = (self.tp.tv_nsec + rhs.tp.tv_nsec) % NANOS_PER_SEC;
         #[allow(clippy::useless_conversion)] // rust-clippy/issues/6466, PR 2103
-        let tv_sec = (self.tp.tv_sec + rhs.tp.tv_sec)
-            + i64::from((self.tp.tv_nsec + rhs.tp.tv_nsec) / NANOS_PER_SEC);
+        let tv_sec =
+            (self.tp.tv_sec + rhs.tp.tv_sec) + i64::from((self.tp.tv_nsec + rhs.tp.tv_nsec) / NANOS_PER_SEC);
         Self::from(Timespec { tv_sec, tv_nsec })
     }
 }

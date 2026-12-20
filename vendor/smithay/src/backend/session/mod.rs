@@ -11,15 +11,13 @@
 //!
 //! ## General use
 //!
-//! Session handling in Smithay is done through a pair of types that each session provider
-//! implements.
+//! Session handling in Smithay is done through a pair of types that each session provider implements.
 //!
-//! The first is a handle implementing the [`Session`] trait, which allows you to request the
-//! opening of devices, a VT change, or information about the session state.
+//! The first is a handle implementing the [`Session`] trait, which allows you to request the opening
+//! of devices, a VT change, or information about the session state.
 //!
-//! The second is a notifier which informs you when the session is enabled or disabled by the
-//! system. This notifier takes the form of a [`calloop`] event source to deliver pause and
-//! activation events.
+//! The second is a notifier which informs you when the session is enabled or disabled by the system.
+//! This notifier takes the form of a [`calloop`] event source to deliver pause and activation events.
 //!
 //! ## Available providers
 //!
@@ -28,13 +26,14 @@
 //!
 //! Other implementations can be provided out-of-tree.
 
-use std::cell::RefCell;
-use std::os::unix::io::OwnedFd;
-use std::path::Path;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-
 use rustix::fs::OFlags;
+use std::{
+    cell::RefCell,
+    os::unix::io::OwnedFd,
+    path::Path,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 /// General session interface.
 ///

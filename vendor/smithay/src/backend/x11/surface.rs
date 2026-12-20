@@ -1,20 +1,24 @@
-use std::mem;
-use std::sync::Weak;
-use std::sync::mpsc::Receiver;
+use std::{
+    mem,
+    sync::{Weak, mpsc::Receiver},
+};
 
 use drm_fourcc::DrmFourcc;
 use tracing::instrument;
-use x11rb::connection::Connection;
-use x11rb::protocol::xproto::PixmapWrapper;
-use x11rb::rust_connection::RustConnection;
+use x11rb::{connection::Connection, protocol::xproto::PixmapWrapper, rust_connection::RustConnection};
+
+use crate::{
+    backend::{
+        allocator::{
+            Allocator, Slot, Swapchain,
+            dmabuf::{AnyError, Dmabuf},
+        },
+        x11::{AllocateBuffersError, Window, buffer::PixmapWrapperExt, window_inner::WindowInner},
+    },
+    utils::{Logical, Size},
+};
 
 use super::{WindowTemporary, X11Error};
-use crate::backend::allocator::dmabuf::{AnyError, Dmabuf};
-use crate::backend::allocator::{Allocator, Slot, Swapchain};
-use crate::backend::x11::buffer::PixmapWrapperExt;
-use crate::backend::x11::window_inner::WindowInner;
-use crate::backend::x11::{AllocateBuffersError, Window};
-use crate::utils::{Logical, Size};
 
 /// An error that may occur when presenting.
 #[derive(Debug, thiserror::Error)]
@@ -38,8 +42,7 @@ pub struct X11Surface {
     pub(crate) connection: Weak<RustConnection>,
     pub(crate) window: Weak<WindowInner>,
     pub(crate) resize: Receiver<Size<u16, Logical>>,
-    pub(crate) swapchain:
-        Swapchain<Box<dyn Allocator<Buffer = Dmabuf, Error = AnyError> + 'static>>,
+    pub(crate) swapchain: Swapchain<Box<dyn Allocator<Buffer = Dmabuf, Error = AnyError> + 'static>>,
     pub(crate) format: DrmFourcc,
     pub(crate) width: u16,
     pub(crate) height: u16,
@@ -112,8 +115,7 @@ impl X11Surface {
             }
             self.swapchain.submitted(&next);
 
-            // Flush the connection after presenting to the window to ensure we don't run out of
-            // buffer space in the X11 connection.
+            // Flush the connection after presenting to the window to ensure we don't run out of buffer space in the X11 connection.
             let _ = connection.flush();
         }
         Ok(())

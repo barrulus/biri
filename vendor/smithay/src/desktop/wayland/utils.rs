@@ -1,35 +1,29 @@
 //! Helper functions to ease dealing with surface trees
 
-use std::cell::RefCell;
-use std::sync::Mutex;
-use std::time::Duration;
-
+use crate::{
+    backend::renderer::{
+        element::{
+            Id, PrimaryScanoutOutput, RenderElementPresentationState, RenderElementState, RenderElementStates,
+        },
+        utils::{RendererSurfaceState, RendererSurfaceStateUserData},
+    },
+    desktop::WindowSurfaceType,
+    output::{Output, WeakOutput},
+    utils::{Logical, Point, Rectangle, Time},
+    wayland::{
+        compositor::{SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward},
+        dmabuf::{DmabufFeedback, SurfaceDmabufFeedbackState},
+        presentation::{PresentationFeedbackCachedState, PresentationFeedbackCallback, Refresh},
+    },
+};
+use std::{cell::RefCell, sync::Mutex, time::Duration};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use wayland_server::protocol::wl_surface;
 
 pub use super::super::space::wayland::output_update;
-use crate::backend::renderer::element::{
-    Id, PrimaryScanoutOutput, RenderElementPresentationState, RenderElementState,
-    RenderElementStates,
-};
-use crate::backend::renderer::utils::{RendererSurfaceState, RendererSurfaceStateUserData};
-use crate::desktop::WindowSurfaceType;
-use crate::output::{Output, WeakOutput};
-use crate::utils::{Logical, Point, Rectangle, Time};
-use crate::wayland::compositor::{
-    SurfaceAttributes, SurfaceData, TraversalAction, with_surface_tree_downward,
-};
-use crate::wayland::dmabuf::{DmabufFeedback, SurfaceDmabufFeedbackState};
-use crate::wayland::presentation::{
-    PresentationFeedbackCachedState, PresentationFeedbackCallback, Refresh,
-};
 
 impl RendererSurfaceState {
-    fn contains_point<P: Into<Point<f64, Logical>>>(
-        &self,
-        attrs: &SurfaceAttributes,
-        point: P,
-    ) -> bool {
+    fn contains_point<P: Into<Point<f64, Logical>>>(&self, attrs: &SurfaceAttributes, point: P) -> bool {
         let point = point.into();
         let size = match self.surface_view.map(|view| view.dst) {
             None => return false, // If the surface has no size, it can't have an input region.
@@ -38,8 +32,8 @@ impl RendererSurfaceState {
 
         let rect = Rectangle::from_size(size).to_f64();
 
-        // The input region is always within the surface itself, so if the surface itself doesn't
-        // contain the point we can return false.
+        // The input region is always within the surface itself, so if the surface itself doesn't contain the
+        // point we can return false.
         if !rect.contains(point) {
             return false;
         }
@@ -60,10 +54,7 @@ impl RendererSurfaceState {
 /// Returns the bounding box of a given surface and all its subsurfaces.
 ///
 /// - `location` can be set to offset the returned bounding box.
-pub fn bbox_from_surface_tree<P>(
-    surface: &wl_surface::WlSurface,
-    location: P,
-) -> Rectangle<i32, Logical>
+pub fn bbox_from_surface_tree<P>(surface: &wl_surface::WlSurface, location: P) -> Rectangle<i32, Logical>
 where
     P: Into<Point<i32, Logical>>,
 {
@@ -94,8 +85,7 @@ where
     bounding_box
 }
 
-/// Returns the topmost (sub-)surface under a given position matching the input regions of the
-/// surface.
+/// Returns the topmost (sub-)surface under a given position matching the input regions of the surface.
 ///
 /// In case no surface input region matches the point [`None`] is returned.
 ///
@@ -139,10 +129,9 @@ where
 
                 let contains_the_point = data
                     .map(|data| {
-                        data.lock().unwrap().contains_point(
-                            &*states.cached_state.get().current(),
-                            point - location.to_f64(),
-                        )
+                        data.lock()
+                            .unwrap()
+                            .contains_point(&*states.cached_state.get().current(), point - location.to_f64())
                     })
                     .unwrap_or(false);
                 if contains_the_point {
@@ -184,22 +173,15 @@ pub fn surface_primary_scanout_output(
     states
         .data_map
         .insert_if_missing_threadsafe(SurfacePrimaryScanoutOutput::default);
-    let surface_primary_scanout_output = states
-        .data_map
-        .get::<SurfacePrimaryScanoutOutput>()
-        .unwrap();
-    surface_primary_scanout_output
-        .lock()
-        .unwrap()
-        .current_output()
+    let surface_primary_scanout_output = states.data_map.get::<SurfacePrimaryScanoutOutput>().unwrap();
+    surface_primary_scanout_output.lock().unwrap().current_output()
 }
 
 /// Update the surface primary scan-out output from a output render report
 ///
 /// The compare function can be used to alter the behavior for selecting the primary scan-out
-/// output. See
-/// [`update_from_render_element_states`](crate::backend::renderer::element::PrimaryScanoutOutput::update_from_render_element_states)
-/// for more information about primary scan-out output selection.
+/// output. See [`update_from_render_element_states`](crate::backend::renderer::element::PrimaryScanoutOutput::update_from_render_element_states) for more information about primary scan-out
+/// output selection.
 pub fn update_surface_primary_scanout_output<F>(
     surface: &wl_surface::WlSurface,
     output: &Output,
@@ -209,12 +191,7 @@ pub fn update_surface_primary_scanout_output<F>(
     compare: F,
 ) -> Option<Output>
 where
-    F: for<'a> Fn(
-        &'a Output,
-        &'a RenderElementState,
-        &'a Output,
-        &'a RenderElementState,
-    ) -> &'a Output,
+    F: for<'a> Fn(&'a Output, &'a RenderElementState, &'a Output, &'a RenderElementState) -> &'a Output,
 {
     surface_data
         .data_map
@@ -272,10 +249,8 @@ pub fn send_frames_surface_tree<T, F>(
             states
                 .data_map
                 .insert_if_missing_threadsafe(SurfaceFrameThrottlingState::default);
-            let surface_frame_throttling_state = states
-                .data_map
-                .get::<SurfaceFrameThrottlingState>()
-                .unwrap();
+            let surface_frame_throttling_state =
+                states.data_map.get::<SurfaceFrameThrottlingState>().unwrap();
 
             let on_primary_scanout_output = primary_scan_out_output(surface, states)
                 .map(|preferred_output| preferred_output == *output)
@@ -357,10 +332,7 @@ impl SurfacePresentationFeedback {
     /// Create a [`SurfacePresentationFeedback`] from the surface states.
     ///
     /// Returns `None` if the surface has no stored presentation feedback
-    pub fn from_states(
-        states: &SurfaceData,
-        flags: wp_presentation_feedback::Kind,
-    ) -> Option<Self> {
+    pub fn from_states(states: &SurfaceData, flags: wp_presentation_feedback::Kind) -> Option<Self> {
         let mut guard = states.cached_state.get::<PresentationFeedbackCachedState>();
         let presentation_feedback_state = guard.current();
         if presentation_feedback_state.callbacks.is_empty() {
@@ -472,8 +444,7 @@ impl OutputPresentationFeedback {
 /// where the primary scan-out matches the output of the [`OutputPresentationFeedback`]
 /// to the [`OutputPresentationFeedback`]
 ///
-/// The flags closure can be used to set special flags per surface like
-/// [`wp_presentation_feedback::Kind::ZeroCopy`]
+/// The flags closure can be used to set special flags per surface like [`wp_presentation_feedback::Kind::ZeroCopy`]
 pub fn take_presentation_feedback_surface_tree<F1, F2>(
     surface: &wl_surface::WlSurface,
     output_feedback: &mut OutputPresentationFeedback,

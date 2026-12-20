@@ -5,10 +5,14 @@ pub use grab::*;
 pub use manager::*;
 use wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::utils::{IsAlive, Logical, Point, Rectangle};
-use crate::wayland::compositor::with_states;
-use crate::wayland::input_method;
-use crate::wayland::shell::xdg::{self, SurfaceCachedState};
+use crate::{
+    utils::{IsAlive, Logical, Point, Rectangle},
+    wayland::{
+        compositor::with_states,
+        input_method,
+        shell::xdg::{self, SurfaceCachedState},
+    },
+};
 
 /// Represents a popup surface
 #[derive(Debug, Clone, PartialEq)]
@@ -65,10 +69,7 @@ impl PopupKind {
                     .geometry
                     .unwrap_or_default()
             }),
-            PopupKind::InputMethod(ref t) => t
-                .get_parent()
-                .map(|parent| parent.location)
-                .unwrap_or_default(),
+            PopupKind::InputMethod(ref t) => t.get_parent().map(|parent| parent.location).unwrap_or_default(),
         }
     }
 
@@ -81,9 +82,9 @@ impl PopupKind {
 
     fn location(&self) -> Point<i32, Logical> {
         match *self {
-            PopupKind::Xdg(ref t) => t.with_committed_state(|current| {
-                current.map(|state| state.geometry.loc).unwrap_or_default()
-            }),
+            PopupKind::Xdg(ref t) => {
+                t.with_committed_state(|current| current.map(|state| state.geometry.loc).unwrap_or_default())
+            }
             PopupKind::InputMethod(ref t) => t.location(),
         }
     }

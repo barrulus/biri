@@ -2,14 +2,20 @@ use std::fmt;
 
 use downcast_rs::{Downcast, impl_downcast};
 
-use crate::backend::input::InputTime;
-use crate::input::pointer::Focus;
-use crate::input::tablet::TabletSeatHandler;
-use crate::input::tablet::tool::{
-    AxisFrame, ButtonEvent, DownEvent, MotionEvent, ProximityInEvent, ProximityOutEvent,
-    TabletToolInnerHandle, UpEvent,
+use crate::{
+    backend::input::InputTime,
+    input::{
+        pointer::Focus,
+        tablet::{
+            TabletSeatHandler,
+            tool::{
+                AxisFrame, ButtonEvent, DownEvent, MotionEvent, ProximityInEvent, ProximityOutEvent,
+                TabletToolInnerHandle, UpEvent,
+            },
+        },
+    },
+    utils::{Logical, Point},
 };
-use crate::utils::{Logical, Point};
 
 /// A trait to implemenent a tablet tool grab
 ///
@@ -39,9 +45,9 @@ pub trait TabletToolGrab<D: TabletSeatHandler + 'static>: Send + Downcast {
     /// A physical proximity_in was reported.
     ///
     /// This method allows you to attach additional behavior to a proximity in event, possibly
-    /// altering it. You generally will want to invoke `TabletToolInnerHandle::proximity_in()` as
-    /// part of your processing. If you don't the rest of the compositor will behave as if the
-    /// event never occurred.
+    /// altering it. You generally will want to invoke `TabletToolInnerHandle::proximity_in()` as part of
+    /// your processing. If you don't the rest of the compositor will behave as if the event never
+    /// occurred.
     ///
     /// Some grabs (such as drag'n'drop, shell resize and motion) unset the focus while they are
     /// active, this is achieved by just setting the focus to None when invoking
@@ -90,9 +96,8 @@ pub trait TabletToolGrab<D: TabletSeatHandler + 'static>: Send + Downcast {
     /// A tip down was reported.
     ///
     /// This method allows you to attach additional behavior to a down event, possibly altering it.
-    /// You generally will want to invoke `TabletToolInnerHandle::down()` as part of your
-    /// processing. If you don't, the rest of the compositor will behave as if the down event
-    /// never occurred.
+    /// You generally will want to invoke `TabletToolInnerHandle::down()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the down event never occurred.
     fn down(&mut self, data: &mut D, handle: &mut TabletToolInnerHandle<'_, D>, event: &DownEvent);
 
     /// A tip up was reported.
@@ -108,12 +113,7 @@ pub trait TabletToolGrab<D: TabletSeatHandler + 'static>: Send + Downcast {
     /// You generally will want to invoke `TabletToolInnerHandle::button()` as part of your
     /// processing. If you don't, the rest of the compositor will behave as if the down event never
     /// occurred.
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut TabletToolInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    );
+    fn button(&mut self, data: &mut D, handle: &mut TabletToolInnerHandle<'_, D>, event: &ButtonEvent);
 
     /// An axis frame was reported
     ///
@@ -220,12 +220,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolGrab<D> for DefaultGrab {
         handle.up(data, event);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut TabletToolInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut TabletToolInnerHandle<'_, D>, event: &ButtonEvent) {
         handle.button(data, event);
     }
 
@@ -315,12 +310,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolGrab<D> for DownGrab<D> {
         handle.unset_grab(self, data, event.serial, event.time, true);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut TabletToolInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut TabletToolInnerHandle<'_, D>, event: &ButtonEvent) {
         handle.button(data, event);
     }
 

@@ -30,8 +30,7 @@ pub enum Error {
     /// Failed to configure the EGL context
     #[error("Failed to configure the EGL context")]
     ConfigFailed(#[source] EGLError),
-    /// Context creation failed as one or more requirements could not be met. Try removing some gl
-    /// attributes or pixel format requirements
+    /// Context creation failed as one or more requirements could not be met. Try removing some gl attributes or pixel format requirements
     #[error(
         "Context creation failed as one or more requirements could not be met. Try removing some gl attributes or pixel format requirements. Err: {0:}"
     )]
@@ -73,16 +72,11 @@ pub enum Error {
 /// Raw EGL error
 #[derive(thiserror::Error, Debug)]
 pub enum EGLError {
-    /// EGL is not initialized, or could not be initialized, for the specified EGL display
-    /// connection.
-    #[error(
-        "EGL is not initialized, or could not be initialized, for the specified EGL display connection."
-    )]
+    /// EGL is not initialized, or could not be initialized, for the specified EGL display connection.
+    #[error("EGL is not initialized, or could not be initialized, for the specified EGL display connection.")]
     NotInitialized,
     /// EGL cannot access a requested resource (for example a context is bound in another thread).
-    #[error(
-        "EGL cannot access a requested resource (for example a context is bound in another thread)."
-    )]
+    #[error("EGL cannot access a requested resource (for example a context is bound in another thread).")]
     BadAccess,
     /// EGL failed to allocate resources for the requested operation.
     #[error("EGL failed to allocate resources for the requested operation.")]
@@ -96,8 +90,7 @@ pub enum EGLError {
     /// An EGLConfig argument does not name a valid EGL frame buffer configuration.
     #[error("An EGLConfig argument does not name a valid EGL frame buffer configuration.")]
     BadConfig,
-    /// The current surface of the calling thread is a window, pixel buffer or pixmap that is no
-    /// longer valid.
+    /// The current surface of the calling thread is a window, pixel buffer or pixmap that is no longer valid.
     #[error(
         "The current surface of the calling thread is a window, pixel buffer or pixmap that is no longer valid."
     )]
@@ -108,14 +101,12 @@ pub enum EGLError {
     /// An EGLDisplay argument does not name a valid EGL display connection.
     #[error("An EGLDisplay argument does not name a valid EGL display connection.")]
     BadDisplay,
-    /// An EGLSurface argument does not name a valid surface (window, pixel buffer or pixmap)
-    /// configured for GL rendering.
+    /// An EGLSurface argument does not name a valid surface (window, pixel buffer or pixmap) configured for GL rendering.
     #[error(
         "An EGLSurface argument does not name a valid surface (window, pixel buffer or pixmap) configured for GL rendering."
     )]
     BadSurface,
-    /// Arguments are inconsistent (for example, a valid context requires buffers not supplied by a
-    /// valid surface).
+    /// Arguments are inconsistent (for example, a valid context requires buffers not supplied by a valid surface).
     #[error(
         "Arguments are inconsistent (for example, a valid context requires buffers not supplied by a valid surface)."
     )]
@@ -129,14 +120,12 @@ pub enum EGLError {
     /// A NativeWindowType argument does not refer to a valid native window.
     #[error("A NativeWindowType argument does not refer to a valid native window.")]
     BadNativeWindow,
-    /// The EGL operation failed due to temporary unavailability of a requested resource, but the
-    /// arguments were otherwise valid, and a subsequent attempt may succeed.
+    /// The EGL operation failed due to temporary unavailability of a requested resource, but the arguments were otherwise valid, and a subsequent attempt may succeed.
     #[error(
         "The EGL operation failed due to temporary unavailability of a requested resource, but the arguments were otherwise valid, and a subsequent attempt may succeed."
     )]
     ResourceBusy,
-    /// A power management event has occurred. The application must destroy all contexts and
-    /// reinitialise OpenGL ES state and objects to continue rendering.
+    /// A power management event has occurred. The application must destroy all contexts and reinitialise OpenGL ES state and objects to continue rendering.
     #[error(
         "A power management event has occurred. The application must destroy all contexts and reinitialise OpenGL ES state and objects to continue rendering."
     )]

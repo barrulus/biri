@@ -1,18 +1,18 @@
+use crate::{
+    input::{Seat, SeatHandler},
+    utils::{DeadResource, IsAlive, Logical, Point, Serial},
+    wayland::{
+        compositor::{get_role, with_states},
+        seat::WaylandFocus,
+        shell::xdg::{PopupCachedState, XDG_POPUP_ROLE, XdgPopupSurfaceData, XdgPopupSurfaceRoleAttributes},
+    },
+};
 use std::sync::{Arc, Mutex};
-
 use tracing::trace;
 use wayland_protocols::xdg::shell::server::xdg_wm_base;
-use wayland_server::Resource;
-use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use super::{PopupGrab, PopupGrabError, PopupGrabInner, PopupKind};
-use crate::input::{Seat, SeatHandler};
-use crate::utils::{DeadResource, IsAlive, Logical, Point, Serial};
-use crate::wayland::compositor::{get_role, with_states};
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::shell::xdg::{
-    PopupCachedState, XDG_POPUP_ROLE, XdgPopupSurfaceData, XdgPopupSurfaceRoleAttributes,
-};
 
 /// Helper to track popups.
 #[derive(Debug, Default)]
@@ -127,14 +127,8 @@ impl PopupManager {
 
         with_states(&root, |states| {
             let tree = PopupTree::default();
-            if states
-                .data_map
-                .insert_if_missing_threadsafe(|| tree.clone())
-            {
-                trace!(
-                    "Adding popup {:?} to new PopupTree on root {:?}",
-                    popup, root
-                );
+            if states.data_map.insert_if_missing_threadsafe(|| tree.clone()) {
+                trace!("Adding popup {:?} to new PopupTree on root {:?}", popup, root);
                 tree.insert(popup);
 
                 tree.set_registered(true);
@@ -306,10 +300,7 @@ impl PopupTree {
             // to oldest.
             .rev()
             .filter(|node| node.surface.alive())
-            .flat_map(|n| {
-                n.iter_popups_relative_to((0, 0))
-                    .map(|(p, l)| (p.clone(), l))
-            })
+            .flat_map(|n| n.iter_popups_relative_to((0, 0)).map(|(p, l)| (p.clone(), l)))
             .collect::<Vec<_>>()
             .into_iter()
     }

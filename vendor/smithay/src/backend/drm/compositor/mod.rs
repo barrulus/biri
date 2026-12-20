@@ -7,43 +7,41 @@
 //! The [`DrmCompositor`] does so by walking the stack of provided [`Element`]s from front to back
 //! while trying to assign each element to a drm overlay plane. Each item that fails the plane test
 //! will be rendered on the primary plane using the provided [`Renderer`].
-//! Additionally it will try to assign the top most element that fit's into the cursor size (as
-//! specified by the [`DrmDevice`](crate::backend::drm::DrmDevice)) on the cursor plane. If the
-//! element can not be directly scanned out, pixman will be used to render the element.
+//! Additionally it will try to assign the top most element that fit's into the cursor size (as specified
+//! by the [`DrmDevice`](crate::backend::drm::DrmDevice)) on the cursor plane. If the element can not be
+//! directly scanned out, pixman will be used to render the element.
 //!
-//! Note: While the [`DrmCompositor`] also works on *legacy* drm the use of overlay and cursor
-//! planes is disabled in that case. Direct scan-out will only work with an atomic [`DrmSurface`].
+//! Note: While the [`DrmCompositor`] also works on *legacy* drm the use of overlay and cursor planes is disabled in that case.
+//! Direct scan-out will only work with an atomic [`DrmSurface`].
 //!
 //! ## What makes a [`Element`] eligible for direct scan-out
 //!
 //! ### General
 //!
-//! First the element has to provide a [`UnderlyingStorage`] which can be exported as a drm
-//! framebuffer. Currently this is limited to wayland buffers, but may be extended in the future.
+//! First the element has to provide a [`UnderlyingStorage`] which can be exported as a drm framebuffer.
+//! Currently this is limited to wayland buffers, but may be extended in the future.
 //! This module provides a default exporter based on [`gbm`] which should fit most use-cases.
 //!
-//! If a certain combination of elements works can only be determined by asking the driver by
-//! submitting a atomic commit test. If that test fails the element is scheduled to be rendered on
-//! the primary plane.
+//! If a certain combination of elements works can only be determined by asking the driver by submitting
+//! a atomic commit test. If that test fails the element is scheduled to be rendered on the primary plane.
 //!
 //! ### Overlay planes
 //!
-//! The element can only be directly scanned out if it's geometry does not overlap with an already
-//! assigned element on a plane higher in the stack.
+//! The element can only be directly scanned out if it's geometry does not overlap with an already assigned
+//! element on a plane higher in the stack.
 //!
 //! ### Underlay planes
 //!
-//! An underlay plane is only used if it does not overlap with an already assigned plane lower in
-//! the stack and the element is fully opaque.
+//! An underlay plane is only used if it does not overlap with an already assigned plane lower in the stack
+//! and the element is fully opaque.
 //!
 //! ### Primary plane
 //!
-//! For an element to be considered to be directly scanned out on the primary plane it has to be the
-//! last remaining visible element on the output and no other element has been assigned to the
-//! primary plane. If there are multiple element assigned to the primary plane the renderer will be
-//! used to composite the primary plane into a allocator provided buffer. Additionally the element
-//! has to be either fully opaque or the clear color has to match the CRTC background color and no
-//! overlap with an underlay is found.
+//! For an element to be considered to be directly scanned out on the primary plane it has to be the last remaining
+//! visible element on the output and no other element has been assigned to the primary plane. If there are multiple
+//! element assigned to the primary plane the renderer will be used to composite the primary plane into a allocator
+//! provided buffer. Additionally the element has to be either fully opaque or the clear color has to match the CRTC
+//! background color and no overlap with an underlay is found.
 //!
 //! # How to use it
 //!
@@ -126,55 +124,64 @@
 //!     // ...re-schedule frame
 //! }
 //! ```
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::io::ErrorKind;
-use std::ops::RangeInclusive;
-use std::os::unix::io::{AsFd, OwnedFd};
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    fmt::Debug,
+    io::ErrorKind,
+    ops::RangeInclusive,
+    os::unix::io::{AsFd, OwnedFd},
+    str::FromStr,
+    sync::Arc,
+};
 
-use drm::control::{Device as _, Mode, PlaneType, connector, crtc, framebuffer, plane};
-use drm::{Device, DriverCapability};
+use drm::{
+    Device, DriverCapability,
+    control::{Device as _, Mode, PlaneType, connector, crtc, framebuffer, plane},
+};
 use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use indexmap::{IndexMap, IndexSet};
 use smallvec::SmallVec;
 use tracing::{debug, error, info, info_span, instrument, trace, warn};
-use wayland_server::Resource;
-use wayland_server::protocol::wl_buffer::WlBuffer;
+use wayland_server::{Resource, protocol::wl_buffer::WlBuffer};
 
-use super::color::{Colorspace, ConnectorColorState};
-use super::error::AccessError;
-use super::exporter::gbm::{GbmFramebufferExporter, NodeFilter};
-use super::exporter::{ExportBuffer, ExportFramebuffer};
-use super::surface::VrrSupport;
-use super::{DrmSurface, Framebuffer, PlaneClaim, PlaneInfo, Planes};
-use crate::backend::SwapBuffersError;
-use crate::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
-use crate::backend::allocator::format::{get_bpp, get_opaque, has_alpha};
-use crate::backend::allocator::gbm::{GbmAllocator, GbmBuffer, GbmBufferFlags, GbmDevice};
-use crate::backend::allocator::{Allocator, Buffer, Slot, Swapchain};
-use crate::backend::drm::{DrmError, PlaneDamageClips, plane_has_property};
-use crate::backend::renderer::damage::{Error as OutputDamageTrackerError, OutputDamageTracker};
-use crate::backend::renderer::element::{
-    Element, Id, Kind, RenderElement, RenderElementPresentationState, RenderElementState,
-    RenderElementStates, RenderingReason, UnderlyingStorage,
-};
-use crate::backend::renderer::sync::SyncPoint;
-use crate::backend::renderer::utils::{CommitCounter, DamageBag};
-use crate::backend::renderer::{
-    Bind, Color32F, DebugFlags, Renderer, RendererSuper, Texture, buffer_y_inverted,
-};
 #[cfg(feature = "renderer_pixman")]
 use crate::backend::renderer::{
     Frame as _, ImportAll,
     pixman::{PixmanError, PixmanRenderer, PixmanTexture},
 };
-use crate::output::OutputModeSource;
-use crate::utils::{
-    Buffer as BufferCoords, DevPath, Physical, Point, Rectangle, Scale, Size, Transform,
+use crate::{
+    backend::{
+        SwapBuffersError,
+        allocator::{
+            Allocator, Buffer, Slot, Swapchain,
+            dmabuf::{AsDmabuf, Dmabuf},
+            format::{get_bpp, get_opaque, has_alpha},
+            gbm::{GbmAllocator, GbmBuffer, GbmBufferFlags, GbmDevice},
+        },
+        drm::{DrmError, PlaneDamageClips, plane_has_property},
+        renderer::{
+            Bind, Color32F, DebugFlags, Renderer, RendererSuper, Texture, buffer_y_inverted,
+            damage::{Error as OutputDamageTrackerError, OutputDamageTracker},
+            element::{
+                Element, Id, Kind, RenderElement, RenderElementPresentationState, RenderElementState,
+                RenderElementStates, RenderingReason, UnderlyingStorage,
+            },
+            sync::SyncPoint,
+            utils::{CommitCounter, DamageBag},
+        },
+    },
+    output::OutputModeSource,
+    utils::{Buffer as BufferCoords, DevPath, Physical, Point, Rectangle, Scale, Size, Transform},
+    wayland::{shm, single_pixel_buffer},
 };
-use crate::wayland::{shm, single_pixel_buffer};
+
+use super::{
+    DrmSurface, Framebuffer, PlaneClaim, PlaneInfo, Planes,
+    color::{Colorspace, ConnectorColorState},
+    error::AccessError,
+    exporter::{ExportBuffer, ExportFramebuffer, gbm::GbmFramebufferExporter, gbm::NodeFilter},
+    surface::VrrSupport,
+};
 
 mod elements;
 mod frame_result;
@@ -194,9 +201,7 @@ impl RenderElementState {
     pub(crate) fn rendering_with_reason(reason: RenderingReason) -> Self {
         RenderElementState {
             visible_area: 0,
-            presentation_state: RenderElementPresentationState::Rendering {
-                reason: Some(reason),
-            },
+            presentation_state: RenderElementPresentationState::Rendering { reason: Some(reason) },
             needs_capture: false,
         }
     }
@@ -355,10 +360,7 @@ struct ElementFramebufferCacheKey {
 
 impl ElementFramebufferCacheKey {
     #[inline]
-    fn from_underlying_storage(
-        storage: &UnderlyingStorage<'_>,
-        allow_opaque_fallback: bool,
-    ) -> Option<Self> {
+    fn from_underlying_storage(storage: &UnderlyingStorage<'_>, allow_opaque_fallback: bool) -> Option<Self> {
         let buffer = ElementFramebufferCacheBuffer::from_underlying_storage(storage)?;
         Some(Self {
             allow_opaque_fallback,
@@ -677,10 +679,7 @@ impl<B: Buffer, F: Framebuffer> FrameState<B, F> {
         let backup = current_config.clone();
         *current_config = state;
 
-        let res = surface.test_state(
-            self.build_planes(surface, supports_fencing, true),
-            allow_modeset,
-        );
+        let res = surface.test_state(self.build_planes(surface, supports_fencing, true), allow_modeset);
 
         if res.is_err() {
             // test failed, restore previous state
@@ -804,8 +803,8 @@ impl<B: Buffer, F: Framebuffer> FrameState<B, F> {
                     //
                     // So until these things are fixed just always send the whole state. We do not
                     // have to send planes we never used, but we include planes we want to reset or
-                    // that explicitly changed represented by !state.skip and all planes currently
-                    // in use represented by having an config defined.
+                    // that explicitly changed represented by !state.skip and all planes currently in
+                    // use represented by having an config defined.
                     !state.skip || state.config.is_some()
                 } else {
                     state.config.is_some() || surface.claim_plane(*handle).is_some()
@@ -829,10 +828,8 @@ impl<B: Buffer, F: Framebuffer> FrameState<B, F> {
     }
 }
 
-type CompositorFrameState<A, F> = FrameState<
-    <A as Allocator>::Buffer,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer,
->;
+type CompositorFrameState<A, F> =
+    FrameState<<A as Allocator>::Buffer, <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer>;
 
 type FrameErrorType<A, F> = FrameError<
     <A as Allocator>::Error,
@@ -1084,8 +1081,7 @@ where
     cursor_state: Option<CursorState<G>>,
 
     element_states: IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
-    previous_element_states:
-        IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
+    previous_element_states: IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
     opaque_regions: Vec<Rectangle<i32, Physical>>,
     element_opaque_regions_workhouse: Vec<Rectangle<i32, Physical>>,
 
@@ -1106,24 +1102,22 @@ where
 {
     /// Initialize a new [`DrmCompositor`].
     ///
-    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which
-    /// will automatically track the output's mode changes. An [`OutputModeSource::Static`]
-    /// variant should only be used when manually updating modes using
-    /// [`DrmCompositor::set_output_mode_source`].
+    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which will automatically track
+    /// the output's mode changes. An [`OutputModeSource::Static`] variant should only be used when
+    /// manually updating modes using [`DrmCompositor::set_output_mode_source`].
     ///
     /// - `output_mode_source` is used to determine the current mode, scale and transform
     /// - `surface` for the compositor to use
-    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out. `None`
-    ///   will result in the compositor to use all planes as specified by [`DrmSurface::planes`]
+    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out.
+    ///           `None` will result in the compositor to use all planes as specified by [`DrmSurface::planes`]
     /// - `allocator` used for the primary plane swapchain
     /// - `color_formats` are tested in order until a working configuration is found
-    /// - `renderer_formats` as reported by the used renderer, used to build the intersection
-    ///   between the possible scan-out formats of the primary plane and the renderer
-    /// - `framebuffer_exporter` is used to create drm framebuffers for the swapchain buffers (and
-    ///   if possible for element buffers) for scan-out
+    /// - `renderer_formats` as reported by the used renderer, used to build the intersection between
+    ///                      the possible scan-out formats of the primary plane and the renderer
+    /// - `framebuffer_exporter` is used to create drm framebuffers for the swapchain buffers (and if possible
+    ///                          for element buffers) for scan-out
     /// - `cursor_size` as reported by the drm device, used for creating buffer for the cursor plane
-    /// - `gbm` device used for creating buffers for the cursor plane, `None` will disable the
-    ///   cursor plane
+    /// - `gbm` device used for creating buffers for the cursor plane, `None` will disable the cursor plane
     #[allow(clippy::too_many_arguments)]
     #[instrument(skip_all)]
     pub fn new(
@@ -1192,11 +1186,7 @@ where
         })?;
         // `IN_FENCE_FD` makes commit fail on Nvidia driver
         // https://github.com/NVIDIA/open-gpu-kernel-modules/issues/622
-        let is_nvidia = driver
-            .name()
-            .to_string_lossy()
-            .to_lowercase()
-            .contains("nvidia")
+        let is_nvidia = driver.name().to_string_lossy().to_lowercase().contains("nvidia")
             || driver
                 .description()
                 .to_string_lossy()
@@ -1236,20 +1226,14 @@ where
                         let pixman_renderer = match PixmanRenderer::new() {
                             Ok(pixman_renderer) => Some(pixman_renderer),
                             Err(err) => {
-                                tracing::warn!(
-                                    ?err,
-                                    "failed to initialize pixman renderer for cursor plane"
-                                );
+                                tracing::warn!(?err, "failed to initialize pixman renderer for cursor plane");
                                 None
                             }
                         };
 
-                        let cursor_allocator = GbmAllocator::new(
-                            gbm.clone(),
-                            GbmBufferFlags::CURSOR | GbmBufferFlags::WRITE,
-                        );
-                        let framebuffer_exporter =
-                            GbmFramebufferExporter::new(gbm.clone(), NodeFilter::None);
+                        let cursor_allocator =
+                            GbmAllocator::new(gbm.clone(), GbmBufferFlags::CURSOR | GbmBufferFlags::WRITE);
+                        let framebuffer_exporter = GbmFramebufferExporter::new(gbm.clone(), NodeFilter::None);
                         CursorState {
                             allocator: cursor_allocator,
                             framebuffer_exporter,
@@ -1305,24 +1289,21 @@ where
 
     /// Initialize a new [`DrmCompositor`] with a pre-selected format.
     ///
-    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which
-    /// will automatically track the output's mode changes. An [`OutputModeSource::Static`]
-    /// variant should only be used when manually updating modes using
-    /// [`DrmCompositor::set_output_mode_source`].
+    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which will automatically track
+    /// the output's mode changes. An [`OutputModeSource::Static`] variant should only be used when
+    /// manually updating modes using [`DrmCompositor::set_output_mode_source`].
     ///
     /// - `output_mode_source` is used to determine the current mode, scale and transform
     /// - `surface` for the compositor to use
-    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out. `None`
-    ///   will result in the compositor to use all planes as specified by [`DrmSurface::planes`]
+    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out.
+    ///   `None` will result in the compositor to use all planes as specified by [`DrmSurface::planes`]
     /// - `allocator` used for the primary plane swapchain
-    /// - `framebuffer_exporter` is used to create drm framebuffers for the swapchain buffers (and
-    ///   if possible for element buffers) for scan-out
+    /// - `framebuffer_exporter` is used to create drm framebuffers for the swapchain buffers (and if possible
+    ///   for element buffers) for scan-out
     /// - `code` is the fixed format to initialize the framebuffer with
-    /// - `modifiers` is the set of modifiers allowed, when allocating buffers with the specified
-    ///   color format
+    /// - `modifiers` is the set of modifiers allowed, when allocating buffers with the specified color format
     /// - `cursor_size` as reported by the drm device, used for creating buffer for the cursor plane
-    /// - `gbm` device used for creating buffers for the cursor plane, `None` will disable the
-    ///   cursor plane
+    /// - `gbm` device used for creating buffers for the cursor plane, `None` will disable the cursor plane
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         output_mode_source: impl Into<OutputModeSource> + Debug,
@@ -1388,11 +1369,7 @@ where
         })?;
         // `IN_FENCE_FD` makes commit fail on Nvidia driver
         // https://github.com/NVIDIA/open-gpu-kernel-modules/issues/622
-        let is_nvidia = driver
-            .name()
-            .to_string_lossy()
-            .to_lowercase()
-            .contains("nvidia")
+        let is_nvidia = driver.name().to_string_lossy().to_lowercase().contains("nvidia")
             || driver
                 .description()
                 .to_string_lossy()
@@ -1431,10 +1408,7 @@ where
             let pixman_renderer = match PixmanRenderer::new() {
                 Ok(pixman_renderer) => Some(pixman_renderer),
                 Err(err) => {
-                    tracing::warn!(
-                        ?err,
-                        "failed to initialize pixman renderer for cursor plane"
-                    );
+                    tracing::warn!(?err, "failed to initialize pixman renderer for cursor plane");
                     None
                 }
             };
@@ -1496,12 +1470,7 @@ where
         modifiers: impl IntoIterator<Item = DrmModifier>,
     ) -> Result<(Swapchain<A>, bool), (A, FrameErrorType<A, F>)> {
         let modifiers = modifiers.into_iter().collect::<IndexSet<_>>();
-        let mut plane_formats = drm
-            .plane_info()
-            .formats
-            .iter()
-            .copied()
-            .collect::<IndexSet<_>>();
+        let mut plane_formats = drm.plane_info().formats.iter().copied().collect::<IndexSet<_>>();
 
         let opaque_code = get_opaque(code).unwrap_or(code);
         if !plane_formats
@@ -1563,9 +1532,9 @@ where
             Ok(None) => return Err((swapchain.allocator, FrameError::NoFramebuffer)),
             Err(err) => return Err((swapchain.allocator, FrameError::FramebufferExport(err))),
         };
-        buffer.userdata().insert_if_missing_threadsafe(|| {
-            CachedDrmFramebuffer::new(DrmFramebuffer::Exporter(fb_buffer))
-        });
+        buffer
+            .userdata()
+            .insert_if_missing_threadsafe(|| CachedDrmFramebuffer::new(DrmFramebuffer::Exporter(fb_buffer)));
 
         let mode = drm.pending_mode();
         let handle = buffer
@@ -1607,8 +1576,7 @@ where
             }),
         };
 
-        match current_frame_state.test_state(drm, supports_fencing, drm.plane(), plane_state, true)
-        {
+        match current_frame_state.test_state(drm, supports_fencing, drm.plane(), plane_state, true) {
             Ok(_) => Ok((swapchain, use_opaque)),
             Err(err) => {
                 warn!(
@@ -1631,12 +1599,7 @@ where
         code: DrmFourcc,
     ) -> Result<(Swapchain<A>, bool), (A, FrameErrorType<A, F>)> {
         // select a format
-        let mut plane_formats = drm
-            .plane_info()
-            .formats
-            .iter()
-            .copied()
-            .collect::<IndexSet<_>>();
+        let mut plane_formats = drm.plane_info().formats.iter().copied().collect::<IndexSet<_>>();
 
         let opaque_code = get_opaque(code).unwrap_or(code);
         if !plane_formats
@@ -1682,17 +1645,11 @@ where
                 && renderer_formats
                     .iter()
                     .all(|x| x.modifier != DrmModifier::Invalid)
-                && renderer_formats
-                    .iter()
-                    .any(|x| x.modifier == DrmModifier::Linear))
+                && renderer_formats.iter().any(|x| x.modifier == DrmModifier::Linear))
                 || (renderer_formats.len() == 1
                     && renderer_formats.first().unwrap().modifier == DrmModifier::Invalid
-                    && plane_formats
-                        .iter()
-                        .all(|x| x.modifier != DrmModifier::Invalid)
-                    && plane_formats
-                        .iter()
-                        .any(|x| x.modifier == DrmModifier::Linear))
+                    && plane_formats.iter().all(|x| x.modifier != DrmModifier::Invalid)
+                    && plane_formats.iter().any(|x| x.modifier == DrmModifier::Linear))
             {
                 vec![DrmFormat {
                     code,
@@ -1785,9 +1742,7 @@ where
             .ok_or(FrameError::NoFreeSlotsError)?;
 
         // It is safe to call export multiple times as the Slot will cache the dmabuf for us
-        let dmabuf = primary_plane_buffer
-            .export()
-            .map_err(FrameError::AsDmabufError)?;
+        let dmabuf = primary_plane_buffer.export().map_err(FrameError::AsDmabufError)?;
 
         // Let's check if we already have a cached framebuffer for this Slot, if not try to export
         // it and use the Slot userdata to cache it
@@ -1804,11 +1759,9 @@ where
                 )
                 .map_err(FrameError::FramebufferExport)?
                 .ok_or(FrameError::NoFramebuffer)?;
-            primary_plane_buffer
-                .userdata()
-                .insert_if_missing_threadsafe(|| {
-                    CachedDrmFramebuffer::new(DrmFramebuffer::Exporter(fb_buffer))
-                });
+            primary_plane_buffer.userdata().insert_if_missing_threadsafe(|| {
+                CachedDrmFramebuffer::new(DrmFramebuffer::Exporter(fb_buffer))
+            });
         }
 
         // This unwrap is safe as we error out above if we were unable to export a framebuffer
@@ -1818,8 +1771,7 @@ where
             .unwrap()
             .clone();
 
-        let mut opaque_regions: Vec<Rectangle<i32, Physical>> =
-            std::mem::take(&mut self.opaque_regions);
+        let mut opaque_regions: Vec<Rectangle<i32, Physical>> = std::mem::take(&mut self.opaque_regions);
         std::mem::swap(&mut self.previous_element_states, &mut self.element_states);
         let mut element_states = std::mem::take(&mut self.element_states);
         element_states.reserve(std::cmp::min(elements.len(), self.planes.overlay.len()));
@@ -1827,9 +1779,8 @@ where
             states: HashMap::with_capacity(elements.len()),
         };
 
-        // So first we want to create a clean state, for that we have to reset all overlay and
-        // cursor planes to nothing. We only want to test if the primary plane alone can be
-        // used for scan-out.
+        // So first we want to create a clean state, for that we have to reset all overlay and cursor planes
+        // to nothing. We only want to test if the primary plane alone can be used for scan-out.
         let mut next_frame_state: FrameState<
             <A as Allocator>::Buffer,
             <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer,
@@ -1843,8 +1794,8 @@ where
             // This will create an empty frame state, all planes are skipped by default
             let mut next_frame_state = FrameState::from_planes(self.surface.plane(), &self.planes);
 
-            // We want to set skip to false on all planes that previously had something assigned so
-            // that they get cleared when they are not longer used
+            // We want to set skip to false on all planes that previously had something assigned so that
+            // they get cleared when they are not longer used
             for (handle, plane_state) in next_frame_state.planes.iter_mut() {
                 let reset_state = previous_state
                     .plane_state(*handle)
@@ -1861,13 +1812,10 @@ where
 
         // We want to make sure we can actually scan-out the primary plane, so
         // explicitly set skip to false
-        let plane_claim = self
-            .surface
-            .claim_plane(self.surface.plane())
-            .ok_or_else(|| {
-                error!("failed to claim primary plane");
-                FrameError::PrimaryPlaneClaimFailed
-            })?;
+        let plane_claim = self.surface.claim_plane(self.surface.plane()).ok_or_else(|| {
+            error!("failed to claim primary plane");
+            FrameError::PrimaryPlaneClaimFailed
+        })?;
         let primary_plane_state: PlaneState<
             <A as Allocator>::Buffer,
             <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer,
@@ -1879,8 +1827,7 @@ where
                 properties: PlaneProperties {
                     src: Rectangle::from_size(dmabuf.size()).to_f64(),
                     dst: Rectangle::from_size(current_size),
-                    // NOTE: We do not apply the transform to the primary plane as this is handled
-                    // by the dtr/renderer
+                    // NOTE: We do not apply the transform to the primary plane as this is handled by the dtr/renderer
                     transform: Transform::Normal,
                     alpha: 1.0,
                     format: primary_plane_buffer.format(),
@@ -1905,8 +1852,7 @@ where
         let mut output_elements: Vec<(&'a E, Rectangle<i32, Physical>, usize, bool)> =
             Vec::with_capacity(elements.len());
 
-        let mut element_opaque_regions_workhouse =
-            std::mem::take(&mut self.element_opaque_regions_workhouse);
+        let mut element_opaque_regions_workhouse = std::mem::take(&mut self.element_opaque_regions_workhouse);
         for (index, element) in elements.iter().enumerate() {
             let element_id = element.id();
             let element_geometry = element.geometry(output_scale);
@@ -1928,9 +1874,7 @@ where
             );
             let element_visible_area = element_opaque_regions_workhouse
                 .iter()
-                .fold(0usize, |acc, item| {
-                    acc + (item.size.w * item.size.h) as usize
-                });
+                .fold(0usize, |acc, item| acc + (item.size.w * item.size.h) as usize);
 
             if element_visible_area == 0 {
                 // No need to draw a completely hidden element
@@ -1974,18 +1918,17 @@ where
             // color and remove the element completely. This will make the element directly above
             // this element the last element, enabling direct scan-out on the primary plane for it.
             if element_is_opaque && element_output_geometry.contains_rect(output_geometry) {
-                let element_color =
-                    element
-                        .underlying_storage(renderer)
-                        .and_then(|storage| match storage {
-                            UnderlyingStorage::Wayland(buffer) => {
-                                single_pixel_buffer::get_single_pixel_buffer(buffer)
-                                    .ok()
-                                    .map(|spb| Color32F::from(spb.rgba32f()))
-                            }
-                            UnderlyingStorage::SolidColor(color) => Some(color),
-                            _ => None,
-                        });
+                let element_color = element
+                    .underlying_storage(renderer)
+                    .and_then(|storage| match storage {
+                        UnderlyingStorage::Wayland(buffer) => {
+                            single_pixel_buffer::get_single_pixel_buffer(buffer)
+                                .ok()
+                                .map(|spb| Color32F::from(spb.rgba32f()))
+                        }
+                        UnderlyingStorage::SolidColor(color) => Some(color),
+                        _ => None,
+                    });
 
                 if let Some(color) = element_color {
                     clear_color = color;
@@ -1994,10 +1937,7 @@ where
                         .states
                         .entry(element_id.clone())
                         .and_modify(|state| {
-                            if matches!(
-                                state.presentation_state,
-                                RenderElementPresentationState::Skipped
-                            ) {
+                            if matches!(state.presentation_state, RenderElementPresentationState::Skipped) {
                                 *state = RenderElementState::rendered(element_visible_area);
                             } else {
                                 state.visible_area += element_visible_area;
@@ -2026,12 +1966,7 @@ where
                 break;
             }
 
-            output_elements.push((
-                element,
-                element_geometry,
-                element_visible_area,
-                element_is_opaque,
-            ));
+            output_elements.push((element, element_geometry, element_visible_area, element_is_opaque));
         }
         self.element_opaque_regions_workhouse = element_opaque_regions_workhouse;
 
@@ -2063,9 +1998,7 @@ where
             // an underlay plane we will have a hole punch element
             // on the primary plane, this will disable direct scan-out
             // on the primary plane.
-            let try_assign_primary_plane = if remaining_elements == 1
-                && primary_plane_elements.is_empty()
-            {
+            let try_assign_primary_plane = if remaining_elements == 1 && primary_plane_elements.is_empty() {
                 let crtc_background_matches_clear_color =
                     (clear_color.r() == 0f32 && clear_color.g() == 0f32 && clear_color.b() == 0f32)
                         || clear_color.a() == 0f32;
@@ -2075,8 +2008,7 @@ where
                     .overlay
                     .iter()
                     .filter(|p| {
-                        p.zpos.unwrap_or_default()
-                            < self.surface.plane_info().zpos.unwrap_or_default()
+                        p.zpos.unwrap_or_default() < self.surface.plane_info().zpos.unwrap_or_default()
                     })
                     .any(|p| next_frame_state.overlaps(p.handle, element_geometry));
                 !overlaps_with_underlay
@@ -2106,9 +2038,7 @@ where
                         drm::control::PlaneType::Overlay => {
                             overlay_plane_elements.insert(direct_scan_out_plane.handle, element);
                         }
-                        drm::control::PlaneType::Primary => {
-                            primary_plane_scanout_element = Some(element)
-                        }
+                        drm::control::PlaneType::Primary => primary_plane_scanout_element = Some(element),
                         drm::control::PlaneType::Cursor => cursor_plane_element = Some(element),
                     }
 
@@ -2200,16 +2130,12 @@ where
                 state.config = None;
                 state.skip = false;
                 state.needs_test = false;
-                let element_z_index = state
-                    .element_state
-                    .take()
-                    .map(|s| s.z_index)
-                    .unwrap_or_default();
+                let element_z_index = state.element_state.take().map(|s| s.z_index).unwrap_or_default();
                 removed_overlay_elements.push((element_z_index, element));
                 // Note: This might not be completely correct if the same element is present
                 // multiple times and only gets removed once. But this is pretty unlikely to
-                // happen and will only result in reporting wrong visible area size and scan-out
-                // state for a single frame.
+                // happen and will only result in reporting wrong visible area size and scan-out state
+                // for a single frame.
                 render_element_states.states.remove(element.id());
             }
 
@@ -2254,8 +2180,7 @@ where
                 self.surface.plane(),
             );
             let (mut dmabuf, age) = {
-                let primary_plane_state =
-                    next_frame_state.plane_state(self.surface.plane()).unwrap();
+                let primary_plane_state = next_frame_state.plane_state(self.surface.plane()).unwrap();
                 let config = primary_plane_state.config.as_ref().unwrap();
                 let slot = match &config.buffer.buffer {
                     ScanoutBuffer::Swapchain(slot) => slot,
@@ -2285,36 +2210,31 @@ where
             // commit -> unlikely but possible
             // So we use an Id per plane for as long as we have the same element
             // on that plane.
-            let overlay_plane_elements =
-                overlay_plane_elements.iter().filter_map(|(p, element)| {
-                    let id = self
-                        .overlay_plane_element_ids
-                        .plane_id_for_element_id(p, element.id());
+            let overlay_plane_elements = overlay_plane_elements.iter().filter_map(|(p, element)| {
+                let id = self
+                    .overlay_plane_element_ids
+                    .plane_id_for_element_id(p, element.id());
 
-                    let plane_z_pos = self
-                        .planes
-                        .overlay
-                        .iter()
-                        .find_map(|info| {
-                            if info.handle == *p {
-                                Some(info.zpos.unwrap_or_default())
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or_default();
-                    let is_underlay =
-                        plane_z_pos < self.surface.plane_info().zpos.unwrap_or_default();
-                    if is_underlay {
-                        Some(
-                            HolepunchRenderElement::from_render_element(id, element, output_scale)
-                                .into(),
-                        )
-                    } else {
-                        OverlayPlaneElement::from_render_element(id, *element, output_scale)
-                            .map(DrmRenderElements::from)
-                    }
-                });
+                let plane_z_pos = self
+                    .planes
+                    .overlay
+                    .iter()
+                    .find_map(|info| {
+                        if info.handle == *p {
+                            Some(info.zpos.unwrap_or_default())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_default();
+                let is_underlay = plane_z_pos < self.surface.plane_info().zpos.unwrap_or_default();
+                if is_underlay {
+                    Some(HolepunchRenderElement::from_render_element(id, element, output_scale).into())
+                } else {
+                    OverlayPlaneElement::from_render_element(id, *element, output_scale)
+                        .map(DrmRenderElements::from)
+                }
+            });
             // Then render all remaining elements assigned to the primary plane
             let elements = overlay_plane_elements
                 .chain(
@@ -2324,16 +2244,12 @@ where
                 )
                 .collect::<Vec<_>>();
 
-            let mut framebuffer = renderer.bind(&mut dmabuf).map_err(|err| {
-                RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err))
-            })?;
-            let render_res = self.damage_tracker.render_output(
-                renderer,
-                &mut framebuffer,
-                age,
-                &elements,
-                clear_color,
-            );
+            let mut framebuffer = renderer
+                .bind(&mut dmabuf)
+                .map_err(|err| RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)))?;
+            let render_res =
+                self.damage_tracker
+                    .render_output(renderer, &mut framebuffer, age, &elements, clear_color);
 
             // restore the renderer debug flags
             renderer.set_debug_flags(renderer_debug_flags);
@@ -2375,23 +2291,20 @@ where
                         .map(|state| state.element_state.is_some())
                         .unwrap_or(true);
 
-                    let primary_plane_state = next_frame_state
-                        .plane_state_mut(self.surface.plane())
-                        .unwrap();
+                    let primary_plane_state = next_frame_state.plane_state_mut(self.surface.plane()).unwrap();
                     let config = primary_plane_state.config.as_mut().unwrap();
 
                     if !had_direct_scan_out {
                         if let Some(render_damage) = render_output_result.damage {
                             trace!("rendering damage: {:?}", render_damage);
 
-                            self.primary_plane_damage_bag
-                                .add(render_damage.iter().map(|d| {
-                                    d.to_logical(1).to_buffer(
-                                        1,
-                                        Transform::Normal,
-                                        &output_geometry.size.to_logical(1),
-                                    )
-                                }));
+                            self.primary_plane_damage_bag.add(render_damage.iter().map(|d| {
+                                d.to_logical(1).to_buffer(
+                                    1,
+                                    Transform::Normal,
+                                    &output_geometry.size.to_logical(1),
+                                )
+                            }));
 
                             // Here we need to apply the output_transform to the damage since we
                             // haven't rotated our framebuffer. dst is already in the same
@@ -2420,9 +2333,12 @@ where
                         trace!(
                             "clearing previous direct scan-out on primary plane, damaging complete output"
                         );
-                        self.primary_plane_damage_bag.add([output_geometry
-                            .to_logical(1)
-                            .to_buffer(1, Transform::Normal, &output_geometry.size.to_logical(1))]);
+                        self.primary_plane_damage_bag
+                            .add([output_geometry.to_logical(1).to_buffer(
+                                1,
+                                Transform::Normal,
+                                &output_geometry.size.to_logical(1),
+                            )]);
 
                         config.sync = Some((render_output_result.sync.clone(), None));
                     }
@@ -2443,8 +2359,7 @@ where
 
         let primary_plane_element = if render {
             let (slot, sync) = {
-                let primary_plane_state =
-                    next_frame_state.plane_state(self.surface.plane()).unwrap();
+                let primary_plane_state = next_frame_state.plane_state(self.surface.plane()).unwrap();
                 let config = primary_plane_state.config.as_ref().unwrap();
                 (
                     config.buffer.clone(),
@@ -2492,19 +2407,18 @@ where
             },
             frame: next_frame_state,
         };
-        let frame_reference: RenderFrameResult<'a, A::Buffer, F::Framebuffer, E> =
-            RenderFrameResult {
-                is_empty: next_frame.is_empty(),
-                primary_element: primary_plane_element,
-                overlay_elements: overlay_plane_elements.into_values().collect(),
-                cursor_element: cursor_plane_element,
-                states: render_element_states,
-                primary_plane_element_id: self.primary_plane_element_id.clone(),
-                supports_fencing: self.supports_fencing,
-            };
+        let frame_reference: RenderFrameResult<'a, A::Buffer, F::Framebuffer, E> = RenderFrameResult {
+            is_empty: next_frame.is_empty(),
+            primary_element: primary_plane_element,
+            overlay_elements: overlay_plane_elements.into_values().collect(),
+            cursor_element: cursor_plane_element,
+            states: render_element_states,
+            primary_plane_element_id: self.primary_plane_element_id.clone(),
+            supports_fencing: self.supports_fencing,
+        };
 
-        // We only store the next frame if it actually contains any changes or if a commit is
-        // pending Storing the (empty) frame could keep a reference to wayland buffers which
+        // We only store the next frame if it actually contains any changes or if a commit is pending
+        // Storing the (empty) frame could keep a reference to wayland buffers which
         // could otherwise be potentially released on `frame_submitted`
         if !next_frame.is_empty() {
             self.next_frame = Some(next_frame);
@@ -2522,37 +2436,30 @@ where
     /// retrace duration.
     ///
     /// *Note*: It is your responsibility to synchronize rendering if the [`RenderFrameResult`]
-    /// returned by the previous [`render_frame`](DrmCompositor::render_frame) call returns `true`
-    /// on [`RenderFrameResult::needs_sync`].
+    /// returned by the previous [`render_frame`](DrmCompositor::render_frame) call returns `true` on [`RenderFrameResult::needs_sync`].
     ///
     /// *Note*: This function needs to be followed up with [`DrmCompositor::frame_submitted`]
     /// when a vblank event is received, that denotes successful scan-out of the frame.
     /// Otherwise the underlying swapchain will eventually run out of buffers.
     ///
-    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with
-    /// [`DrmCompositor::frame_submitted`]
+    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with [`DrmCompositor::frame_submitted`]
     #[profiling::function]
     pub fn queue_frame(&mut self, user_data: U) -> FrameResult<(), A, F> {
         if !self.surface.is_active() {
             return Err(FrameErrorType::<A, F>::DrmError(DrmError::DeviceInactive));
         }
 
-        let prepared_frame = self
-            .next_frame
-            .take()
-            .ok_or(FrameErrorType::<A, F>::EmptyFrame)?;
+        let prepared_frame = self.next_frame.take().ok_or(FrameErrorType::<A, F>::EmptyFrame)?;
         if prepared_frame.is_empty() {
             return Err(FrameErrorType::<A, F>::EmptyFrame);
         }
 
         if let Some(plane_state) = prepared_frame.frame.plane_state(self.surface.plane()) {
             if !plane_state.skip {
-                let slot = plane_state
-                    .buffer()
-                    .and_then(|config| match &config.buffer {
-                        ScanoutBuffer::Swapchain(slot) => Some(slot),
-                        _ => None,
-                    });
+                let slot = plane_state.buffer().and_then(|config| match &config.buffer {
+                    ScanoutBuffer::Swapchain(slot) => Some(slot),
+                    _ => None,
+                });
 
                 if let Some(slot) = slot {
                     self.swapchain.submitted(slot);
@@ -2579,8 +2486,7 @@ where
     /// retrace duration.
     ///
     /// *Note*: It is your responsibility to synchronize rendering if the [`RenderFrameResult`]
-    /// returned by the previous [`render_frame`](DrmCompositor::render_frame) call returns `true`
-    /// on [`RenderFrameResult::needs_sync`].
+    /// returned by the previous [`render_frame`](DrmCompositor::render_frame) call returns `true` on [`RenderFrameResult::needs_sync`].
     ///
     /// *Note*: This function should not be followed up with [`DrmCompositor::frame_submitted`]
     /// and will not generate a vblank event on the underlying device.
@@ -2589,22 +2495,17 @@ where
             return Err(FrameErrorType::<A, F>::DrmError(DrmError::DeviceInactive));
         }
 
-        let mut prepared_frame = self
-            .next_frame
-            .take()
-            .ok_or(FrameErrorType::<A, F>::EmptyFrame)?;
+        let mut prepared_frame = self.next_frame.take().ok_or(FrameErrorType::<A, F>::EmptyFrame)?;
         if prepared_frame.is_empty() {
             return Err(FrameErrorType::<A, F>::EmptyFrame);
         }
 
         if let Some(plane_state) = prepared_frame.frame.plane_state(self.surface.plane()) {
             if !plane_state.skip {
-                let slot = plane_state
-                    .buffer()
-                    .and_then(|config| match &config.buffer {
-                        ScanoutBuffer::Swapchain(slot) => Some(slot),
-                        _ => None,
-                    });
+                let slot = plane_state.buffer().and_then(|config| match &config.buffer {
+                    ScanoutBuffer::Swapchain(slot) => Some(slot),
+                    _ => None,
+                });
 
                 if let Some(slot) = slot {
                     self.swapchain.submitted(slot);
@@ -2627,13 +2528,11 @@ where
         res
     }
 
-    /// Re-evaluates the current state of the crtc and forces calls to
-    /// [`render_frame`](DrmCompositor::render_frame) to return `false` for
-    /// [`RenderFrameResult::is_empty`] until a frame is queued with
-    /// [`queue_frame`](DrmCompositor::queue_frame).
+    /// Re-evaluates the current state of the crtc and forces calls to [`render_frame`](DrmCompositor::render_frame)
+    /// to return `false` for [`RenderFrameResult::is_empty`] until a frame is queued with [`queue_frame`](DrmCompositor::queue_frame).
     ///
-    /// It is recommended to call this function after this used
-    /// [`Session`](crate::backend::session::Session) gets re-activated / VT switched to.
+    /// It is recommended to call this function after this used [`Session`](crate::backend::session::Session)
+    /// gets re-activated / VT switched to.
     ///
     /// Usually you do not need to call this in other circumstances, but if
     /// the state of the crtc is modified elsewhere, you may call this function
@@ -2653,19 +2552,13 @@ where
 
         let allow_partial_update = prepared_frame.kind == PreparedFrameKind::Partial;
         let flip = if self.surface.commit_pending() {
-            prepared_frame.frame.commit(
-                &self.surface,
-                self.supports_fencing,
-                allow_partial_update,
-                true,
-            )
+            prepared_frame
+                .frame
+                .commit(&self.surface, self.supports_fencing, allow_partial_update, true)
         } else {
-            prepared_frame.frame.page_flip(
-                &self.surface,
-                self.supports_fencing,
-                allow_partial_update,
-                true,
-            )
+            prepared_frame
+                .frame
+                .page_flip(&self.surface, self.supports_fencing, allow_partial_update, true)
         };
 
         let res = self.handle_flip(&prepared_frame, flip);
@@ -2724,17 +2617,12 @@ where
 
     /// Marks the current frame as submitted.
     ///
-    /// *Note*: Needs to be called, after the vblank event of the matching
-    /// [`DrmDevice`](super::DrmDevice) was received after calling
-    /// [`DrmCompositor::queue_frame`] on this surface. Otherwise the underlying swapchain will
-    /// run out of buffers eventually.
+    /// *Note*: Needs to be called, after the vblank event of the matching [`DrmDevice`](super::DrmDevice)
+    /// was received after calling [`DrmCompositor::queue_frame`] on this surface.
+    /// Otherwise the underlying swapchain will run out of buffers eventually.
     #[profiling::function]
     pub fn frame_submitted(&mut self) -> FrameResult<Option<U>, A, F> {
-        if let Some(PendingFrame {
-            mut frame,
-            user_data,
-        }) = self.pending_frame.take()
-        {
+        if let Some(PendingFrame { mut frame, user_data }) = self.pending_frame.take() {
             std::mem::swap(&mut frame, &mut self.current_frame);
             if self.queued_frame.is_some() {
                 self.submit()?;
@@ -2783,10 +2671,9 @@ where
     /// to be used after the next commit.
     ///
     /// **Warning**: You need to make sure, that the connector is not used with another surface
-    /// or was properly removed via `remove_connector` + `commit` before adding it to another
-    /// surface. Behavior if failing to do so is undefined, but might result in rendering errors
-    /// or the connector getting removed from the other surface without updating it's internal
-    /// state.
+    /// or was properly removed via `remove_connector` + `commit` before adding it to another surface.
+    /// Behavior if failing to do so is undefined, but might result in rendering errors or the connector
+    /// getting removed from the other surface without updating it's internal state.
     ///
     /// Fails if the `connector` is not compatible with the underlying [`crtc`]
     /// (e.g. no suitable [`encoder`](drm::control::encoder) may be found)
@@ -2847,13 +2734,10 @@ where
     ///
     /// See [`DrmSurface::vrr_supported`] for more details.
     pub fn vrr_supported(&self, conn: connector::Handle) -> FrameResult<VrrSupport, A, F> {
-        self.surface
-            .vrr_supported(conn)
-            .map_err(FrameError::DrmError)
+        self.surface.vrr_supported(conn).map_err(FrameError::DrmError)
     }
 
-    /// Returns if Variable Refresh Rate is currently enabled for frames composed by this
-    /// [`DrmCompositor`].
+    /// Returns if Variable Refresh Rate is currently enabled for frames composed by this [`DrmCompositor`].
     pub fn vrr_enabled(&self) -> bool {
         self.surface.vrr_enabled()
     }
@@ -2870,10 +2754,7 @@ where
     /// Returns the colorspaces supported by the given connector's `Colorspace` property.
     ///
     /// See [`DrmSurface::supported_colorspaces`] for more details.
-    pub fn supported_colorspaces(
-        &self,
-        conn: connector::Handle,
-    ) -> FrameResult<Vec<Colorspace>, A, F> {
+    pub fn supported_colorspaces(&self, conn: connector::Handle) -> FrameResult<Vec<Colorspace>, A, F> {
         self.surface
             .supported_colorspaces(conn)
             .map_err(FrameError::DrmError)
@@ -2891,13 +2772,8 @@ where
     /// Returns the valid range of the given connector's `max bpc` property, if any.
     ///
     /// See [`DrmSurface::max_bpc_range`] for more details.
-    pub fn max_bpc_range(
-        &self,
-        conn: connector::Handle,
-    ) -> FrameResult<Option<RangeInclusive<u32>>, A, F> {
-        self.surface
-            .max_bpc_range(conn)
-            .map_err(FrameError::DrmError)
+    pub fn max_bpc_range(&self, conn: connector::Handle) -> FrameResult<Option<RangeInclusive<u32>>, A, F> {
+        self.surface.max_bpc_range(conn).map_err(FrameError::DrmError)
     }
 
     /// Returns the [`ConnectorColorState`] to be used after the next commit.
@@ -2919,9 +2795,7 @@ where
     ///
     /// See [`DrmSurface::use_color_state`] for more details.
     pub fn use_color_state(&mut self, state: ConnectorColorState) -> FrameResult<(), A, F> {
-        self.surface
-            .use_color_state(state)
-            .map_err(FrameError::DrmError)
+        self.surface.use_color_state(state).map_err(FrameError::DrmError)
     }
 
     /// Set the [`DebugFlags`] to use
@@ -3000,10 +2874,7 @@ where
         element_zindex: usize,
         element_geometry: Rectangle<i32, Physical>,
         element_is_opaque: bool,
-        element_states: &mut IndexMap<
-            Id,
-            ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>,
-        >,
+        element_states: &mut IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
         primary_plane_elements: &[&'a E],
         scale: Scale<f64>,
         frame_state: &mut CompositorFrameState<A, F>,
@@ -3066,11 +2937,7 @@ where
             output_geometry,
             frame_flags,
         ) {
-            trace!(
-                "assigned element {:?} to cursor {:?}",
-                element.id(),
-                plane.handle
-            );
+            trace!("assigned element {:?} to cursor {:?}", element.id(), plane.handle);
             return Ok(plane);
         }
 
@@ -3111,10 +2978,7 @@ where
         element: &'a E,
         element_zindex: usize,
         element_geometry: Rectangle<i32, Physical>,
-        element_states: &mut IndexMap<
-            Id,
-            ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>,
-        >,
+        element_states: &mut IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
         scale: Scale<f64>,
         frame_state: &mut CompositorFrameState<A, F>,
         output_transform: Transform,
@@ -3125,9 +2989,9 @@ where
         R: Renderer,
         E: RenderElement<R>,
     {
-        if !frame_flags.intersects(
-            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY,
-        ) {
+        if !frame_flags
+            .intersects(FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY)
+        {
             return Err(None);
         }
 
@@ -3247,10 +3111,7 @@ where
         // if the element is greater than the cursor size we can not
         // use the cursor plane to scan out the element
         if element_size.w > self.cursor_size.w || element_size.h > self.cursor_size.h {
-            trace!(
-                "element {:?} too big for cursor plane(s), skipping",
-                element.id(),
-            );
+            trace!("element {:?} too big for cursor plane(s), skipping", element.id(),);
             return None;
         }
 
@@ -3379,10 +3240,7 @@ where
 
         // ok, nothing changed, try to keep the previous state
         if !render && !reposition {
-            let mut plane_state = previous_state
-                .plane_state(plane_info.handle)
-                .unwrap()
-                .clone();
+            let mut plane_state = previous_state.plane_state(plane_info.handle).unwrap().clone();
             plane_state.skip = true;
             // Note: we know that we had a cursor plane in the
             // previous frame and that nothing changed. In this
@@ -3395,10 +3253,7 @@ where
         // we no not have to re-render but update the planes location
         if !render && reposition {
             trace!("repositioning cursor plane");
-            let mut plane_state = previous_state
-                .plane_state(plane_info.handle)
-                .unwrap()
-                .clone();
+            let mut plane_state = previous_state.plane_state(plane_info.handle).unwrap().clone();
             plane_state.skip = false;
             // Note: we know that we had a cursor plane in the
             // previous frame, so we assume a simple location change
@@ -3454,9 +3309,7 @@ where
             }
         };
 
-        let cursor_buffer_size = cursor_plane_size
-            .to_logical(1)
-            .to_buffer(1, Transform::Normal);
+        let cursor_buffer_size = cursor_plane_size.to_logical(1).to_buffer(1, Transform::Normal);
 
         #[cfg(not(feature = "renderer_pixman"))]
         if !copy_element_to_cursor_bo(
@@ -3467,9 +3320,7 @@ where
             output_transform,
             &mut cursor_buffer,
         ) {
-            tracing::trace!(
-                "failed to copy element to cursor bo, skipping element on cursor plane"
-            );
+            tracing::trace!("failed to copy element to cursor bo, skipping element on cursor plane");
             return None;
         }
 
@@ -3483,9 +3334,7 @@ where
             &mut cursor_buffer,
         ) {
             profiling::scope!("render cursor plane");
-            tracing::trace!(
-                "cursor fast-path copy failed, falling back to rendering using offscreen buffer"
-            );
+            tracing::trace!("cursor fast-path copy failed, falling back to rendering using offscreen buffer");
 
             let Some(storage) = element.underlying_storage(renderer) else {
                 trace!("Can't obtain cursor's underlying storage");
@@ -3536,8 +3385,7 @@ where
                     cursor_buffer_size.w as u32,
                     cursor_buffer_size.h as u32,
                     |mbo| {
-                        let plane_pixman_format =
-                            pixman::FormatCode::try_from(DrmFourcc::Argb8888).unwrap();
+                        let plane_pixman_format = pixman::FormatCode::try_from(DrmFourcc::Argb8888).unwrap();
                         let mut cursor_dst = unsafe {
                             pixman::Image::from_raw_mut(
                                 plane_pixman_format,
@@ -3550,15 +3398,9 @@ where
                         }
                         .map_err(|_| PixmanError::ImportFailed)?;
                         let mut framebuffer = pixman_renderer.bind(&mut cursor_dst)?;
-                        let mut frame = pixman_renderer.render(
-                            &mut framebuffer,
-                            cursor_plane_size,
-                            output_transform,
-                        )?;
-                        frame.clear(
-                            Color32F::TRANSPARENT,
-                            &[Rectangle::from_size(cursor_plane_size)],
-                        )?;
+                        let mut frame =
+                            pixman_renderer.render(&mut framebuffer, cursor_plane_size, output_transform)?;
+                        frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(cursor_plane_size)])?;
                         let src = element.src();
                         let dst = Rectangle::from_size(element_geometry.size);
                         frame.render_texture_from_to(
@@ -3672,10 +3514,7 @@ where
         element: &E,
         element_zindex: usize,
         element_geometry: Rectangle<i32, Physical>,
-        element_states: &'a mut IndexMap<
-            Id,
-            ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>,
-        >,
+        element_states: &'a mut IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
         frame_state: &mut CompositorFrameState<A, F>,
         output_transform: Transform,
         output_geometry: Rectangle<i32, Physical>,
@@ -3702,10 +3541,7 @@ where
         let export_buffer = ExportBuffer::from_underlying_storage(&underlying_storage)
             .ok_or(ExportBufferError::Unsupported)?;
 
-        if !self
-            .framebuffer_exporter
-            .can_add_framebuffer(&export_buffer)
-        {
+        if !self.framebuffer_exporter.can_add_framebuffer(&export_buffer) {
             return Err(ExportBufferError::Unsupported);
         }
 
@@ -3717,8 +3553,7 @@ where
                 .previous_element_states
                 .get_mut(element_id)
                 // Note: We can mem::take the old fb_cache here here as we guarantee that
-                // the element state will always overwrite the current state at the end of
-                // render_frame
+                // the element state will always overwrite the current state at the end of render_frame
                 .map(|state| std::mem::take(&mut state.fb_cache))
                 .unwrap_or_default();
             element_states.insert(
@@ -3736,11 +3571,9 @@ where
             .map(|state| &mut state.fb_cache)
             .unwrap();
 
-        let element_cache_key = ElementFramebufferCacheKey::from_underlying_storage(
-            &underlying_storage,
-            allow_opaque_fallback,
-        )
-        .ok_or(ExportBufferError::Unsupported)?;
+        let element_cache_key =
+            ElementFramebufferCacheKey::from_underlying_storage(&underlying_storage, allow_opaque_fallback)
+                .ok_or(ExportBufferError::Unsupported)?;
         let cached_fb = element_fb_cache.get(&element_cache_key);
 
         if cached_fb.is_none() {
@@ -3751,11 +3584,7 @@ where
 
             let fb = self
                 .framebuffer_exporter
-                .add_framebuffer(
-                    self.surface.device_fd(),
-                    export_buffer,
-                    allow_opaque_fallback,
-                )
+                .add_framebuffer(self.surface.device_fd(), export_buffer, allow_opaque_fallback)
                 .map_err(|err| {
                     trace!("failed to add framebuffer: {:?}", err);
                     ExportBufferError::ExportFailed
@@ -3780,15 +3609,14 @@ where
             );
         }
 
-        let fb: &CachedDrmFramebuffer<
-            <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer,
-        > = element_fb_cache.get(&element_cache_key).unwrap()?;
+        let fb: &CachedDrmFramebuffer<<F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer> =
+            element_fb_cache.get(&element_cache_key).unwrap()?;
 
         let src = element.src();
         let dst = output_transform.transform_rect_in(element_geometry, &output_geometry.size);
-        // the output transform we are passed is already inverted to represent CW rotation (this is
-        // done to match what the renderer is doing), but drm and the elements actually
-        // use/expect CCW rotation. to solve this we just invert the transform again here.
+        // the output transform we are passed is already inverted to represent CW rotation (this is done to match what the
+        // renderer is doing), but drm and the elements actually use/expect CCW rotation. to solve this we just invert
+        // the transform again here.
         let transform = apply_output_transform(
             apply_underlying_storage_transform(element.transform(), &underlying_storage),
             output_transform.invert(),
@@ -3882,23 +3710,19 @@ where
                         };
 
                         let overlay_plane_changed =
-                            self.planes
-                                .overlay
-                                .iter()
-                                .enumerate()
-                                .any(|(index, plane)| {
-                                    // we only want to test planes that are currently in use
-                                    if current_plane_snapshot.overlay_bitmask & (1 << index) == 0 {
-                                        return false;
-                                    }
+                            self.planes.overlay.iter().enumerate().any(|(index, plane)| {
+                                // we only want to test planes that are currently in use
+                                if current_plane_snapshot.overlay_bitmask & (1 << index) == 0 {
+                                    return false;
+                                }
 
-                                    frame_state.plane_properties(plane.handle)
-                                        != previous_frame_state.plane_properties(plane.handle)
-                                });
+                                frame_state.plane_properties(plane.handle)
+                                    != previous_frame_state.plane_properties(plane.handle)
+                            });
 
                         if !(primary_plane_changed || overlay_plane_changed) {
-                            // we now know that nothing changed and we can assume any previously
-                            // failed test will again fail
+                            // we now know that nothing changed and we can assume any previously failed
+                            // test will again fail
                             let instance_state = element_state
                                 .instances
                                 .iter_mut()
@@ -3944,10 +3768,7 @@ where
         element_zindex: usize,
         element_geometry: Rectangle<i32, Physical>,
         element_is_opaque: bool,
-        element_states: &mut IndexMap<
-            Id,
-            ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>,
-        >,
+        element_states: &mut IndexMap<Id, ElementState<<F as ExportFramebuffer<A::Buffer>>::Framebuffer>>,
         primary_plane_elements: &[&'a E],
         scale: Scale<f64>,
         frame_state: &mut CompositorFrameState<A, F>,
@@ -4034,9 +3855,7 @@ where
                         && state
                             .config
                             .as_ref()
-                            .map(|config| {
-                                config.properties.is_compatible(&element_config.properties)
-                            })
+                            .map(|config| config.properties.is_compatible(&element_config.properties))
                             .unwrap_or(false)
                 })
                 .unwrap_or(false)
@@ -4171,10 +3990,7 @@ where
         let plane_claim = match self.surface.claim_plane(plane.handle) {
             Some(claim) => claim,
             None => {
-                trace!(
-                    "failed to claim {:?} for element {:?}",
-                    plane.handle, element_id
-                );
+                trace!("failed to claim {:?} for element {:?}", plane.handle, element_id);
                 return Err(None);
             }
         };
@@ -4182,11 +3998,7 @@ where
         // Try to assign the element to a plane
         trace!(
             "testing direct scan-out for element {:?} on {:?} with zpos {:?}: fb: {:?}, element_geometry: {:?}",
-            element_id,
-            plane.handle,
-            plane.zpos,
-            &element_config.buffer.fb,
-            element_config.geometry
+            element_id, plane.handle, plane.zpos, &element_config.buffer.fb, element_config.geometry
         );
 
         if !plane.formats.contains(&element_config.properties.format) {
@@ -4471,32 +4283,31 @@ where
     let bo_stride = bo.stride() as usize;
     let bo_len = bo_stride * bo.height() as usize;
 
-    let mut copy_to_bo =
-        |src: &[u8], src_stride: usize, src_bpp: usize, src_width: i32, src_height: i32| {
-            if src_stride == bo_stride && src.len() <= bo_len {
-                bo.write(src).is_ok()
-            } else {
-                let res = bo.map_mut(0, 0, cursor_size.w as u32, cursor_size.h as u32, |mbo| {
-                    let dst = mbo.buffer_mut();
-                    let row_len = src_width as usize * (src_bpp / 8);
-                    for row in 0..src_height {
-                        let src_row_start = row as usize * src_stride;
-                        let src_row_end = src_row_start + row_len;
-                        let Some(src_row) = src.get(src_row_start..src_row_end) else {
-                            return false;
-                        };
-                        let dst_row_start = row as usize * bo_stride;
-                        let dst_row_end = dst_row_start + row_len;
-                        let Some(dst_row) = dst.get_mut(dst_row_start..dst_row_end) else {
-                            return false;
-                        };
-                        dst_row.copy_from_slice(src_row);
-                    }
-                    true
-                });
-                res.unwrap_or(false)
-            }
-        };
+    let mut copy_to_bo = |src: &[u8], src_stride: usize, src_bpp: usize, src_width: i32, src_height: i32| {
+        if src_stride == bo_stride && src.len() <= bo_len {
+            bo.write(src).is_ok()
+        } else {
+            let res = bo.map_mut(0, 0, cursor_size.w as u32, cursor_size.h as u32, |mbo| {
+                let dst = mbo.buffer_mut();
+                let row_len = src_width as usize * (src_bpp / 8);
+                for row in 0..src_height {
+                    let src_row_start = row as usize * src_stride;
+                    let src_row_end = src_row_start + row_len;
+                    let Some(src_row) = src.get(src_row_start..src_row_end) else {
+                        return false;
+                    };
+                    let dst_row_start = row as usize * bo_stride;
+                    let dst_row_end = dst_row_start + row_len;
+                    let Some(dst_row) = dst.get_mut(dst_row_start..dst_row_end) else {
+                        return false;
+                    };
+                    dst_row.copy_from_slice(src_row);
+                }
+                true
+            });
+            res.unwrap_or(false)
+        }
+    };
 
     match underlying_storage {
         UnderlyingStorage::Wayland(buffer) => {
@@ -4520,9 +4331,7 @@ where
                 };
 
                 copy_to_bo(
-                    unsafe {
-                        std::slice::from_raw_parts(ptr.offset(data.offset as isize), expected_len)
-                    },
+                    unsafe { std::slice::from_raw_parts(ptr.offset(data.offset as isize), expected_len) },
                     data.stride as usize,
                     bpp,
                     data.width,
@@ -4558,9 +4367,7 @@ impl<B: Framebuffer> PartialEq for CachedDrmFramebuffer<B> {
 
 impl<B: Framebuffer + std::fmt::Debug> std::fmt::Debug for CachedDrmFramebuffer<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("CachedDrmFramebuffer")
-            .field(&self.0)
-            .finish()
+        f.debug_tuple("CachedDrmFramebuffer").field(&self.0).finish()
     }
 }
 
@@ -4708,12 +4515,6 @@ fn drm_compositor_is_send() {
         let _ = PhantomData::<T>;
     }
 
-    is_send::<
-        DrmCompositor<
-            GbmAllocator<DrmDeviceFd>,
-            GbmFramebufferExporter<DrmDeviceFd>,
-            (),
-            DrmDeviceFd,
-        >,
-    >();
+    is_send::<DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>>(
+    );
 }

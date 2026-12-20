@@ -7,13 +7,14 @@ use wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_source_v1
 use wayland_server::DisplayHandle;
 use wayland_server::backend::ClientId;
 
-use super::DataControlHandler;
 use crate::input::Seat;
 use crate::wayland::Dispatch2;
 use crate::wayland::selection::SelectionTarget;
 use crate::wayland::selection::offer::OfferReplySource;
 use crate::wayland::selection::seat_data::SeatData;
 use crate::wayland::selection::source::SelectionSourceProvider;
+
+use super::DataControlHandler;
 
 #[doc(hidden)]
 #[derive(Debug)]
@@ -88,16 +89,18 @@ where
             };
 
             match selection {
-                Some(OfferReplySource::Client(SelectionSourceProvider::WlrDataControl(
-                    set_source,
-                ))) if set_source == source => match target {
-                    SelectionTarget::Primary => {
-                        seat_data.set_primary_selection::<D>(&self.display_handle, None)
+                Some(OfferReplySource::Client(SelectionSourceProvider::WlrDataControl(set_source)))
+                    if set_source == source =>
+                {
+                    match target {
+                        SelectionTarget::Primary => {
+                            seat_data.set_primary_selection::<D>(&self.display_handle, None)
+                        }
+                        SelectionTarget::Clipboard => {
+                            seat_data.set_clipboard_selection::<D>(&self.display_handle, None)
+                        }
                     }
-                    SelectionTarget::Clipboard => {
-                        seat_data.set_clipboard_selection::<D>(&self.display_handle, None)
-                    }
-                },
+                }
                 _ => (),
             };
         }

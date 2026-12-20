@@ -1,19 +1,19 @@
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
 use tracing::{trace, warn, warn_span};
-use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_manager_v1::{
-    self, ZxdgOutputManagerV1,
+use wayland_protocols::xdg::xdg_output::zv1::server::{
+    zxdg_output_manager_v1::{self, ZxdgOutputManagerV1},
+    zxdg_output_v1::{self, ZxdgOutputV1},
 };
-use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::{self, ZxdgOutputV1};
-use wayland_server::protocol::wl_output::{self, Mode as WMode, WlOutput};
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, New, Resource,
+    protocol::wl_output::{self, Mode as WMode, WlOutput},
+};
 
-use super::xdg::XdgOutput;
-use super::{Output, OutputHandler, OutputUserData, WlOutputData};
-use crate::wayland::compositor::CompositorHandler;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor::CompositorHandler};
+
+use super::{Output, OutputHandler, OutputUserData, WlOutputData, xdg::XdgOutput};
 
 /*
  * Wl Output
@@ -116,12 +116,7 @@ impl<D> Dispatch2<WlOutput, D> for OutputUserData {
     ) {
     }
 
-    fn destroyed(
-        &self,
-        _state: &mut D,
-        _client_id: wayland_server::backend::ClientId,
-        output: &WlOutput,
-    ) {
+    fn destroyed(&self, _state: &mut D, _client_id: wayland_server::backend::ClientId, output: &WlOutput) {
         if let Some(o) = self.output.upgrade() {
             o.inner
                 .0

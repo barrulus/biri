@@ -1,9 +1,15 @@
-use std::cell::Cell;
-use std::num::NonZeroUsize;
-use std::os::unix::io::{AsFd, BorrowedFd, OwnedFd};
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{LazyLock, OnceLock, RwLock};
-use std::{mem, ptr, thread};
+use std::{
+    cell::Cell,
+    mem,
+    num::NonZeroUsize,
+    os::unix::io::{AsFd, BorrowedFd, OwnedFd},
+    ptr,
+    sync::{
+        LazyLock, OnceLock, RwLock,
+        mpsc::{Sender, channel},
+    },
+    thread,
+};
 
 use rustix::mm;
 use tracing::{debug, instrument, trace};
@@ -50,8 +56,7 @@ struct InnerPool {
 
 // SAFETY: The memmap is owned by the pool and content is only accessible via a reference.
 unsafe impl Send for InnerPool {}
-// SAFETY: The memmap is guarded by a RwLock, meaning no writers may mutate the memmap when it is
-// being read.
+// SAFETY: The memmap is guarded by a RwLock, meaning no writers may mutate the memmap when it is being read.
 unsafe impl Sync for InnerPool {}
 
 pub enum ResizeError {
@@ -290,9 +295,8 @@ unsafe fn place_sigbus_handler() {
     let _ = OLD_SIGBUS_HANDLER.get_or_init(|| {
         // create our sigbus handler
         unsafe {
-            // We use `mem::zeroed()` because regular struct init as well as struct update syntax
-            // require all fields to be public and libc does not guarantee that for all
-            // targets
+            // We use `mem::zeroed()` because regular struct init as well as struct update syntax require all fields to be public
+            // and libc does not guarantee that for all targets
             let mut action: libc::sigaction = mem::zeroed();
             action.sa_sigaction = sigbus_handler as *const () as _;
             action.sa_flags = libc::SA_SIGINFO | libc::SA_NODEFER;
@@ -311,20 +315,12 @@ unsafe fn place_sigbus_handler() {
 unsafe fn reraise_sigbus() {
     // reset the old sigaction
     unsafe {
-        libc::sigaction(
-            libc::SIGBUS,
-            OLD_SIGBUS_HANDLER.get().unwrap(),
-            ptr::null_mut(),
-        );
+        libc::sigaction(libc::SIGBUS, OLD_SIGBUS_HANDLER.get().unwrap(), ptr::null_mut());
         libc::raise(libc::SIGBUS);
     }
 }
 
-extern "C" fn sigbus_handler(
-    _signum: libc::c_int,
-    info: *mut libc::siginfo_t,
-    _context: *mut libc::c_void,
-) {
+extern "C" fn sigbus_handler(_signum: libc::c_int, info: *mut libc::siginfo_t, _context: *mut libc::c_void) {
     let faulty_ptr = unsafe { siginfo_si_addr(info) } as *mut u8;
     SIGBUS_GUARD.with(|guard| {
         let (memmap, _) = guard.get();

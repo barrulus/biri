@@ -1,13 +1,14 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 use tracing::instrument;
 use wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::backend::renderer::utils::RendererSurfaceStateUserData;
-use crate::output::{Output, WeakOutput};
-use crate::utils::{Logical, Point, Rectangle};
-use crate::wayland::compositor::{TraversalAction, with_surface_tree_downward};
+use crate::{
+    backend::renderer::utils::RendererSurfaceStateUserData,
+    output::{Output, WeakOutput},
+    utils::{Logical, Point, Rectangle},
+    wayland::compositor::{TraversalAction, with_surface_tree_downward},
+};
 
 mod layer;
 mod window;
@@ -20,11 +21,7 @@ mod x11;
 /// computed overlap.
 #[instrument(level = "trace", skip(output), fields(output = output.name()))]
 #[profiling::function]
-pub fn output_update(
-    output: &Output,
-    output_overlap: Option<Rectangle<i32, Logical>>,
-    surface: &WlSurface,
-) {
+pub fn output_update(output: &Output, output_overlap: Option<Rectangle<i32, Logical>>, surface: &WlSurface) {
     with_surface_tree_downward(
         surface,
         (Point::from((0, 0)), false),

@@ -43,8 +43,7 @@ impl<U: Clone + Send + Sync + 'static> SeatData<U> {
     /// Change focus for the clipboard selection to `new_focus` client. Providing `None` will
     /// remove the focus.
     ///
-    /// If the focus is different from the existing focus, the current selection will be offered to
-    /// the client.
+    /// If the focus is different from the existing focus, the current selection will be offered to the client.
     pub fn set_clipboard_focus<D>(&mut self, dh: &DisplayHandle, new_focus: Option<Client>)
     where
         D: SelectionHandler<SelectionUserData = U> + 'static,
@@ -77,8 +76,7 @@ impl<U: Clone + Send + Sync + 'static> SeatData<U> {
     /// Change focus for the primary selection to `new_focus` client. Providing `None` will
     /// remove the focus.
     ///
-    /// If the focus is different from the existing focus, the current selection will be offered to
-    /// the client.
+    /// If the focus is different from the existing focus, the current selection will be offered to the client.
     pub fn set_primary_focus<D>(&mut self, dh: &DisplayHandle, new_focus: Option<Client>)
     where
         D: SelectionHandler<SelectionUserData = U> + 'static,
@@ -91,11 +89,8 @@ impl<U: Clone + Send + Sync + 'static> SeatData<U> {
 
     /// Set the primary selection to the `new_selection`, providing `None` will clear the
     /// selection.
-    pub fn set_primary_selection<D>(
-        &mut self,
-        dh: &DisplayHandle,
-        new_selection: Option<OfferReplySource<U>>,
-    ) where
+    pub fn set_primary_selection<D>(&mut self, dh: &DisplayHandle, new_selection: Option<OfferReplySource<U>>)
+    where
         D: SelectionHandler<SelectionUserData = U> + 'static,
     {
         if let Some(OfferReplySource::Client(source)) = self.primary_selection.as_ref() {
@@ -137,10 +132,7 @@ impl<U: Clone + Send + Sync + 'static> SeatData<U> {
         D: SelectionHandler<SelectionUserData = U> + 'static,
     {
         let (client, selection) = match ty {
-            SelectionTarget::Primary => (
-                self.primary_selection_focus.as_ref(),
-                &mut self.primary_selection,
-            ),
+            SelectionTarget::Primary => (self.primary_selection_focus.as_ref(), &mut self.primary_selection),
             SelectionTarget::Clipboard => (
                 self.clipboard_selection_focus.as_ref(),
                 &mut self.clipboard_selection,

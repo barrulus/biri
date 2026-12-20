@@ -2,12 +2,10 @@
 
 use std::ffi::{CStr, CString};
 
-use ash::prelude::VkResult;
-use ash::{ext, khr, vk};
+use ash::{ext, khr, prelude::VkResult, vk};
 use tracing::info_span;
 
-use super::version::Version;
-use super::{DriverInfo, PhdInfo, UnsupportedProperty};
+use super::{DriverInfo, PhdInfo, UnsupportedProperty, version::Version};
 
 impl super::PhysicalDevice {
     /// # Safety:
@@ -28,11 +26,10 @@ impl super::PhysicalDevice {
             })
             .collect::<Vec<_>>();
 
-        if let Some(info) = unsafe {
-            PhdInfo::from_phd(instance.handle(), instance.api_version(), phd, &extensions)
-        } {
-            let span =
-                info_span!(parent: &instance.0.span, "backend_vulkan_device", name = info.name);
+        if let Some(info) =
+            unsafe { PhdInfo::from_phd(instance.handle(), instance.api_version(), phd, &extensions) }
+        {
+            let span = info_span!(parent: &instance.0.span, "backend_vulkan_device", name = info.name);
             Ok(Some(Self {
                 phd,
                 info,
@@ -67,10 +64,9 @@ impl super::PhdInfo {
 
         let properties = unsafe { instance.get_physical_device_properties(phd) };
 
-        // Pick the lower of the instance version and device version to get the actual version of
-        // Vulkan that can be used with the device.
-        let api_version =
-            Version::from_raw(u32::min(properties.api_version, instance_version.to_raw()));
+        // Pick the lower of the instance version and device version to get the actual version of Vulkan that
+        // can be used with the device.
+        let api_version = Version::from_raw(u32::min(properties.api_version, instance_version.to_raw()));
 
         if api_version < Version::VERSION_1_1 {
             // Device does not support Vulkan 1.1, so ignore it.
@@ -104,8 +100,7 @@ impl super::PhdInfo {
             .iter()
             .any(|name| name.as_c_str() == ext::physical_device_drm::NAME)
         {
-            // SAFETY: The caller has guaranteed the physical device supports
-            // VK_EXT_physical_device_drm
+            // SAFETY: The caller has guaranteed the physical device supports VK_EXT_physical_device_drm
             let next = info
                 .properties_drm
                 .insert(vk::PhysicalDeviceDrmPropertiesEXT::default());
@@ -129,9 +124,7 @@ impl super::PhdInfo {
 
         info.properties = properties.properties;
         // Initialize the driver info
-        info.driver = info
-            .properties_driver
-            .map(DriverInfo::from_driver_properties);
+        info.driver = info.properties_driver.map(DriverInfo::from_driver_properties);
 
         Some(info)
     }

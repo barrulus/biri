@@ -1,12 +1,11 @@
 //! `udev` related functionality for automated device scanning
 //!
-//! This module mainly provides the [`UdevBackend`], which monitors available DRM devices and acts
-//! as an event source to be inserted in [`calloop`], generating events whenever these devices
-//! change.
+//! This module mainly provides the [`UdevBackend`], which monitors available DRM devices and acts as
+//! an event source to be inserted in [`calloop`], generating events whenever these devices change.
 //!
-//! *Note:* Once inserted into the event loop, the [`UdevBackend`] will only notify you about
-//! *changes* in the device list. To get an initial snapshot of the state during your
-//! initialization, you need to call its `device_list` method.
+//! *Note:* Once inserted into the event loop, the [`UdevBackend`] will only notify you about *changes*
+//! in the device list. To get an initial snapshot of the state during your initialization, you need to
+//! call its `device_list` method.
 //!
 //! ```no_run
 //! use smithay::backend::udev::{UdevBackend, UdevEvent};
@@ -38,20 +37,23 @@
 //! See also `anvil/src/udev.rs` for pure hardware backed example of a compositor utilizing this
 //! backend.
 
-use std::collections::HashMap;
-use std::ffi::OsString;
-use std::ops::{Deref, DerefMut};
-use std::os::unix::io::{AsFd, BorrowedFd};
-use std::path::{Path, PathBuf};
-use std::{fmt, io};
-
-use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
 #[cfg(feature = "backend_drm")]
 use drm::node::{DrmNode, NodeType};
 use libc::dev_t;
 use rustix::fs::stat;
-use tracing::{debug, debug_span, info, warn};
+use std::ops::{Deref, DerefMut};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    fmt, io,
+    os::unix::io::{AsFd, BorrowedFd},
+    path::{Path, PathBuf},
+};
 use udev::{Device, Enumerator, EventType, MonitorBuilder, MonitorSocket};
+
+use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+
+use tracing::{debug, debug_span, info, warn};
 
 /// Backend to monitor available drm devices.
 ///
@@ -71,10 +73,7 @@ impl fmt::Debug for UdevBackend {
         use udev::AsRaw;
         f.debug_struct("UdevBackend")
             .field("devices", &self.devices)
-            .field(
-                "monitor",
-                &format!("MonitorSocket ({:?})", self.monitor.as_raw()),
-            )
+            .field("monitor", &format!("MonitorSocket ({:?})", self.monitor.as_raw()))
             .finish()
     }
 }
@@ -198,26 +197,13 @@ impl EventSource for UdevBackend {
 
     fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.token = Some(factory.token());
-        // Safety: the fd is owned by the UdevBackend and cannot be closed before it is removed from
-        // the event loop
-        unsafe {
-            poll.register(
-                self.as_fd(),
-                Interest::READ,
-                Mode::Level,
-                self.token.unwrap(),
-            )
-        }
+        // Safety: the fd is owned by the UdevBackend and cannot be closed before it is removed from the event loop
+        unsafe { poll.register(self.as_fd(), Interest::READ, Mode::Level, self.token.unwrap()) }
     }
 
     fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.token = Some(factory.token());
-        poll.reregister(
-            self.as_fd(),
-            Interest::READ,
-            Mode::Level,
-            self.token.unwrap(),
-        )
+        poll.reregister(self.as_fd(), Interest::READ, Mode::Level, self.token.unwrap())
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {

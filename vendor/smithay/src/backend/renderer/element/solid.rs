@@ -44,11 +44,15 @@
 //!         .expect("failed to render output");
 //! }
 //! ```
+use crate::{
+    backend::renderer::{
+        Color32F, Frame, Renderer,
+        utils::{CommitCounter, OpaqueRegions},
+    },
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
+};
+
 use super::{AsRenderElements, Element, Id, Kind, RenderElement};
-use crate::backend::renderer::utils::{CommitCounter, OpaqueRegions};
-use crate::backend::renderer::{Color32F, Frame, Renderer};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 /// A single color buffer
 #[derive(Debug, Clone)]
@@ -143,10 +147,7 @@ impl SolidColorRenderElement {
         alpha: f32,
         kind: Kind,
     ) -> Self {
-        let geo = Rectangle::new(
-            location.into(),
-            buffer.size.to_physical_precise_round(scale),
-        );
+        let geo = Rectangle::new(location.into(), buffer.size.to_physical_precise_round(scale));
         let color = buffer.color * alpha;
         Self::new(buffer.id.clone(), geo, buffer.commit, color, kind)
     }
@@ -163,11 +164,7 @@ impl SolidColorRenderElement {
         let src = Rectangle::from_size(geometry.size)
             .to_f64()
             .to_logical(1f64)
-            .to_buffer(
-                1f64,
-                Transform::Normal,
-                &geometry.size.to_f64().to_logical(1f64),
-            );
+            .to_buffer(1f64, Transform::Normal, &geometry.size.to_f64().to_logical(1f64));
         let opaque_regions = if color.is_opaque() {
             vec![Rectangle::from_size(geometry.size)]
         } else {
@@ -253,9 +250,6 @@ where
         scale: crate::utils::Scale<f64>,
         alpha: f32,
     ) -> Vec<C> {
-        vec![
-            SolidColorRenderElement::from_buffer(self, location, scale, alpha, Kind::Unspecified)
-                .into(),
-        ]
+        vec![SolidColorRenderElement::from_buffer(self, location, scale, alpha, Kind::Unspecified).into()]
     }
 }

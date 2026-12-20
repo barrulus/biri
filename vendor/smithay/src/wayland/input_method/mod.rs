@@ -56,23 +56,30 @@
 //! InputMethodManagerState::new::<State, _>(&display_handle, |_client| true);
 //! // Add text input capabilities, needed for the input method to work
 //! TextInputManagerState::new::<State>(&display_handle);
+//!
 //! ```
+
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
+};
+
+use wayland_protocols_misc::zwp_input_method_v2::server::{
+    zwp_input_method_manager_v2::{self, ZwpInputMethodManagerV2},
+    zwp_input_method_v2::ZwpInputMethodV2,
+};
+
+use crate::{
+    input::{Seat, SeatHandler},
+    utils::{Logical, Rectangle},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 pub use input_method_handle::{InputMethodHandle, InputMethodUserData};
 pub use input_method_keyboard_grab::{InputMethodKeyboardGrab, InputMethodKeyboardUserData};
 pub use input_method_popup_surface::InputMethodPopupSurfaceUserData;
-use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_manager_v2::{
-    self, ZwpInputMethodManagerV2,
-};
-use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_v2::ZwpInputMethodV2;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New};
 
 use super::text_input::TextInputHandle;
-use crate::input::{Seat, SeatHandler};
-use crate::utils::{Logical, Rectangle};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 const MANAGER_VERSION: u32 = 1;
 

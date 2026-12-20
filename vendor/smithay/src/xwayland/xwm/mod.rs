@@ -15,10 +15,12 @@
 //! `wl_surface` that it creates via the wayland connection. This happens in two
 //! steps:
 //!
-//!  - Via the [xwayland shell](crate::wayland::xwayland_shell) protocol, a serial number is set on
-//!    the surface, and it is given the "xwayland_shell" role.
-//!  - Via the X11 connection, a matching `WL_SURFACE_SERIAL` atom is set on the X11 window, which
-//!    can be queried with [`X11Surface::wl_surface_serial()`].
+//!  - Via the [xwayland shell](crate::wayland::xwayland_shell) protocol, a
+//!    serial number is set on the surface, and it is given the
+//!    "xwayland_shell" role.
+//!  - Via the X11 connection, a matching `WL_SURFACE_SERIAL` atom is set on the
+//!    X11 window, which can be queried with
+//!    [`X11Surface::wl_surface_serial()`].
 //!
 //! Note that these two steps can happen in any order.
 //!
@@ -131,48 +133,61 @@
 //! XWaylandSource into the event loop: {}", e ); }
 //! ```
 
-use std::cell::RefCell;
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
-use std::ops::Deref;
-use std::os::unix::io::{AsFd, OwnedFd};
-use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
-
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction, ping};
+use crate::{
+    input::{
+        SeatHandler,
+        dnd::{DndFocus, DndGrabHandler},
+    },
+    output::Output,
+    utils::{Client, Logical, Point, Rectangle, Size, x11rb::X11Source},
+    wayland::{
+        selection::SelectionTarget,
+        xwayland_shell::{self, XWaylandShellHandler},
+    },
+};
+use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic, ping};
 use portable_atomic::AtomicF64;
 use rustix::fs::OFlags;
+use std::{
+    cell::RefCell,
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+    ops::Deref,
+    os::unix::{
+        io::{AsFd, OwnedFd},
+        net::UnixStream,
+    },
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tracing::{debug, debug_span, info, trace, warn};
 use wayland_server::{DisplayHandle, Resource};
-use x11rb::connection::Connection as _;
-use x11rb::errors::{ReplyError, ReplyOrIdError};
-use x11rb::properties::{WmHints, WmHintsState};
-use x11rb::protocol::Event;
-use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
-use x11rb::protocol::randr::{ConnectionExt as _, Notify, NotifyMask};
-use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux, PictureWrapper};
-use x11rb::protocol::sync::{ConnectionExt as _, Counter};
-use x11rb::protocol::xfixes::ConnectionExt as _;
-pub use x11rb::protocol::xproto::Window as X11Window;
-use x11rb::protocol::xproto::{
-    AtomEnum, CONFIGURE_NOTIFY_EVENT, ChangeWindowAttributesAux, Colormap, ColormapAlloc,
-    ConfigWindow, ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt, CreateGCAux,
-    CreateWindowAux, CursorWrapper, EventMask, FontWrapper, GcontextWrapper, ImageFormat,
-    InputFocus, NotifyDetail, NotifyMode, PixmapWrapper, PropMode, Property, QueryExtensionReply,
-    Screen, StackMode, Visualid, WindowClass,
-};
-use x11rb::rust_connection::{ConnectionError, DefaultStream, RustConnection};
-use x11rb::wrapper::ConnectionExt as _;
 
-use crate::input::SeatHandler;
-use crate::input::dnd::{DndFocus, DndGrabHandler};
-use crate::output::Output;
-use crate::utils::x11rb::X11Source;
-use crate::utils::{Client, Logical, Point, Rectangle, Size};
-use crate::wayland::selection::SelectionTarget;
-use crate::wayland::xwayland_shell::{self, XWaylandShellHandler};
+pub use x11rb::protocol::xproto::Window as X11Window;
+use x11rb::{
+    connection::Connection as _,
+    errors::{ReplyError, ReplyOrIdError},
+    properties::{WmHints, WmHintsState},
+    protocol::{
+        Event,
+        composite::{ConnectionExt as _, Redirect},
+        randr::{ConnectionExt as _, Notify, NotifyMask},
+        render::{ConnectionExt as _, CreatePictureAux, PictureWrapper},
+        sync::{ConnectionExt as _, Counter},
+        xfixes::ConnectionExt as _,
+        xproto::{
+            AtomEnum, CONFIGURE_NOTIFY_EVENT, ChangeWindowAttributesAux, Colormap, ColormapAlloc,
+            ConfigWindow, ConfigureNotifyEvent, ConfigureWindowAux, ConnectionExt, CreateGCAux,
+            CreateWindowAux, CursorWrapper, EventMask, FontWrapper, GcontextWrapper, ImageFormat, InputFocus,
+            NotifyDetail, NotifyMode, PixmapWrapper, PropMode, Property, QueryExtensionReply, Screen,
+            StackMode, Visualid, WindowClass,
+        },
+    },
+    rust_connection::{ConnectionError, DefaultStream, RustConnection},
+    wrapper::ConnectionExt as _,
+};
 
 mod dnd;
 mod mwm;
@@ -295,6 +310,7 @@ mod atoms {
     }
 }
 pub use self::atoms::Atoms;
+
 use super::XWaylandClientData;
 
 crate::utils::ids::id_gen!(xwm_id);
@@ -368,8 +384,7 @@ pub trait XwmHandler {
     fn new_override_redirect_window(&mut self, xwm: XwmId, window: X11Surface);
     /// Window requests to be mapped.
     ///
-    /// To grant the wish you have to call `X11Surface::set_mapped(true)` for the window to become
-    /// visible.
+    /// To grant the wish you have to call `X11Surface::set_mapped(true)` for the window to become visible.
     fn map_window_request(&mut self, xwm: XwmId, window: X11Surface);
     /// Notification a window was mapped successfully
     fn map_window_notify(&mut self, xwm: XwmId, window: X11Surface) {
@@ -401,8 +416,8 @@ pub trait XwmHandler {
     /// Window was reconfigured.
     ///
     /// This call will be done as a notification for both normal and override-redirect windows.
-    /// Override-redirect windows can modify their size, position and stack order at any time and
-    /// the compositor should properly reflect these new values to avoid bugs.
+    /// Override-redirect windows can modify their size, position and stack order at any time and the compositor
+    /// should properly reflect these new values to avoid bugs.
     fn configure_notify(
         &mut self,
         xwm: XwmId,
@@ -492,12 +507,7 @@ pub trait XwmHandler {
     }
 
     /// Window requests to be moved to the specified space.
-    fn space_assignment_request(
-        &mut self,
-        xwm: XwmId,
-        window: X11Surface,
-        assignment: SpaceAssignment,
-    ) {
+    fn space_assignment_request(&mut self, xwm: XwmId, window: X11Surface, assignment: SpaceAssignment) {
         let _ = (xwm, window, assignment);
     }
 
@@ -505,13 +515,7 @@ pub trait XwmHandler {
     ///
     /// The window will be holding a grab on the mouse button provided and requests
     /// to be resized on the edges passed.
-    fn resize_request(
-        &mut self,
-        xwm: XwmId,
-        window: X11Surface,
-        button: u32,
-        resize_edge: ResizeEdge,
-    );
+    fn resize_request(&mut self, xwm: XwmId, window: X11Surface, button: u32, resize_edge: ResizeEdge);
     /// Window requests to be moved.
     ///
     /// The window will be holding a grab on the mouse button provided.
@@ -558,15 +562,8 @@ pub trait XwmHandler {
         false
     }
 
-    /// The given selection is being read by an X client and needs to be written to the provided
-    /// file descriptor
-    fn send_selection(
-        &mut self,
-        xwm: XwmId,
-        selection: SelectionTarget,
-        mime_type: String,
-        fd: OwnedFd,
-    ) {
+    /// The given selection is being read by an X client and needs to be written to the provided file descriptor
+    fn send_selection(&mut self, xwm: XwmId, selection: SelectionTarget, mime_type: String, fd: OwnedFd) {
         let _ = (xwm, selection, mime_type, fd);
         panic!(
             "`allow_selection_access` returned true without `send_selection` implementation to handle transfers."
@@ -682,9 +679,7 @@ impl FocusReleaseHandle {
         if !self.pending.swap(false, Ordering::AcqRel) {
             return;
         }
-        let Some(conn) = self.conn.upgrade() else {
-            return;
-        };
+        let Some(conn) = self.conn.upgrade() else { return };
         if let Err(err) = conn.set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME) {
             warn!("Unable to release X11 keyboard focus: {}", err);
         }
@@ -693,6 +688,7 @@ impl FocusReleaseHandle {
 }
 
 /// Edge values for resizing
+///
 // These values are used to indicate which edge of a surface is being dragged in a resize operation.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -815,8 +811,7 @@ impl X11Wm {
     ///
     /// ## Arguments
     /// - `handle` is an eventloop handle used to queue up and handle incoming X11 events
-    /// - `dh` is the corresponding display handle to the wayland connection of the Xwayland
-    ///   instance
+    /// - `dh` is the corresponding display handle to the wayland connection of the Xwayland instance
     /// - `connection` is the corresponding x11 client connection of the Xwayland instance
     /// - `client` is the wayland client instance of the Xwayland instance
     pub fn start_wm<D>(
@@ -854,9 +849,10 @@ impl X11Wm {
             conn.sync_list_system_counters()?
                 .reply_unchecked()?
                 .and_then(|reply| {
-                    reply.counters.into_iter().find(|counter| {
-                        counter.name == b"SERVERTIME" && counter.counter != x11rb::NONE
-                    })
+                    reply
+                        .counters
+                        .into_iter()
+                        .find(|counter| counter.name == b"SERVERTIME" && counter.counter != x11rb::NONE)
                 })
                 .map(|counter| counter.counter)
         } else {
@@ -893,14 +889,10 @@ impl X11Wm {
                     .cursor(cursor.cursor()),
             )?;
             // Watch for primary output changes
-            conn.randr_select_input(
-                screen.root,
-                NotifyMask::OUTPUT_CHANGE | NotifyMask::SCREEN_CHANGE,
-            )?;
+            conn.randr_select_input(screen.root, NotifyMask::OUTPUT_CHANGE | NotifyMask::SCREEN_CHANGE)?;
         }
 
-        // Tell XWayland that we are the WM by acquiring the WM_S0 selection. No X11 clients are
-        // accepted before this.
+        // Tell XWayland that we are the WM by acquiring the WM_S0 selection. No X11 clients are accepted before this.
         let win = conn.generate_id()?;
         conn.create_window(
             screen.root_depth,
@@ -949,10 +941,7 @@ impl X11Wm {
         let net_supported = if sync_supported {
             net_supported_base
                 .into_iter()
-                .chain([
-                    atoms._NET_WM_SYNC_REQUEST,
-                    atoms._NET_WM_SYNC_REQUEST_COUNTER,
-                ])
+                .chain([atoms._NET_WM_SYNC_REQUEST, atoms._NET_WM_SYNC_REQUEST_COUNTER])
                 .collect::<Vec<_>>()
         } else {
             net_supported_base.to_vec()
@@ -1104,12 +1093,9 @@ impl X11Wm {
 
     /// Raises a window in the internal X11 state
     ///
-    /// Needs to be called to match raising of windows inside the compositor to keep the stacking
-    /// order in sync with the compositor to avoid erroneous behavior.
-    pub fn raise_window<'a, W: X11Relatable + 'a>(
-        &mut self,
-        window: &'a W,
-    ) -> Result<(), ConnectionError> {
+    /// Needs to be called to match raising of windows inside the compositor to keep the stacking order
+    /// in sync with the compositor to avoid erroneous behavior.
+    pub fn raise_window<'a, W: X11Relatable + 'a>(&mut self, window: &'a W) -> Result<(), ConnectionError> {
         if let Some(elem) = self.windows.iter().find(|s| window.is_window(s)) {
             if self.client_list_stacking.last() == Some(&elem.window_id()) {
                 return Ok(());
@@ -1157,9 +1143,7 @@ impl X11Wm {
                 .iter()
                 .filter_map(|w| self.windows.iter().find(|s| s.window_id() == *w))
                 .collect();
-            let pos = stacking_ordered_elems
-                .iter()
-                .position(|w| relatable.is_window(w));
+            let pos = stacking_ordered_elems.iter().position(|w| relatable.is_window(w));
             if let (Some(pos), Some(last_pos)) = (pos, last_pos) {
                 if direction.pos_comparator(pos, last_pos) {
                     let sibling = stacking_ordered_elems[last_pos];
@@ -1272,8 +1256,7 @@ impl X11Wm {
         hotspot: Point<u16, Logical>,
     ) -> Result<(), ReplyOrIdError> {
         assert!(pixels.len() >= size.w as usize * size.h as usize * 4usize);
-        let pixmap =
-            PixmapWrapper::create_pixmap(&*self.conn, 32, self.screen.root, size.w, size.h)?;
+        let pixmap = PixmapWrapper::create_pixmap(&*self.conn, 32, self.screen.root, size.w, size.h)?;
         let Some(render_format) = self
             .conn
             .render_query_pict_formats()?
@@ -1285,9 +1268,7 @@ impl X11Wm {
             .map(|f| f.id)
             .next()
         else {
-            return Err(ReplyOrIdError::ConnectionError(
-                ConnectionError::UnknownError,
-            ));
+            return Err(ReplyOrIdError::ConnectionError(ConnectionError::UnknownError));
             // TODO proper error type
         };
         let picture = PictureWrapper::create_picture(
@@ -1314,10 +1295,8 @@ impl X11Wm {
         let cursor = self.conn.generate_id()?;
         self.conn
             .render_create_cursor(cursor, picture.picture(), hotspot.x, hotspot.y)?;
-        self.conn.change_window_attributes(
-            self.screen.root,
-            &ChangeWindowAttributesAux::new().cursor(cursor),
-        )?;
+        self.conn
+            .change_window_attributes(self.screen.root, &ChangeWindowAttributesAux::new().cursor(cursor))?;
         let _ = self.conn.free_cursor(cursor);
         Ok(())
     }
@@ -1337,11 +1316,8 @@ impl X11Wm {
 
         if let Some(mime_types) = mime_types {
             selection.mime_types = mime_types;
-            self.conn.set_selection_owner(
-                *selection.window,
-                selection.atom,
-                x11rb::CURRENT_TIME,
-            )?;
+            self.conn
+                .set_selection_owner(*selection.window, selection.atom, x11rb::CURRENT_TIME)?;
         } else if selection.owner == *selection.window {
             selection.mime_types = Vec::new();
             self.conn
@@ -1351,8 +1327,7 @@ impl X11Wm {
         Ok(())
     }
 
-    /// Request to transfer the active `selection` for the provided `mime_type` to the provided file
-    /// descriptor.
+    /// Request to transfer the active `selection` for the provided `mime_type` to the provided file descriptor.
     pub fn send_selection(
         &mut self,
         selection_type: SelectionTarget,
@@ -1426,10 +1401,7 @@ impl X11Wm {
     }
 
     /// Removes settings from XSETTINGS.
-    pub fn remove_xsettings(
-        &mut self,
-        names: impl Iterator<Item = String>,
-    ) -> Result<(), ConnectionError> {
+    pub fn remove_xsettings(&mut self, names: impl Iterator<Item = String>) -> Result<(), ConnectionError> {
         let removed = names.fold(false, |any_removed, name| {
             self.xsettings.remove(&name).is_some() | any_removed
         });
@@ -1472,10 +1444,7 @@ impl X11Wm {
     }
 
     /// Updates the primary output as advertised by xrandr
-    pub fn set_randr_primary_output(
-        &mut self,
-        output: Option<&Output>,
-    ) -> Result<(), PrimaryOutputError> {
+    pub fn set_randr_primary_output(&mut self, output: Option<&Output>) -> Result<(), PrimaryOutputError> {
         let current_primary = self
             .conn
             .randr_get_output_primary(self.screen.root)?
@@ -1500,13 +1469,12 @@ impl X11Wm {
                 .conn
                 .randr_get_output_info(output_xid, res.config_timestamp)?
                 .reply()?;
-            let name = std::str::from_utf8(&info.name)
-                .expect("X11 protocol violation, output name not utf-8");
+            let name =
+                std::str::from_utf8(&info.name).expect("X11 protocol violation, output name not utf-8");
             if name == output.name() {
                 // we got our output
                 if output_xid != current_primary {
-                    self.conn
-                        .randr_set_output_primary(self.screen.root, output_xid)?;
+                    self.conn.randr_set_output_primary(self.screen.root, output_xid)?;
                     self.conn.flush()?;
                 }
                 self.randr_primary = output_xid;
@@ -1586,10 +1554,9 @@ where
         // Check sequences_to_ignore and remove entries with old (=smaller) numbers.
         while let Some(&Reverse(to_ignore)) = xwm.sequences_to_ignore.peek() {
             // Sequence numbers can wrap around, so we cannot simply check for
-            // "to_ignore <= seqno". This is equivalent to "to_ignore - seqno <= 0", which is what
-            // we check instead. Since sequence numbers are unsigned, we need a trick:
-            // We decide that values from [MAX/2, MAX] count as "<= 0" and the rest
-            // doesn't.
+            // "to_ignore <= seqno". This is equivalent to "to_ignore - seqno <= 0", which is what we
+            // check instead. Since sequence numbers are unsigned, we need a trick: We decide
+            // that values from [MAX/2, MAX] count as "<= 0" and the rest doesn't.
             if to_ignore.wrapping_sub(seqno) <= u16::MAX / 2 {
                 // If the two sequence numbers are equal, this event should be ignored.
                 should_ignore = to_ignore == seqno;
@@ -1608,8 +1575,7 @@ where
         return Ok(());
     }
 
-    // If this is `true` then this event comes from another client, otherwise it was generated by
-    // the X11 server
+    // If this is `true` then this event comes from another client, otherwise it was generated by the X11 server
     let event_sent_by_client = event.sent_event();
 
     match event {
@@ -1635,11 +1601,7 @@ where
             )?;
             xwm.conn.flush()?;
 
-            if xwm
-                .windows
-                .iter()
-                .any(|s| s.mapped_window_id() == Some(n.window))
-            {
+            if xwm.windows.iter().any(|s| s.mapped_window_id() == Some(n.window)) {
                 return Ok(());
             }
 
@@ -1673,12 +1635,7 @@ where
             }
         }
         Event::MapRequest(r) => {
-            if let Some(surface) = xwm
-                .windows
-                .iter()
-                .find(|x| x.window_id() == r.window)
-                .cloned()
-            {
+            if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == r.window).cloned() {
                 if surface.state.lock().unwrap().mapped_onto.is_none() {
                     // we reparent windows, because a lot of stuff expects, that we do
                     let geo_cookie = conn.get_geometry(r.window)?;
@@ -1721,12 +1678,10 @@ where
                         let cookie2 = conn.reparent_window(win, frame_win, 0, 0)?;
                         conn.map_window(win)?;
 
-                        // Ignore all events caused by reparent_window(). All those events have the
-                        // sequence number of the reparent_window() request,
-                        // thus remember its sequence number. The
-                        // grab_server()/ungrab_server() is done so that the server does not handle
-                        // other clients in-between, which could cause other
-                        // events to get the same sequence number.
+                        // Ignore all events caused by reparent_window(). All those events have the sequence number
+                        // of the reparent_window() request, thus remember its sequence number. The
+                        // grab_server()/ungrab_server() is done so that the server does not handle other clients
+                        // in-between, which could cause other events to get the same sequence number.
                         xwm.sequences_to_ignore
                             .push(Reverse(cookie1.sequence_number() as u16));
                         xwm.sequences_to_ignore
@@ -1815,12 +1770,7 @@ where
             }
         }
         Event::ConfigureRequest(r) => {
-            if let Some(surface) = xwm
-                .windows
-                .iter()
-                .find(|x| x.window_id() == r.window)
-                .cloned()
-            {
+            if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == r.window).cloned() {
                 drop(_guard);
 
                 let client_scale = xwm.client_scale.load(Ordering::Acquire);
@@ -1907,12 +1857,7 @@ where
                         Some(n.above_sibling)
                     },
                 );
-            } else if let Some(surface) = xwm
-                .windows
-                .iter()
-                .find(|x| x.window_id() == n.window)
-                .cloned()
-            {
+            } else if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == n.window).cloned() {
                 if surface.is_override_redirect() {
                     surface.state.lock().unwrap().last_configure = geometry;
                     drop(_guard);
@@ -1930,21 +1875,15 @@ where
             }
         }
         Event::UnmapNotify(n) => {
-            let surface = xwm
-                .windows
-                .iter()
-                .find(|x| x.window_id() == n.window)
-                .cloned();
+            let surface = xwm.windows.iter().find(|x| x.window_id() == n.window).cloned();
 
             // Based on ICCCM 4.1.4: https://www.x.org/releases/current/doc/xorg-docs/icccm/icccm.html#Changing_Window_State
             let ignore = surface.as_ref().is_none_or(|surface| {
                 if surface.is_override_redirect() {
-                    // Window not managed by us, so we only care about the real notify sent by the
-                    // server
+                    // Window not managed by us, so we only care about the real notify sent by the server
                     event_sent_by_client
                 } else {
-                    // If it is no longer in our frame, this is most likely a second part of the
-                    // Withdraw sequence, so it's safe to ignore
+                    // If it is no longer in our frame, this is most likely a second part of the Withdraw sequence, so it's safe to ignore
                     surface.state.lock().unwrap().mapped_onto.is_none()
                 }
             });
@@ -1957,8 +1896,7 @@ where
                 );
             } else if let Some(surface) = surface {
                 xwm.client_list.retain(|w| *w != surface.window_id());
-                xwm.client_list_stacking
-                    .retain(|w| *w != surface.window_id());
+                xwm.client_list_stacking.retain(|w| *w != surface.window_id());
                 {
                     let _guard = scopeguard::guard((), |_| {
                         let _ = conn.ungrab_server();
@@ -1981,10 +1919,8 @@ where
                     if !surface.is_override_redirect() {
                         let mut state = surface.state.lock().unwrap();
 
-                        // It is possible that synthetic UnmapNotify will reach us when the window
-                        // is mapped (eg. quick show-hide sequence),
-                        // honor the request and unmap before reparenting, to make sure it does not
-                        // remap after reparent
+                        // It is possible that synthetic UnmapNotify will reach us when the window is mapped (eg. quick show-hide sequence),
+                        // honor the request and unmap before reparenting, to make sure it does not remap after reparent
                         let cookie = conn.unmap_window(n.window)?;
                         xwm.sequences_to_ignore
                             .push(Reverse(cookie.sequence_number() as u16));
@@ -2003,7 +1939,7 @@ where
                             n.window,
                             xwm.atoms.WM_STATE,
                             xwm.atoms.WM_STATE,
-                            &[0 /* WithdrawnState */, 0 /* WINDOW_NONE */],
+                            &[0 /*WithdrawnState*/, 0 /*WINDOW_NONE*/],
                         )?;
 
                         // When withdrawing a window, the EWMH spec says the WM should unset
@@ -2091,11 +2027,7 @@ where
                             if let Some(values) = prop.value32() {
                                 let mime_types = values
                                     .filter_map(|val| match val {
-                                        val if val == xwm.atoms.TARGETS
-                                            || val == xwm.atoms.TIMESTAMP =>
-                                        {
-                                            None
-                                        }
+                                        val if val == xwm.atoms.TARGETS || val == xwm.atoms.TIMESTAMP => None,
                                         val => mime_from_atom(val, &conn, &xwm.atoms).transpose(),
                                     })
                                     .collect::<Result<Vec<String>, _>>()?;
@@ -2115,16 +2047,12 @@ where
                     }
                 }
                 _ => {
-                    let transfer = if let Some(transfer) = selection.incoming.get_mut(&n.requestor)
-                    {
+                    let transfer = if let Some(transfer) = selection.incoming.get_mut(&n.requestor) {
                         transfer
                     } else {
                         // create incoming transfer
-                        let Some((window, fd)) = selection
-                            .pending_transfers
-                            .lock()
-                            .unwrap()
-                            .remove(&n.requestor)
+                        let Some((window, fd)) =
+                            selection.pending_transfers.lock().unwrap().remove(&n.requestor)
                         else {
                             // no file descriptor for incoming transfer
                             warn!(
@@ -2153,21 +2081,12 @@ where
                                         x if x == xwm.atoms.XdndSelection => &mut xwm.dnd.selection,
                                         _ => unreachable!(),
                                     };
-                                    if let Some(transfer) =
-                                        selection.incoming.get_mut(&incoming_window)
-                                    {
-                                        match write_selection_callback(
-                                            fd.as_fd(),
-                                            conn,
-                                            atoms,
-                                            transfer,
-                                        ) {
+                                    if let Some(transfer) = selection.incoming.get_mut(&incoming_window) {
+                                        match write_selection_callback(fd.as_fd(), conn, atoms, transfer) {
                                             Ok(IncomingAction::WaitForWritable) => {
                                                 return Ok(PostAction::Continue);
                                             }
-                                            Ok(IncomingAction::WaitForProperty)
-                                                if !transfer.incr_done =>
-                                            {
+                                            Ok(IncomingAction::WaitForProperty) if !transfer.incr_done => {
                                                 return Ok(PostAction::Disable);
                                             }
                                             Ok(_) | Err(_) => {
@@ -2279,14 +2198,16 @@ where
                             return Ok(());
                         }
 
-                        let targets =
-                            [xwm.atoms.TARGETS, xwm.atoms.TIMESTAMP]
-                                .iter()
-                                .copied()
-                                .chain(selection.mime_types.iter().filter_map(|mime| {
-                                    atom_from_mime(mime, &conn, &xwm.atoms).ok()?
-                                }))
-                                .collect::<Vec<u32>>();
+                        let targets = [xwm.atoms.TARGETS, xwm.atoms.TIMESTAMP]
+                            .iter()
+                            .copied()
+                            .chain(
+                                selection
+                                    .mime_types
+                                    .iter()
+                                    .filter_map(|mime| atom_from_mime(mime, &conn, &xwm.atoms).ok()?),
+                            )
+                            .collect::<Vec<u32>>();
                         trace!(requstor = n.requestor, ?targets, "Sending TARGETS");
                         conn.change_property32(
                             PropMode::REPLACE,
@@ -2344,11 +2265,7 @@ where
                                 "Destroying stale transfer",
                             );
                             if transfer.token.is_some() {
-                                send_selection_notify_resp(
-                                    &transfer.conn,
-                                    &transfer.request,
-                                    false,
-                                )?;
+                                send_selection_notify_resp(&transfer.conn, &transfer.request, false)?;
                                 transfer.destroy(loop_handle);
                             }
                         }
@@ -2371,12 +2288,8 @@ where
                                 };
 
                                 if let Some(transfer) = selection.outgoing.get_mut(&requestor) {
-                                    match read_selection_callback(
-                                        &xwm.conn,
-                                        &xwm.atoms,
-                                        fd.as_fd(),
-                                        transfer,
-                                    ) {
+                                    match read_selection_callback(&xwm.conn, &xwm.atoms, fd.as_fd(), transfer)
+                                    {
                                         Ok(OutgoingAction::WaitForReadable) => {
                                             return Ok(PostAction::Continue);
                                         } // transfer ongoing
@@ -2391,8 +2304,7 @@ where
                                         }
                                         Ok(OutgoingAction::DoneReading) => {
                                             let _ = transfer.token.take();
-                                            // Cleanup will happen on property delete for
-                                            // incremental transfers
+                                            // Cleanup will happen on property delete for incremental transfers
                                         }
                                     };
                                 }
@@ -2414,11 +2326,7 @@ where
                             }
                         };
 
-                        debug!(
-                            requestor = n.requestor,
-                            ?mime_type,
-                            "Created outgoing transfer",
-                        );
+                        debug!(requestor = n.requestor, ?mime_type, "Created outgoing transfer",);
                         let transfer = OutgoingTransfer {
                             conn: conn.clone(),
                             incr: false,
@@ -2435,13 +2343,7 @@ where
                         drop(_guard);
 
                         if let Some(selection_type) = selection_type {
-                            XwmHandler::send_selection(
-                                state,
-                                xwm_id,
-                                selection_type,
-                                mime_type,
-                                send_fd,
-                            );
+                            XwmHandler::send_selection(state, xwm_id, selection_type, mime_type, send_fd);
                         } else {
                             xwm.dnd.transfer(&mime_type, send_fd);
                         }
@@ -2479,11 +2381,7 @@ where
                             if prop.value_len == 0 {
                                 debug!(?transfer, "Incr Transfer complete!");
                                 if transfer.source_data.is_empty() {
-                                    selection
-                                        .incoming
-                                        .remove(&n.window)
-                                        .unwrap()
-                                        .destroy(loop_handle);
+                                    selection.incoming.remove(&n.window).unwrap().destroy(loop_handle);
                                 } else {
                                     transfer.incr_done = true;
                                 }
@@ -2499,12 +2397,7 @@ where
                     }
                 }
             } else if n.atom == xwm.atoms._NET_WM_SYNC_REQUEST_COUNTER {
-                if let Some(surface) = xwm
-                    .windows
-                    .iter()
-                    .find(|w| w.window_id() == n.window)
-                    .cloned()
-                {
+                if let Some(surface) = xwm.windows.iter().find(|w| w.window_id() == n.window).cloned() {
                     surface.init_net_wm_sync_request()?;
                 }
             }
@@ -2559,12 +2452,7 @@ where
                 }
             }
 
-            if let Some(surface) = xwm
-                .windows
-                .iter()
-                .find(|x| x.window_id() == n.window)
-                .cloned()
-            {
+            if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == n.window).cloned() {
                 if let Some(property) = surface.update_property(n.atom)? {
                     drop(_guard);
                     state.property_notify(xwm_id, surface, property);
@@ -2613,9 +2501,11 @@ where
                         surface = ?wid,
                         "mapped X11 window to surface",
                     );
-                    if let Some(surface) = xwm.windows.iter_mut().find(|x| {
-                        x.window_id() == msg.window || x.mapped_window_id() == Some(msg.window)
-                    }) {
+                    if let Some(surface) = xwm
+                        .windows
+                        .iter_mut()
+                        .find(|x| x.window_id() == msg.window || x.mapped_window_id() == Some(msg.window))
+                    {
                         // This is the old, deprecated method for associating a
                         // wl_surface with an X11 window. It can race with the
                         // lifecycle of the wl_surface. Still, we can make it
@@ -2632,9 +2522,7 @@ where
                     if let Some(xsurface) = xwm
                         .windows
                         .iter_mut()
-                        .find(|x| {
-                            x.window_id() == msg.window || x.mapped_window_id() == Some(msg.window)
-                        })
+                        .find(|x| x.window_id() == msg.window || x.mapped_window_id() == Some(msg.window))
                         .cloned()
                     {
                         drop(_guard);
@@ -2660,9 +2548,7 @@ where
 
                             std::mem::drop(guard);
                             xsurface.set_wl_surface(state, Some(wl_surface.clone()));
-                            XWaylandShellHandler::surface_associated(
-                                state, xwm_id, wl_surface, xsurface,
-                            );
+                            XWaylandShellHandler::surface_associated(state, xwm_id, wl_surface, xsurface);
                         } else {
                             debug!(
                                 window = ?msg.window,
@@ -2678,12 +2564,7 @@ where
                 }
                 x if x == xwm.atoms.WM_CHANGE_STATE => {
                     let data = msg.data.as_data32();
-                    if let Some(surface) = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == msg.window)
-                        .cloned()
-                    {
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         drop(_guard);
                         match data[0] {
                             1 => state.unminimize_request(xwm_id, surface),
@@ -2709,12 +2590,7 @@ where
                             .reply_unchecked()?
                             .map(|reply| String::from_utf8(reply.name)),
                     );
-                    if let Some(surface) = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == msg.window)
-                        .cloned()
-                    {
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         drop(_guard);
                         match &data[1..=2] {
                             &[x, y]
@@ -2758,79 +2634,67 @@ where
                                     _ => {}
                                 }
                             }
-                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_MODAL) => {
-                                match data[0] {
-                                    0 => state.unmodal_request(xwm_id, surface),
-                                    1 => state.modal_request(xwm_id, surface),
-                                    2 => {
-                                        if surface.is_modal() {
-                                            state.unmodal_request(xwm_id, surface)
-                                        } else {
-                                            state.modal_request(xwm_id, surface)
-                                        }
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_MODAL) => match data[0] {
+                                0 => state.unmodal_request(xwm_id, surface),
+                                1 => state.modal_request(xwm_id, surface),
+                                2 => {
+                                    if surface.is_modal() {
+                                        state.unmodal_request(xwm_id, surface)
+                                    } else {
+                                        state.modal_request(xwm_id, surface)
                                     }
-                                    _ => {}
                                 }
-                            }
-                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_ABOVE) => {
-                                match data[0] {
-                                    0 => state.unabove_request(xwm_id, surface),
-                                    1 => state.above_request(xwm_id, surface),
-                                    2 => {
-                                        if surface.is_above() {
-                                            state.unabove_request(xwm_id, surface)
-                                        } else {
-                                            state.above_request(xwm_id, surface)
-                                        }
+                                _ => {}
+                            },
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_ABOVE) => match data[0] {
+                                0 => state.unabove_request(xwm_id, surface),
+                                1 => state.above_request(xwm_id, surface),
+                                2 => {
+                                    if surface.is_above() {
+                                        state.unabove_request(xwm_id, surface)
+                                    } else {
+                                        state.above_request(xwm_id, surface)
                                     }
-                                    _ => {}
                                 }
-                            }
-                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_BELOW) => {
-                                match data[0] {
-                                    0 => state.unbelow_request(xwm_id, surface),
-                                    1 => state.below_request(xwm_id, surface),
-                                    2 => {
-                                        if surface.is_below() {
-                                            state.unbelow_request(xwm_id, surface)
-                                        } else {
-                                            state.below_request(xwm_id, surface)
-                                        }
+                                _ => {}
+                            },
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_BELOW) => match data[0] {
+                                0 => state.unbelow_request(xwm_id, surface),
+                                1 => state.below_request(xwm_id, surface),
+                                2 => {
+                                    if surface.is_below() {
+                                        state.unbelow_request(xwm_id, surface)
+                                    } else {
+                                        state.below_request(xwm_id, surface)
                                     }
-                                    _ => {}
                                 }
-                            }
-                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_STICKY) => {
-                                match data[0] {
-                                    0 => state.unstick_request(xwm_id, surface),
-                                    1 => state.stick_request(xwm_id, surface),
-                                    2 => {
-                                        if surface.is_sticky() {
-                                            state.unstick_request(xwm_id, surface)
-                                        } else {
-                                            state.stick_request(xwm_id, surface)
-                                        }
+                                _ => {}
+                            },
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_STICKY) => match data[0] {
+                                0 => state.unstick_request(xwm_id, surface),
+                                1 => state.stick_request(xwm_id, surface),
+                                2 => {
+                                    if surface.is_sticky() {
+                                        state.unstick_request(xwm_id, surface)
+                                    } else {
+                                        state.stick_request(xwm_id, surface)
                                     }
-                                    _ => {}
                                 }
-                            }
-                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_SHADED) => {
-                                match data[0] {
-                                    0 => state.unshade_request(xwm_id, surface),
-                                    1 => state.shade_request(xwm_id, surface),
-                                    2 => {
-                                        if surface.is_shaded() {
-                                            state.unshade_request(xwm_id, surface)
-                                        } else {
-                                            state.shade_request(xwm_id, surface)
-                                        }
+                                _ => {}
+                            },
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_SHADED) => match data[0] {
+                                0 => state.unshade_request(xwm_id, surface),
+                                1 => state.shade_request(xwm_id, surface),
+                                2 => {
+                                    if surface.is_shaded() {
+                                        state.unshade_request(xwm_id, surface)
+                                    } else {
+                                        state.shade_request(xwm_id, surface)
                                     }
-                                    _ => {}
                                 }
-                            }
-                            actions
-                                if actions.contains(&xwm.atoms._NET_WM_STATE_DEMANDS_ATTENTION) =>
-                            {
+                                _ => {}
+                            },
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_DEMANDS_ATTENTION) => {
                                 match data[0] {
                                     0 => state.undemands_attention_request(xwm_id, surface),
                                     1 => state.demands_attention_request(xwm_id, surface),
@@ -2849,12 +2713,7 @@ where
                     }
                 }
                 x if x == xwm.atoms._NET_WM_MOVERESIZE => {
-                    if let Some(surface) = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == msg.window)
-                        .cloned()
-                    {
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         drop(_guard);
                         let data = msg.data.as_data32();
                         match data[2] {
@@ -2880,34 +2739,16 @@ where
                 x if x == xwm.atoms._NET_ACTIVE_WINDOW => {
                     let data = msg.data.as_data32();
                     let timestamp = data[1];
-                    let currently_active_window = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == data[2])
-                        .cloned();
-                    if let Some(surface) = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == msg.window)
-                        .cloned()
-                    {
+                    let currently_active_window =
+                        xwm.windows.iter().find(|x| x.window_id() == data[2]).cloned();
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         drop(_guard);
-                        state.active_window_request(
-                            xwm_id,
-                            surface,
-                            timestamp,
-                            currently_active_window,
-                        );
+                        state.active_window_request(xwm_id, surface, timestamp, currently_active_window);
                     }
                 }
                 x if x == xwm.atoms._NET_WM_DESKTOP => {
                     let data = msg.data.as_data32();
-                    if let Some(surface) = xwm
-                        .windows
-                        .iter()
-                        .find(|x| x.window_id() == msg.window)
-                        .cloned()
-                    {
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         let assignment = if data[0] == SPACE_ASSIGNMENT_ALL {
                             SpaceAssignment::All
                         } else {
@@ -2931,13 +2772,11 @@ where
                                 .then(|| xwm.windows.iter().find(|x| x.window_id() == window_id))
                                 .flatten()
                                 .filter(|surface| {
-                                    surface.state.lock().unwrap().pending_ping_timestamp
-                                        == Some(timestamp)
+                                    surface.state.lock().unwrap().pending_ping_timestamp == Some(timestamp)
                                 })
                                 .or_else(|| {
                                     xwm.windows.iter().find(|x| {
-                                        x.state.lock().unwrap().pending_ping_timestamp
-                                            == Some(timestamp)
+                                        x.state.lock().unwrap().pending_ping_timestamp == Some(timestamp)
                                     })
                                 })
                                 .cloned();
@@ -2953,10 +2792,7 @@ where
                             debug!(
                                 "Unhandled WM_PROTOCOLS client msg of type {:?}",
                                 String::from_utf8(
-                                    conn.get_atom_name(data[0])?
-                                        .reply_unchecked()?
-                                        .unwrap()
-                                        .name
+                                    conn.get_atom_name(data[0])?.reply_unchecked()?.unwrap().name
                                 )
                                 .ok()
                             )
@@ -2978,12 +2814,8 @@ where
                 x if x == xwm.atoms.XdndStatus => {
                     let window_id = msg.data.as_data32()[0];
                     if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == window_id) {
-                        xwm.dnd.handle_status(
-                            surface,
-                            msg.data,
-                            &xwm.atoms,
-                            xwm.client_scale.clone(),
-                        );
+                        xwm.dnd
+                            .handle_status(surface, msg.data, &xwm.atoms, xwm.client_scale.clone());
                     }
                 }
                 x if x == xwm.atoms.XdndFinished => {
@@ -3005,8 +2837,7 @@ where
                 x => {
                     debug!(
                         "Unhandled client msg of type {:?}",
-                        String::from_utf8(conn.get_atom_name(x)?.reply_unchecked()?.unwrap().name)
-                            .ok()
+                        String::from_utf8(conn.get_atom_name(x)?.reply_unchecked()?.unwrap().name).ok()
                     )
                 }
             }

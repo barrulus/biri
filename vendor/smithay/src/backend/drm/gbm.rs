@@ -2,24 +2,31 @@
 
 use std::os::unix::io::AsFd;
 
-use drm::buffer::PlanarBuffer;
-use drm::control::{Device, FbCmd2Flags, framebuffer};
-use drm_fourcc::DrmModifier;
 use thiserror::Error;
+
+use drm::{
+    buffer::PlanarBuffer,
+    control::{Device, FbCmd2Flags, framebuffer},
+};
+use drm_fourcc::DrmModifier;
 use tracing::{trace, warn};
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::protocol::wl_buffer::WlBuffer;
 
-use super::error::AccessError;
-use super::{Framebuffer, warn_legacy_fb_export};
 #[cfg(feature = "wayland_frontend")]
 use crate::backend::allocator::Buffer;
-use crate::backend::allocator::Fourcc;
-use crate::backend::allocator::dmabuf::Dmabuf;
-use crate::backend::allocator::format::{get_bpp, get_depth, get_opaque};
-use crate::backend::allocator::gbm::GbmBuffer;
-use crate::backend::drm::DrmDeviceFd;
+use crate::backend::{
+    allocator::{
+        Fourcc,
+        dmabuf::Dmabuf,
+        format::{get_bpp, get_depth, get_opaque},
+        gbm::GbmBuffer,
+    },
+    drm::DrmDeviceFd,
+};
 use crate::utils::DevPath;
+
+use super::{Framebuffer, error::AccessError, warn_legacy_fb_export};
 
 /// A GBM backed framebuffer
 #[derive(Debug)]
@@ -231,8 +238,7 @@ impl PlanarBuffer for BufferObjectInternal<'_> {
 
     #[inline]
     fn pitches(&self) -> [u32; 4] {
-        self.pitches
-            .unwrap_or_else(|| PlanarBuffer::pitches(self.bo))
+        self.pitches.unwrap_or_else(|| PlanarBuffer::pitches(self.bo))
     }
 
     #[inline]
@@ -242,8 +248,7 @@ impl PlanarBuffer for BufferObjectInternal<'_> {
 
     #[inline]
     fn offsets(&self) -> [u32; 4] {
-        self.offsets
-            .unwrap_or_else(|| PlanarBuffer::offsets(self.bo))
+        self.offsets.unwrap_or_else(|| PlanarBuffer::offsets(self.bo))
     }
 }
 
@@ -304,16 +309,15 @@ where
 
     let ret = if use_opaque {
         let opaque_wrapper = OpaqueBufferWrapper(&bo);
-        drm.add_planar_framebuffer(&opaque_wrapper, flags)
-            .map(|fb| {
-                (
-                    fb,
-                    drm_fourcc::DrmFormat {
-                        code: opaque_wrapper.format(),
-                        modifier: modifier.unwrap_or(DrmModifier::Invalid),
-                    },
-                )
-            })
+        drm.add_planar_framebuffer(&opaque_wrapper, flags).map(|fb| {
+            (
+                fb,
+                drm_fourcc::DrmFormat {
+                    code: opaque_wrapper.format(),
+                    modifier: modifier.unwrap_or(DrmModifier::Invalid),
+                },
+            )
+        })
     } else {
         drm.add_planar_framebuffer(&bo, flags).map(|fb| {
             (
@@ -349,14 +353,13 @@ where
             }
 
             let fourcc = bo.format();
-            let (depth, bpp) =
-                get_depth(fourcc)
-                    .zip(get_bpp(fourcc))
-                    .ok_or_else(|| AccessError {
-                        errmsg: "Unknown format for legacy framebuffer",
-                        dev: drm.dev_path(),
-                        source,
-                    })?;
+            let (depth, bpp) = get_depth(fourcc)
+                .zip(get_bpp(fourcc))
+                .ok_or_else(|| AccessError {
+                    errmsg: "Unknown format for legacy framebuffer",
+                    dev: drm.dev_path(),
+                    source,
+                })?;
 
             let fb = drm
                 .add_framebuffer(&*bo, depth as u32, bpp as u32)

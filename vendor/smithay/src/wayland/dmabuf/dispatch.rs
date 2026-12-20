@@ -1,22 +1,25 @@
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use libc::dev_t;
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_buffer;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, New, Resource, backend::ClientId, protocol::wl_buffer,
+};
+
+use crate::{
+    backend::allocator::dmabuf::{Dmabuf, MAX_PLANES, Plane},
+    wayland::{
+        Dispatch2, GlobalDispatch2, buffer::BufferHandler, compositor,
+        dmabuf::SurfaceDmabufFeedbackStateInner,
+    },
+};
 
 use super::{
-    DmabufData, DmabufFeedbackData, DmabufGlobal, DmabufGlobalData, DmabufHandler,
-    DmabufParamsData, Import, ImportNotifier, Modifier, SurfaceDmabufFeedbackState,
+    DmabufData, DmabufFeedbackData, DmabufGlobal, DmabufGlobalData, DmabufHandler, DmabufParamsData, Import,
+    ImportNotifier, Modifier, SurfaceDmabufFeedbackState,
 };
-use crate::backend::allocator::dmabuf::{Dmabuf, MAX_PLANES, Plane};
-use crate::wayland::buffer::BufferHandler;
-use crate::wayland::dmabuf::SurfaceDmabufFeedbackStateInner;
-use crate::wayland::{Dispatch2, GlobalDispatch2, compositor};
 
 impl<D> Dispatch2<wl_buffer::WlBuffer, D> for Dmabuf
 where
@@ -110,36 +113,25 @@ where
                 );
 
                 if compositor::with_states(&surface, |states| {
-                    states
-                        .data_map
-                        .get::<SurfaceDmabufFeedbackState>()
-                        .is_none()
+                    states.data_map.get::<SurfaceDmabufFeedbackState>().is_none()
                 }) {
                     let new_feedback = state
                         .new_surface_feedback(&surface, &DmabufGlobal { id: self.id })
-                        .unwrap_or_else(|| {
-                            self.default_feedback
-                                .as_ref()
-                                .unwrap()
-                                .lock()
-                                .unwrap()
-                                .clone()
-                        });
+                        .unwrap_or_else(|| self.default_feedback.as_ref().unwrap().lock().unwrap().clone());
                     compositor::with_states(&surface, |states| {
-                        states.data_map.insert_if_missing_threadsafe(|| {
-                            SurfaceDmabufFeedbackState {
+                        states
+                            .data_map
+                            .insert_if_missing_threadsafe(|| SurfaceDmabufFeedbackState {
                                 inner: Arc::new(Mutex::new(SurfaceDmabufFeedbackStateInner {
                                     feedback: new_feedback,
                                     known_instances: Vec::new(),
                                 })),
-                            }
-                        });
+                            });
                     });
                 }
 
                 let surface_feedback = compositor::with_states(&surface, |states| {
-                    let feedback_state =
-                        states.data_map.get::<SurfaceDmabufFeedbackState>().unwrap();
+                    let feedback_state = states.data_map.get::<SurfaceDmabufFeedbackState>().unwrap();
                     feedback_state.add_instance(&feedback)
                 });
 
@@ -151,9 +143,7 @@ where
     }
 }
 
-impl<D> Dispatch2<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, D>
-    for DmabufFeedbackData
-{
+impl<D> Dispatch2<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, D> for DmabufFeedbackData {
     fn request(
         &self,
         _state: &mut D,
@@ -172,9 +162,7 @@ impl<D> Dispatch2<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, D>
 
                 if let Some(surface) = self.surface.as_ref().and_then(|s| s.upgrade().ok()) {
                     compositor::with_states(&surface, |states| {
-                        if let Some(surface_state) =
-                            states.data_map.get::<SurfaceDmabufFeedbackState>()
-                        {
+                        if let Some(surface_state) = states.data_map.get::<SurfaceDmabufFeedbackState>() {
                             surface_state.remove_instance(resource);
                         }
                     })
@@ -213,9 +201,7 @@ where
             for (fourcc, modifiers) in &*self.formats {
                 // Modifier support got added in version 3
                 if zwp_dmabuf.version() < zwp_linux_dmabuf_v1::EVT_MODIFIER_SINCE {
-                    if modifiers.contains(&Modifier::Invalid)
-                        || modifiers.contains(&Modifier::Linear)
-                    {
+                    if modifiers.contains(&Modifier::Invalid) || modifiers.contains(&Modifier::Linear) {
                         zwp_dmabuf.format(*fourcc as u32);
                     }
                     continue;
@@ -322,14 +308,9 @@ where
                 flags,
             } => {
                 // create_dmabuf performs an implicit ensure_unused function call.
-                if let Some(dmabuf) = self.create_dmabuf(
-                    params,
-                    width,
-                    height,
-                    format,
-                    flags,
-                    *self.node.lock().unwrap(),
-                ) {
+                if let Some(dmabuf) =
+                    self.create_dmabuf(params, width, height, format, flags, *self.node.lock().unwrap())
+                {
                     if state.dmabuf_state().globals.contains_key(&self.id) {
                         let notifier = ImportNotifier::new(
                             params.clone(),
@@ -354,17 +335,11 @@ where
             } => {
                 // Client is killed if the if statement is not taken.
                 // create_dmabuf performs an implicit ensure_unused function call.
-                if let Some(dmabuf) = self.create_dmabuf(
-                    params,
-                    width,
-                    height,
-                    format,
-                    flags,
-                    *self.node.lock().unwrap(),
-                ) {
+                if let Some(dmabuf) =
+                    self.create_dmabuf(params, width, height, format, flags, *self.node.lock().unwrap())
+                {
                     if state.dmabuf_state().globals.contains_key(&self.id) {
-                        // The buffer isn't technically valid during data_init, but the client is
-                        // not allowed to use the buffer until ready.
+                        // The buffer isn't technically valid during data_init, but the client is not allowed to use the buffer until ready.
                         let buffer = data_init.init(buffer_id, dmabuf.clone());
                         let notifier = ImportNotifier::new(
                             params.clone(),
@@ -374,8 +349,8 @@ where
                         );
                         state.dmabuf_imported(&DmabufGlobal { id: self.id }, dmabuf, notifier);
                     } else {
-                        // Buffer import failed. The protocol documentation heavily implies killing
-                        // the client is the right thing to do here.
+                        // Buffer import failed. The protocol documentation heavily implies killing the
+                        // client is the right thing to do here.
                         params.post_error(
                             zwp_linux_buffer_params_v1::Error::InvalidWlBuffer,
                             "dmabuf global was destroyed on server",

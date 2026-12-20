@@ -1,27 +1,35 @@
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::{self, ZwpTabletToolV2};
-use wayland_server::backend::{ClientId, ObjectId};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, Dispatch, DisplayHandle, Resource, Weak};
+use wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_seat_v2::ZwpTabletSeatV2,
+    zwp_tablet_tool_v2::{self, ZwpTabletToolV2},
+};
+use wayland_server::{
+    Client, Dispatch, DisplayHandle, Resource, Weak,
+    backend::{ClientId, ObjectId},
+    protocol::wl_surface::WlSurface,
+};
 
-use crate::backend::input::{
-    ButtonState, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
+use crate::{
+    backend::input::{ButtonState, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType},
+    input::{
+        pointer::{CursorImageAttributes, CursorImageStatus},
+        tablet::{
+            Tablet, TabletSeat, TabletSeatHandler, TabletSeatTrait,
+            tool::{
+                self, AxisFrame, ButtonEvent, DownEvent, MotionEvent, TabletToolGrab, TabletToolHandle,
+                TabletToolInternal, TabletToolRc, TabletToolTarget, UpEvent, WeakTabletToolHandle,
+            },
+        },
+    },
+    utils::{Client as ClientCoords, Clock, Monotonic, Point, Serial, iter::new_locked_obj_iter_from_vec},
+    wayland::{
+        Dispatch2,
+        compositor::{self, CompositorHandler},
+        seat::{CURSOR_IMAGE_ROLE, WaylandFocus},
+    },
 };
-use crate::input::pointer::{CursorImageAttributes, CursorImageStatus};
-use crate::input::tablet::tool::{
-    self, AxisFrame, ButtonEvent, DownEvent, MotionEvent, TabletToolGrab, TabletToolHandle,
-    TabletToolInternal, TabletToolRc, TabletToolTarget, UpEvent, WeakTabletToolHandle,
-};
-use crate::input::tablet::{Tablet, TabletSeat, TabletSeatHandler, TabletSeatTrait};
-use crate::utils::iter::new_locked_obj_iter_from_vec;
-use crate::utils::{Client as ClientCoords, Clock, Monotonic, Point, Serial};
-use crate::wayland::Dispatch2;
-use crate::wayland::compositor::{self, CompositorHandler};
-use crate::wayland::seat::{CURSOR_IMAGE_ROLE, WaylandFocus};
 
 impl<D: TabletSeatHandler + 'static> TabletToolHandle<D> {
     fn new_bound<F>(descriptor: TabletToolDescriptor, default_grab: F) -> Self
@@ -49,10 +57,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolHandle<D> {
     }
 
     /// Return the raw [`ZwpTabletToolV2`] instance for a particular [`Client`]
-    pub fn client_tools<'a>(
-        &'a self,
-        client: &Client,
-    ) -> impl Iterator<Item = ZwpTabletToolV2> + 'a {
+    pub fn client_tools<'a>(&'a self, client: &Client) -> impl Iterator<Item = ZwpTabletToolV2> + 'a {
         let guard = self.arc.wp_tablet_tool.known_instances.lock().unwrap();
         new_locked_obj_iter_from_vec(guard, client.id())
     }
@@ -113,14 +118,9 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
             };
 
             if let Ok(client) = dh.get_client(seat.id()) {
-                tool.arc.wp_tablet_tool.new_instance(
-                    state,
-                    &client,
-                    dh,
-                    &seat,
-                    tool.clone(),
-                    tool_desc,
-                );
+                tool.arc
+                    .wp_tablet_tool
+                    .new_instance(state, &client, dh, &seat, tool.clone(), tool_desc);
             }
         }
 
@@ -214,20 +214,15 @@ impl WpTabletToolHandle {
         }
 
         wp_tool.done();
-        self.known_instances
-            .lock()
-            .unwrap()
-            .push(wp_tool.downgrade());
+        self.known_instances.lock().unwrap().push(wp_tool.downgrade());
 
         let guard = handle.arc.inner.lock().unwrap();
         if let Some((focus, _location)) = &guard.focus {
             if focus.same_client_as(&wp_tool.id()) {
                 if let Some(surface) = focus.wl_surface() {
                     let tablet = guard.tablet.as_ref().unwrap();
-                    if let Some(wp_tablet) = tablet
-                        .arc
-                        .wp_tablet
-                        .focused_tablet_for_seat(&surface, &seat.id())
+                    if let Some(wp_tablet) =
+                        tablet.arc.wp_tablet.focused_tablet_for_seat(&surface, &seat.id())
                     {
                         let serial = self.last_proximity_in.lock().unwrap().unwrap();
                         wp_tool.proximity_in(serial.into(), &wp_tablet, &surface);
@@ -257,11 +252,7 @@ impl WpTabletToolHandle {
         self.for_each_focused_tool(surface, |wp_tool| {
             let seat_id = &wp_tool.data::<TabletToolUserData<D>>().unwrap().seat_id;
 
-            let Some(wp_tablet) = tablet
-                .arc
-                .wp_tablet
-                .focused_tablet_for_seat(surface, seat_id)
-            else {
+            let Some(wp_tablet) = tablet.arc.wp_tablet.focused_tablet_for_seat(surface, seat_id) else {
                 return;
             };
 
@@ -387,9 +378,7 @@ impl Drop for WpTabletToolHandle {
         let mut guard = self.known_instances.lock().unwrap();
 
         for tool in guard.drain(..) {
-            let Ok(wp_tool) = tool.upgrade() else {
-                continue;
-            };
+            let Ok(wp_tool) = tool.upgrade() else { continue };
 
             wp_tool.removed();
         }
@@ -535,9 +524,7 @@ where
         let tablet_seat = seat.tablet_seat();
 
         if let Some(tool) = tablet_seat.get_tool(tool_descriptor) {
-            tool.arc
-                .wp_tablet_tool
-                .proximity_in::<D>(self, tablet, serial);
+            tool.arc.wp_tablet_tool.proximity_in::<D>(self, tablet, serial);
         }
     }
 

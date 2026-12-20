@@ -1,30 +1,34 @@
 #![allow(missing_docs)]
 
-#[cfg(feature = "wayland_frontend")]
-use std::cell::Cell;
-use std::sync::LazyLock;
-
-use super::{Color32F, ContextId};
-use crate::backend::SwapBuffersError;
-use crate::backend::allocator::Fourcc;
-use crate::backend::allocator::dmabuf::Dmabuf;
 #[cfg(all(
     feature = "wayland_frontend",
     feature = "use_system_lib",
     feature = "backend_egl"
 ))]
 use crate::backend::renderer::ImportEgl;
-use crate::backend::renderer::sync::SyncPoint;
-use crate::backend::renderer::{
-    DebugFlags, Frame, ImportDma, ImportMem, Renderer, RendererSuper, Texture, TextureFilter,
-};
-use crate::utils::{Buffer, Physical, Rectangle, Size, Transform};
 #[cfg(feature = "wayland_frontend")]
 use crate::{
     backend::renderer::{ImportDmaWl, ImportMemWl},
     reexports::wayland_server::protocol::wl_buffer,
     wayland::{self, compositor::SurfaceData, shm::BufferAccessError},
 };
+use crate::{
+    backend::{
+        SwapBuffersError,
+        allocator::{Fourcc, dmabuf::Dmabuf},
+        renderer::{
+            DebugFlags, Frame, ImportDma, ImportMem, Renderer, RendererSuper, Texture, TextureFilter,
+            sync::SyncPoint,
+        },
+    },
+    utils::{Buffer, Physical, Rectangle, Size, Transform},
+};
+
+#[cfg(feature = "wayland_frontend")]
+use std::cell::Cell;
+use std::sync::LazyLock;
+
+use super::{Color32F, ContextId};
 
 /// All [`DummyRenderer`] instances share the same static [`ContextId`].
 static CONTEXT_ID: LazyLock<ContextId<DummyTexture>> = LazyLock::new(ContextId::new);
@@ -132,7 +136,6 @@ impl ImportMemWl for DummyRenderer {
         _damage: &[Rectangle<i32, Buffer>],
     ) -> Result<Self::TextureId, Self::Error> {
         use std::ptr;
-
         use wayland::shm::with_buffer_contents;
         let ret = with_buffer_contents(buffer, |ptr, len, data| {
             let offset = data.offset as u32;
@@ -236,11 +239,7 @@ impl Frame for DummyFrame {
         CONTEXT_ID.clone()
     }
 
-    fn clear(
-        &mut self,
-        _color: Color32F,
-        _damage: &[Rectangle<i32, Physical>],
-    ) -> Result<(), Self::Error> {
+    fn clear(&mut self, _color: Color32F, _damage: &[Rectangle<i32, Physical>]) -> Result<(), Self::Error> {
         Ok(())
     }
 

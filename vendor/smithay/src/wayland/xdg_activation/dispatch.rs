@@ -1,10 +1,13 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use wayland_protocols::xdg::activation::v1::server::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
 
 use super::{ActivationTokenData, TokenBuilder, XdgActivationHandler, XdgActivationTokenData};
+
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 impl<D> Dispatch2<xdg_activation_v1::XdgActivationV1, D> for GlobalData

@@ -1,9 +1,11 @@
+use crate::{
+    backend::renderer::{
+        ImportAll, Renderer,
+        element::{AsRenderElements, Kind, surface::WaylandSurfaceRenderElement},
+    },
+    utils::{IsAlive, Physical, Point, Scale},
+};
 use wayland_server::protocol::wl_surface::WlSurface;
-
-use crate::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-use crate::backend::renderer::element::{AsRenderElements, Kind};
-use crate::backend::renderer::{ImportAll, Renderer};
-use crate::utils::{IsAlive, Physical, Point, Scale};
 
 /// A custom surface tree
 #[derive(Debug)]

@@ -1,7 +1,7 @@
 //! Module for Buffers created using Vulkan.
 //!
-//! The [`VulkanAllocator`] type implements the [`Allocator`] trait and [`VulkanImage`] implements
-//! [`Buffer`]. A [`VulkanImage`] may be exported as a [dmabuf](super::dmabuf).
+//! The [`VulkanAllocator`] type implements the [`Allocator`] trait and [`VulkanImage`] implements [`Buffer`].
+//! A [`VulkanImage`] may be exported as a [dmabuf](super::dmabuf).
 //!
 //! The Vulkan allocator supports up to Vulkan 1.3.
 //!
@@ -18,24 +18,32 @@
 
 pub mod format;
 
-use std::ffi::CStr;
-use std::fmt;
-use std::os::unix::io::{FromRawFd, OwnedFd};
-use std::sync::{Arc, Weak, mpsc};
+use std::{
+    ffi::CStr,
+    fmt,
+    os::unix::io::{FromRawFd, OwnedFd},
+    sync::{Arc, Weak, mpsc},
+};
 
 use ash::{ext, khr, vk};
 use bitflags::bitflags;
 use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use tracing::instrument;
 
-use super::dmabuf::{AsDmabuf, Dmabuf, MAX_PLANES};
-use super::{Allocator, Buffer};
-use crate::backend::allocator::dmabuf::DmabufFlags;
 #[cfg(feature = "backend_drm")]
 use crate::backend::drm::DrmNode;
-use crate::backend::vulkan::PhysicalDevice;
-use crate::backend::vulkan::version::Version;
-use crate::utils::{Buffer as BufferCoord, Size};
+use crate::{
+    backend::{
+        allocator::dmabuf::DmabufFlags,
+        vulkan::{PhysicalDevice, version::Version},
+    },
+    utils::{Buffer as BufferCoord, Size},
+};
+
+use super::{
+    Allocator, Buffer,
+    dmabuf::{AsDmabuf, Dmabuf, MAX_PLANES},
+};
 
 bitflags! {
     /// Flags to indicate the intended usage for a buffer.
@@ -101,8 +109,7 @@ pub enum Error {
     /// This error may occur for a few reasons:
     /// 1. There is no equivalent Vulkan format for the specified format code.
     /// 2. The driver does not support any of the specified modifiers for the format code.
-    /// 3. The driver does support some of the format, but the size of the buffer requested is too
-    ///    large.
+    /// 3. The driver does support some of the format, but the size of the buffer requested is too large.
     /// 4. The usage is empty
     #[error("format is not supported")]
     UnsupportedFormat,
@@ -147,8 +154,8 @@ impl VulkanAllocator {
 
     /// Returns the list of device extensions required by the Vulkan allocator.
     ///
-    /// This function may return a different list for each [`PhysicalDevice`], meaning each device
-    /// should be filtered using it's own call to this function.
+    /// This function may return a different list for each [`PhysicalDevice`], meaning each device should be
+    /// filtered using it's own call to this function.
     pub fn required_extensions(phd: &PhysicalDevice) -> Vec<&'static CStr> {
         // Always required extensions
         let mut extensions = vec![
@@ -181,14 +188,10 @@ impl VulkanAllocator {
     ///
     /// # Panics
     ///
-    /// - If the version of instance which created the [`PhysicalDevice`] is higher than
-    ///   [`VulkanAllocator::MAX_INSTANCE_VERSION`].
+    /// - If the version of instance which created the [`PhysicalDevice`] is higher than [`VulkanAllocator::MAX_INSTANCE_VERSION`].
     /// - If the default [`ImageUsageFlags`] are empty.
     #[instrument(err, skip(phd), fields(physical_device = phd.name()))]
-    pub fn new(
-        phd: &PhysicalDevice,
-        default_usage: ImageUsageFlags,
-    ) -> Result<VulkanAllocator, Error> {
+    pub fn new(phd: &PhysicalDevice, default_usage: ImageUsageFlags) -> Result<VulkanAllocator, Error> {
         // Panic if the instance version is too high
         if phd.instance().api_version() > Self::MAX_INSTANCE_VERSION {
             panic!("Exceeded maximum instance api version for VulkanAllocator (1.3 max)")
@@ -202,15 +205,10 @@ impl VulkanAllocator {
 
         // Get required extensions
         let extensions = Self::required_extensions(phd);
-        let extension_pointers = extensions
-            .iter()
-            .copied()
-            .map(CStr::as_ptr)
-            .collect::<Vec<_>>();
+        let extension_pointers = extensions.iter().copied().map(CStr::as_ptr).collect::<Vec<_>>();
 
-        // We don't actually submit any commands to the queue, but Vulkan requires that we create
-        // devices with at least one queue
-        // (VUID-VkDeviceCreateInfo-queueCreateInfoCount-arraylength).
+        // We don't actually submit any commands to the queue, but Vulkan requires that we create devices with
+        // at least one queue (VUID-VkDeviceCreateInfo-queueCreateInfoCount-arraylength).
         let queue_families = unsafe {
             phd.instance()
                 .handle()
@@ -223,9 +221,9 @@ impl VulkanAllocator {
             .position(|properties| properties.queue_flags.contains(vk::QueueFlags::TRANSFER))
             // If there is no transfer queue family, then try graphics (which must support transfer)
             .or_else(|| {
-                queue_families.iter().position(|properties| {
-                    properties.queue_flags.contains(vk::QueueFlags::GRAPHICS)
-                })
+                queue_families
+                    .iter()
+                    .position(|properties| properties.queue_flags.contains(vk::QueueFlags::GRAPHICS))
             })
             .ok_or(Error::Setup)?;
 
@@ -242,9 +240,7 @@ impl VulkanAllocator {
 
         // Load extension functions
         let extension_fns = ExtensionFns {
-            ext_image_format_modifier: ext::image_drm_format_modifier::Device::new(
-                instance, &device,
-            ),
+            ext_image_format_modifier: ext::image_drm_format_modifier::Device::new(instance, &device),
             khr_external_memory_fd: khr::external_memory_fd::Device::new(instance, &device),
         };
 
@@ -343,9 +339,7 @@ impl VulkanAllocator {
             return Err(Error::UnsupportedFormat);
         }
 
-        Ok(unsafe {
-            self.create_image(width, height, vk_format, vk_usage, fourcc, &modifiers[..])
-        }?)
+        Ok(unsafe { self.create_image(width, height, vk_format, vk_usage, fourcc, &modifiers[..]) }?)
     }
 
     /// Returns the [`PhysicalDevice`] this allocator was created with.
@@ -433,10 +427,7 @@ impl AsDmabuf for VulkanImage {
 
     #[profiling::function]
     fn export(&self) -> Result<Dmabuf, Self::Error> {
-        let device = self
-            .device
-            .upgrade()
-            .ok_or(ExportError::AllocatorDestroyed)?;
+        let device = self.device.upgrade().ok_or(ExportError::AllocatorDestroyed)?;
 
         // Implementation may be broken if the plane count is wrong.
         if self.format_plane_count == 0 {
@@ -464,8 +455,8 @@ impl AsDmabuf for VulkanImage {
         );
 
         for idx in 0..self.format_plane_count {
-            // get_image_subresource_layout only gets the layout of one memory plane. This mask
-            // specifies which plane should the layout be obtained for.
+            // get_image_subresource_layout only gets the layout of one memory plane. This mask specifies
+            // which plane should the layout be obtained for.
             let aspect_mask = match idx {
                 0 => vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
                 1 => vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
@@ -474,11 +465,9 @@ impl AsDmabuf for VulkanImage {
                 _ => unreachable!(),
             };
 
-            // VUID-vkGetImageSubresourceLayout-image-02270: All allocate images are created with
-            // drm tiling
+            // VUID-vkGetImageSubresourceLayout-image-02270: All allocate images are created with drm tiling
             let subresource = vk::ImageSubresource::default().aspect_mask(aspect_mask);
-            let layout =
-                unsafe { device.get_image_subresource_layout(self.inner.image, subresource) };
+            let layout = unsafe { device.get_image_subresource_layout(self.inner.image, subresource) };
             builder.add_plane(fd.clone(), layout.offset as u32, layout.row_pitch as u32);
         }
 
@@ -519,8 +508,7 @@ struct ImageInner {
     image: vk::Image,
     /// The first entry will always have a non-null device memory handle.
     ///
-    /// The other three entries may be a null handle or valid device memory (the latter with
-    /// disjoint dmabufs).
+    /// The other three entries may be a null handle or valid device memory (the latter with disjoint dmabufs).
     memory: vk::DeviceMemory,
 }
 
@@ -572,10 +560,9 @@ impl VulkanAllocator {
 
         match vk_format {
             Some(vk_format) => {
-                let mut image_drm_format_info =
-                    vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
-                        .drm_format_modifier(format.modifier.into())
-                        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+                let mut image_drm_format_info = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+                    .drm_format_modifier(format.modifier.into())
+                    .sharing_mode(vk::SharingMode::EXCLUSIVE);
                 let format_info = vk::PhysicalDeviceImageFormatInfo2::default()
                     .format(vk_format)
                     .ty(vk::ImageType::TYPE_2D)
@@ -586,8 +573,7 @@ impl VulkanAllocator {
                     .push_next(&mut image_drm_format_info);
                 let mut image_format_properties = vk::ImageFormatProperties2::default();
 
-                // VUID-vkGetPhysicalDeviceImageFormatProperties-tiling-02248: Must use
-                // vkGetPhysicalDeviceImageFormatProperties2
+                // VUID-vkGetPhysicalDeviceImageFormatProperties-tiling-02248: Must use vkGetPhysicalDeviceImageFormatProperties2
                 let result = unsafe {
                     self.phd
                         .instance()
@@ -683,8 +669,7 @@ impl VulkanAllocator {
             todo!()
         }
 
-        // Now that the list of valid modifiers is known, create an image using one of the
-        // modifiers.
+        // Now that the list of valid modifiers is known, create an image using one of the modifiers.
         let mut modifier_list =
             vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(modifiers);
         let mut external_memory_image_create_info = vk::ExternalMemoryImageCreateInfo::default()
@@ -721,8 +706,7 @@ impl VulkanAllocator {
         // The image is placed in a scope guard to safely handle future allocation failures.
         let mut guard = scopeguard::guard(
             ImageInner {
-                // This is the only spot where ? may be used to detect and error since no previous
-                // handles have been created.
+                // This is the only spot where ? may be used to detect and error since no previous handles have been created.
                 image: unsafe { self.device.create_image(&image_create_info, None) }?,
                 memory: vk::DeviceMemory::null(),
             },
@@ -736,10 +720,7 @@ impl VulkanAllocator {
             unsafe {
                 self.extension_fns
                     .ext_image_format_modifier
-                    .get_image_drm_format_modifier_properties(
-                        guard.image,
-                        &mut image_modifier_properties,
-                    )
+                    .get_image_drm_format_modifier_properties(guard.image, &mut image_modifier_properties)
             }?;
 
             DrmFormat {
@@ -770,8 +751,7 @@ impl VulkanAllocator {
             // Allocate memory for the image.
             guard.memory = self.device.allocate_memory(&alloc_create_info, None)?;
             // Finally bind the memory to the image
-            self.device
-                .bind_image_memory(guard.image, guard.memory, 0)?;
+            self.device.bind_image_memory(guard.image, guard.memory, 0)?;
         }
 
         // Initialization is complete, prevent the scope guard from running it's dropfn.

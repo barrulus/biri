@@ -1,28 +1,30 @@
-use std::any::Any;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::sync::{Arc, Mutex};
-
-use tracing::{error, instrument, warn};
-use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::protocol::wl_surface::WlSurface;
-
-use super::{CommitCounter, DamageBag, DamageSet, DamageSnapshot, SurfaceView};
-use crate::backend::renderer::element::RenderElement;
-use crate::backend::renderer::{
-    ContextId, ErasedContextId, ImportAll, Renderer, Texture, buffer_dimensions, buffer_has_alpha,
-};
-use crate::utils::{
-    Buffer as BufferCoord, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
-};
-use crate::wayland::compositor::{
-    self, BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
-    SurfaceAttributes, SurfaceData, TraversalAction, add_destruction_hook, is_sync_subsurface,
-    with_surface_tree_downward, with_surface_tree_upward,
-};
 #[cfg(feature = "backend_drm")]
 use crate::wayland::drm_syncobj::{DrmSyncPoint, DrmSyncobjCachedState};
-use crate::wayland::viewporter;
+use crate::{
+    backend::renderer::{
+        ContextId, ErasedContextId, ImportAll, Renderer, Texture, buffer_dimensions, buffer_has_alpha,
+        element::RenderElement,
+    },
+    utils::{Buffer as BufferCoord, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    wayland::{
+        compositor::{
+            self, BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
+            SurfaceAttributes, SurfaceData, TraversalAction, add_destruction_hook, is_sync_subsurface,
+            with_surface_tree_downward, with_surface_tree_upward,
+        },
+        viewporter,
+    },
+};
+
+use std::{
+    any::Any,
+    collections::{HashMap, hash_map::Entry},
+    sync::{Arc, Mutex},
+};
+
+use super::{CommitCounter, DamageBag, DamageSet, DamageSnapshot, SurfaceView};
+use tracing::{error, instrument, warn};
+use wayland_server::protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface};
 
 /// Type stored in WlSurface states data_map
 ///
@@ -50,8 +52,7 @@ pub struct RendererSurfaceState {
 
 /// SAFETY: Only thing unsafe here is the `Box<dyn Any>`, which are the textures.
 /// Those are guarded by our Renderers handling thread-safety and the `ContextId`.
-/// Theoretically a renderer could be thread-safe, but its texture type isn't, but that is **very**
-/// theoretical.
+/// Theoretically a renderer could be thread-safe, but its texture type isn't, but that is **very** theoretical.
 unsafe impl Send for RendererSurfaceState {}
 unsafe impl Sync for RendererSurfaceState {}
 
@@ -99,11 +100,7 @@ impl Buffer {
 
     /// Create a buffer with explicit acquire and release sync points
     #[cfg(feature = "backend_drm")]
-    pub fn with_explicit(
-        buffer: WlBuffer,
-        acquire_point: DrmSyncPoint,
-        release_point: DrmSyncPoint,
-    ) -> Self {
+    pub fn with_explicit(buffer: WlBuffer, acquire_point: DrmSyncPoint, release_point: DrmSyncPoint) -> Self {
         Self {
             inner: Arc::new(InnerBuffer {
                 buffer,
@@ -159,9 +156,8 @@ impl RendererSurfaceState {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 self.buffer_dimensions = buffer_dimensions(&buffer);
                 if self.buffer_dimensions.is_none() {
-                    // This results in us rendering nothing (can happen e.g. for failed
-                    // egl-buffer-calls), but it is better than crashing the
-                    // compositor for a bad buffer
+                    // This results in us rendering nothing (can happen e.g. for failed egl-buffer-calls),
+                    // but it is better than crashing the compositor for a bad buffer
                     self.reset();
                     return;
                 }
@@ -204,10 +200,11 @@ impl RendererSurfaceState {
             let buffer_damage = attrs.damage.drain(..).flat_map(|dmg| {
                 match dmg {
                     Damage::Buffer(rect) => rect,
-                    Damage::Surface(rect) => surface_view
-                        .rect_to_local(rect)
-                        .to_i32_up()
-                        .to_buffer(self.buffer_scale, self.buffer_transform, &surface_size),
+                    Damage::Surface(rect) => surface_view.rect_to_local(rect).to_i32_up().to_buffer(
+                        self.buffer_scale,
+                        self.buffer_transform,
+                        &surface_size,
+                    ),
                 }
                 .intersection(Rectangle::from_size(buffer_dimensions))
             });
@@ -218,8 +215,7 @@ impl RendererSurfaceState {
         if new_buffer || surface_view_changed {
             self.opaque_regions.clear();
             if !self.buffer_has_alpha.unwrap_or(true) {
-                self.opaque_regions
-                    .push(Rectangle::from_size(surface_view.dst))
+                self.opaque_regions.push(Rectangle::from_size(surface_view.dst))
             } else if let Some(region_attributes) = &attrs.opaque_region {
                 let opaque_regions = region_attributes
                     .rects
@@ -227,12 +223,10 @@ impl RendererSurfaceState {
                     .map(|(kind, rect)| {
                         let dest_size = surface_view.dst;
 
-                        let rect_constrained_loc =
-                            rect.loc.constrain(Rectangle::from_size(dest_size));
-                        let rect_clamped_size = rect.size.clamp(
-                            (0, 0),
-                            (dest_size.to_point() - rect_constrained_loc).to_size(),
-                        );
+                        let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
+                        let rect_clamped_size = rect
+                            .size
+                            .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
 
                         let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
 
@@ -252,10 +246,8 @@ impl RendererSurfaceState {
                                     new_regions.extend(added_regions);
                                 }
                                 RectangleKind::Subtract => {
-                                    new_regions = Rectangle::subtract_rects_many_in_place(
-                                        new_regions,
-                                        [rect],
-                                    );
+                                    new_regions =
+                                        Rectangle::subtract_rects_many_in_place(new_regions, [rect]);
                                 }
                             }
 
@@ -270,9 +262,8 @@ impl RendererSurfaceState {
 
     /// Get the current commit position of this surface
     ///
-    /// The position should be saved after calling
-    /// [`damage_since`](RendererSurfaceState::damage_since) and provided as the commit in the
-    /// next call.
+    /// The position should be saved after calling [`damage_since`](RendererSurfaceState::damage_since) and
+    /// provided as the commit in the next call.
     pub fn current_commit(&self) -> CommitCounter {
         self.damage.current_commit()
     }
@@ -331,9 +322,7 @@ impl RendererSurfaceState {
     where
         T: Texture + 'static,
     {
-        self.textures
-            .get(&id.erased())
-            .and_then(|e| e.downcast_ref())
+        self.textures.get(&id.erased()).and_then(|e| e.downcast_ref())
     }
 
     /// Gets the opaque regions of this surface
@@ -424,11 +413,7 @@ pub fn on_commit_buffer_handler<D: 'static>(surface: &WlSurface) {
 }
 
 impl SurfaceView {
-    fn from_states(
-        states: &SurfaceData,
-        surface_size: Size<i32, Logical>,
-        client_scale: f64,
-    ) -> SurfaceView {
+    fn from_states(states: &SurfaceData, surface_size: Size<i32, Logical>, client_scale: f64) -> SurfaceView {
         viewporter::ensure_viewport_valid(states, surface_size);
         let mut viewport_state = states.cached_state.get::<viewporter::ViewportCachedState>();
         let viewport = viewport_state.current();
@@ -601,13 +586,11 @@ where
     result
 }
 
-/// Draws the render elements using a given [`Renderer`] and
-/// [`Frame`](crate::backend::renderer::Frame)
+/// Draws the render elements using a given [`Renderer`] and [`Frame`](crate::backend::renderer::Frame)
 ///
 /// - `scale` needs to be equivalent to the fractional scale the rendered result should have.
 /// - `location` is the position the surface should be drawn at.
-/// - `damage` is the set of regions that should be drawn relative to the same origin as the
-///   location.
+/// - `damage` is the set of regions that should be drawn relative to the same origin as the location.
 ///
 /// Note: This element will render nothing, if you are not using
 /// [`crate::backend::renderer::utils::on_commit_buffer_handler`]
@@ -664,8 +647,7 @@ where
     render_damage = render_damage
         .into_iter()
         .fold(Vec::new(), |new_damage, mut rect| {
-            // replace with drain_filter, when that becomes stable to reuse the original Vec's
-            // memory
+            // replace with drain_filter, when that becomes stable to reuse the original Vec's memory
             let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = new_damage
                 .into_iter()
                 .partition(|other| other.overlaps_or_touches(rect));
@@ -697,14 +679,7 @@ where
             continue;
         }
 
-        element.draw(
-            frame,
-            element.src(),
-            element_geometry,
-            &element_damage,
-            &[],
-            None,
-        )?;
+        element.draw(frame, element.src(), element_geometry, &element_damage, &[], None)?;
     }
 
     Ok(Some(render_damage))

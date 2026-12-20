@@ -1,8 +1,9 @@
-use std::os::unix::io::OwnedFd;
-use std::time::Duration;
+use std::{os::unix::io::OwnedFd, time::Duration};
 
-use crate::backend::egl::fence::EGLFence;
-use crate::backend::renderer::sync::{Fence, Interrupted};
+use crate::backend::{
+    egl::fence::EGLFence,
+    renderer::sync::{Fence, Interrupted},
+};
 
 impl Fence for EGLFence {
     fn wait(&self) -> Result<(), Interrupted> {
@@ -21,7 +22,6 @@ impl Fence for EGLFence {
     }
 
     fn is_signaled(&self) -> bool {
-        self.client_wait(Some(Duration::ZERO), false)
-            .unwrap_or(false)
+        self.client_wait(Some(Duration::ZERO), false).unwrap_or(false)
     }
 }

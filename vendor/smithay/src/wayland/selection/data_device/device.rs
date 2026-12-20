@@ -1,21 +1,31 @@
 use std::cell::RefCell;
 
 use tracing::debug;
-use wayland_server::protocol::wl_data_device::{self, WlDataDevice};
-use wayland_server::protocol::wl_seat::WlSeat;
-use wayland_server::{Client, DataInit, DisplayHandle, Resource};
+use wayland_server::{
+    Client, DataInit, DisplayHandle, Resource,
+    protocol::{
+        wl_data_device::{self, WlDataDevice},
+        wl_seat::WlSeat,
+    },
+};
+
+use crate::{
+    input::{Seat, SeatHandler, dnd::DndFocus},
+    utils::Serial,
+    wayland::{
+        Dispatch2, compositor,
+        seat::WaylandFocus,
+        selection::{
+            SelectionTarget,
+            device::SelectionDevice,
+            offer::OfferReplySource,
+            seat_data::SeatData,
+            source::{SelectionSource, SelectionSourceProvider},
+        },
+    },
+};
 
 use super::{DataDeviceHandler, GrabType};
-use crate::input::dnd::DndFocus;
-use crate::input::{Seat, SeatHandler};
-use crate::utils::Serial;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::selection::SelectionTarget;
-use crate::wayland::selection::device::SelectionDevice;
-use crate::wayland::selection::offer::OfferReplySource;
-use crate::wayland::selection::seat_data::SeatData;
-use crate::wayland::selection::source::{SelectionSource, SelectionSourceProvider};
-use crate::wayland::{Dispatch2, compositor};
 
 /// WlSurface role of drag and drop icon
 pub const DND_ICON_ROLE: &str = "dnd_icon";
@@ -186,17 +196,9 @@ where
         }
     }
 
-    fn destroyed(
-        &self,
-        _state: &mut D,
-        _client: wayland_server::backend::ClientId,
-        resource: &WlDataDevice,
-    ) {
+    fn destroyed(&self, _state: &mut D, _client: wayland_server::backend::ClientId, resource: &WlDataDevice) {
         if let Some(seat) = Seat::<D>::from_resource(&self.wl_seat) {
-            if let Some(seat_data) = seat
-                .user_data()
-                .get::<RefCell<SeatData<D::SelectionUserData>>>()
-            {
+            if let Some(seat_data) = seat.user_data().get::<RefCell<SeatData<D::SelectionUserData>>>() {
                 seat_data.borrow_mut().retain_devices(|ndd| match ndd {
                     SelectionDevice::DataDevice(ndd) => ndd != resource,
                     _ => true,

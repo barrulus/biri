@@ -9,11 +9,10 @@
 //! After you have instantiated an [`Output`] you need to use [`Output::create_global`]
 //! to advertise a new output global to clients.
 //! The resulting `GlobalId` can later be destroyed again to stop advertising it
-//! without destroying it's state. E.g. in case the matching physical output got disabled at
-//! runtime.
+//! without destroying it's state. E.g. in case the matching physical output got disabled at runtime.
 //!
-//! If you change the properties of your output (if the current resolution mode changes for
-//! example), it'll automatically forward any changes to the clients.
+//! If you change the properties of your output (if the current resolution mode changes for example),
+//! it'll automatically forward any changes to the clients.
 //!
 //! Additional protocols may piggy-back on this type.
 //! E.g. to also advertise an xdg-output for every wl-output you can use
@@ -72,26 +71,34 @@
 mod handlers;
 pub(crate) mod xdg;
 
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::{fmt, mem};
+use std::fmt;
+use std::mem;
+use std::sync::{Arc, atomic::Ordering};
+
+use crate::{
+    output::{Inner, Mode, Output, Scale, Subpixel, WeakOutput},
+    utils::iter::new_locked_obj_iter,
+};
 
 use portable_atomic::AtomicF64;
 use tracing::info;
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_output::{
-    Mode as WMode, Subpixel as WlSubpixel, Transform, WlOutput,
+use wayland_server::{
+    Client, DisplayHandle, GlobalDispatch, Resource,
+    backend::{ClientId, GlobalId},
+    protocol::{
+        wl_output::{Mode as WMode, Subpixel as WlSubpixel, Transform, WlOutput},
+        wl_surface,
+    },
 };
-use wayland_server::protocol::wl_surface;
-use wayland_server::{Client, DisplayHandle, GlobalDispatch, Resource};
+
+use crate::{
+    utils::{Logical, Point},
+    wayland::GlobalData,
+};
 
 pub use self::handlers::XdgOutputUserData;
-use crate::output::{Inner, Mode, Output, Scale, Subpixel, WeakOutput};
-use crate::utils::iter::new_locked_obj_iter;
-use crate::utils::{Logical, Point};
-use crate::wayland::GlobalData;
 
 /// State of Smithay output manager
 #[derive(Debug, Default)]
@@ -233,9 +240,7 @@ impl Output {
 
     /// Attempt to retrieve a [`Output`] from an existing resource
     pub fn from_resource(output: &WlOutput) -> Option<Output> {
-        output
-            .data::<OutputUserData>()
-            .and_then(|ud| ud.output.upgrade())
+        output.data::<OutputUserData>().and_then(|ud| ud.output.upgrade())
     }
 
     pub(crate) fn wl_change_current_state(
@@ -264,8 +269,7 @@ impl Output {
 
             let data = output.data::<OutputUserData>().unwrap();
             let client_scale = data.client_scale.load(Ordering::Acquire);
-            let scale_changed =
-                client_scale != data.last_client_scale.swap(client_scale, Ordering::AcqRel);
+            let scale_changed = client_scale != data.last_client_scale.swap(client_scale, Ordering::AcqRel);
 
             if let Some(mode) = new_mode {
                 output.mode(flags, mode.size.w, mode.size.h, mode.refresh);
@@ -274,9 +278,7 @@ impl Output {
                 inner.send_geometry_to(&output);
             }
             if (new_scale.is_some() || scale_changed) && output.version() >= 2 {
-                let scale = (inner.scale.integer_scale() as f64 / client_scale)
-                    .max(1.)
-                    .ceil() as i32;
+                let scale = (inner.scale.integer_scale() as f64 / client_scale).max(1.).ceil() as i32;
                 output.scale(scale);
             }
             if output.version() >= 2 {

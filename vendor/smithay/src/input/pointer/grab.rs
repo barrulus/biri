@@ -2,15 +2,17 @@ use std::fmt;
 
 use downcast_rs::{Downcast, impl_downcast};
 
-use super::{
-    AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
-    GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
-    GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent, PointerInnerHandle,
-    RelativeMotionEvent,
+use crate::{
+    backend::input::ButtonState,
+    input::SeatHandler,
+    utils::{Logical, Point},
 };
-use crate::backend::input::ButtonState;
-use crate::input::SeatHandler;
-use crate::utils::{Logical, Point};
+
+use super::{
+    AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+    GestureSwipeUpdateEvent, MotionEvent, PointerInnerHandle, RelativeMotionEvent,
+};
 
 /// A trait to implement a pointer grab
 ///
@@ -22,28 +24,25 @@ use crate::utils::{Logical, Point};
 /// interface mimics the [`PointerHandle`](super::PointerHandle) interface.
 ///
 /// Any interactions with [`PointerHandle`](super::PointerHandle)
-/// should be done using [`PointerInnerHandle`], as handle is borrowed/locked before grab methods
-/// are called, so calling methods on [`PointerHandle`](super::PointerHandle) would result in a
-/// deadlock.
+/// should be done using [`PointerInnerHandle`], as handle is borrowed/locked before grab methods are called,
+/// so calling methods on [`PointerHandle`](super::PointerHandle) would result in a deadlock.
 ///
 /// If your logic decides that the grab should end, both [`PointerInnerHandle`]
 /// and [`PointerHandle`](super::PointerHandle) have
 /// a method to change it.
 ///
-/// When your grab ends (either as you requested it or if it was forcefully cancelled by the
-/// server), the struct implementing this trait will be dropped. As such you should put clean-up
-/// logic in the destructor, rather than trying to guess when the grab will end.
+/// When your grab ends (either as you requested it or if it was forcefully cancelled by the server),
+/// the struct implementing this trait will be dropped. As such you should put clean-up logic in the destructor,
+/// rather than trying to guess when the grab will end.
 pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     /// A motion was reported
     ///
     /// This method allows you attach additional behavior to a motion event, possibly altering it.
-    /// You generally will want to invoke `PointerInnerHandle::motion()` as part of your processing.
-    /// If you don't, the rest of the compositor will behave as if the motion event never
-    /// occurred.
+    /// You generally will want to invoke `PointerInnerHandle::motion()` as part of your processing. If you
+    /// don't, the rest of the compositor will behave as if the motion event never occurred.
     ///
-    /// Some grabs (such as drag'n'drop, shell resize and motion) unset the focus while they are
-    /// active, this is achieved by just setting the focus to `None` when invoking
-    /// `PointerInnerHandle::motion()`.
+    /// Some grabs (such as drag'n'drop, shell resize and motion) unset the focus while they are active,
+    /// this is achieved by just setting the focus to `None` when invoking `PointerInnerHandle::motion()`.
     fn motion(
         &mut self,
         data: &mut D,
@@ -53,10 +52,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// Relative motion was reported
     ///
-    /// This method allows you attach additional behavior to a relative motion event, possibly
-    /// altering it. You generally will want to invoke `PointerInnerHandle::relative_motion()`
-    /// as part of your processing. If you don't, the rest of the compositor will behave as if
-    /// the motion event never occurred.
+    /// This method allows you attach additional behavior to a relative motion event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::relative_motion()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the motion event never occurred.
     fn relative_motion(
         &mut self,
         data: &mut D,
@@ -67,16 +65,14 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     /// A button press was reported
     ///
     /// This method allows you attach additional behavior to a button event, possibly altering it.
-    /// You generally will want to invoke `PointerInnerHandle::button()` as part of your processing.
-    /// If you don't, the rest of the compositor will behave as if the button event never
-    /// occurred.
+    /// You generally will want to invoke `PointerInnerHandle::button()` as part of your processing. If you
+    /// don't, the rest of the compositor will behave as if the button event never occurred.
     fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent);
     /// An axis scroll was reported
     ///
     /// This method allows you attach additional behavior to an axis event, possibly altering it.
-    /// You generally will want to invoke `PointerInnerHandle::axis()` as part of your processing.
-    /// If you don't, the rest of the compositor will behave as if the axis event never
-    /// occurred.
+    /// You generally will want to invoke `PointerInnerHandle::axis()` as part of your processing. If you
+    /// don't, the rest of the compositor will behave as if the axis event never occurred.
     fn axis(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, details: AxisFrame);
     /// End of a pointer frame
     ///
@@ -84,10 +80,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     fn frame(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>);
     /// A pointer of a given seat started a swipe gesture
     ///
-    /// This method allows you attach additional behavior to a swipe gesture begin event, possibly
-    /// altering it. You generally will want to invoke
-    /// `PointerInnerHandle::gesture_swipe_begin()` as part of your processing. If you don't,
-    /// the rest of the compositor will behave as if the event never occurred.
+    /// This method allows you attach additional behavior to a swipe gesture begin event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_swipe_begin()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_swipe_begin(
         &mut self,
         data: &mut D,
@@ -96,10 +91,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat updated a swipe gesture
     ///
-    /// This method allows you attach additional behavior to a swipe gesture update event, possibly
-    /// altering it. You generally will want to invoke
-    /// `PointerInnerHandle::gesture_swipe_update()` as part of your processing. If you don't,
-    /// the rest of the compositor will behave as if the event never occurred.
+    /// This method allows you attach additional behavior to a swipe gesture update event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_swipe_update()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_swipe_update(
         &mut self,
         data: &mut D,
@@ -108,10 +102,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat ended a swipe gesture
     ///
-    /// This method allows you attach additional behavior to a swipe gesture end event, possibly
-    /// altering it. You generally will want to invoke `PointerInnerHandle::gesture_swipe_end()`
-    /// as part of your processing. If you don't, the rest of the compositor will behave as if
-    /// the event never occurred.
+    /// This method allows you attach additional behavior to a swipe gesture end event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_swipe_end()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_swipe_end(
         &mut self,
         data: &mut D,
@@ -120,10 +113,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat started a pinch gesture
     ///
-    /// This method allows you attach additional behavior to a pinch gesture begin event, possibly
-    /// altering it. You generally will want to invoke
-    /// `PointerInnerHandle::gesture_pinch_begin()` as part of your processing. If you don't,
-    /// the rest of the compositor will behave as if the event never occurred.
+    /// This method allows you attach additional behavior to a pinch gesture begin event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_pinch_begin()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_pinch_begin(
         &mut self,
         data: &mut D,
@@ -132,10 +124,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat updated a pinch gesture
     ///
-    /// This method allows you attach additional behavior to a pinch gesture update event, possibly
-    /// altering it. You generally will want to invoke
-    /// `PointerInnerHandle::gesture_pinch_update()` as part of your processing. If you don't,
-    /// the rest of the compositor will behave as if the event never occurred.
+    /// This method allows you attach additional behavior to a pinch gesture update event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_pinch_update()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_pinch_update(
         &mut self,
         data: &mut D,
@@ -144,10 +135,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat ended a pinch gesture
     ///
-    /// This method allows you attach additional behavior to a pinch gesture end event, possibly
-    /// altering it. You generally will want to invoke `PointerInnerHandle::gesture_pinch_end()`
-    /// as part of your processing. If you don't, the rest of the compositor will behave as if
-    /// the event never occurred.
+    /// This method allows you attach additional behavior to a pinch gesture end event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_pinch_end()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_pinch_end(
         &mut self,
         data: &mut D,
@@ -156,10 +146,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat started a hold gesture
     ///
-    /// This method allows you attach additional behavior to a hold gesture begin event, possibly
-    /// altering it. You generally will want to invoke
-    /// `PointerInnerHandle::gesture_hold_begin()` as part of your processing. If you don't, the
-    /// rest of the compositor will behave as if the event never occurred.
+    /// This method allows you attach additional behavior to a hold gesture begin event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_hold_begin()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_hold_begin(
         &mut self,
         data: &mut D,
@@ -168,10 +157,9 @@ pub trait PointerGrab<D: SeatHandler>: Send + Downcast {
     );
     /// A pointer of a given seat ended a hold gesture
     ///
-    /// This method allows you attach additional behavior to a hold gesture end event, possibly
-    /// altering it. You generally will want to invoke `PointerInnerHandle::gesture_hold_end()`
-    /// as part of your processing. If you don't, the rest of the compositor will behave as if
-    /// the event never occurred.
+    /// This method allows you attach additional behavior to a hold gesture end event, possibly altering it.
+    /// You generally will want to invoke `PointerInnerHandle::gesture_hold_end()` as part of your processing.
+    /// If you don't, the rest of the compositor will behave as if the event never occurred.
     fn gesture_hold_end(
         &mut self,
         data: &mut D,
@@ -242,12 +230,7 @@ impl<D: SeatHandler + 'static> PointerGrab<D> for DefaultGrab {
         handle.relative_motion(data, focus, event);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut PointerInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent) {
         handle.button(data, event);
         if event.state == ButtonState::Pressed {
             let grab = data.click_grab(GrabStartData {
@@ -401,12 +384,7 @@ impl<D: SeatHandler + 'static> PointerGrab<D> for ClickGrab<D> {
         handle.relative_motion(data, focus, event);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut PointerInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent) {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
             // no more buttons are pressed, release the grab

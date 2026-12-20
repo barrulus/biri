@@ -4,8 +4,8 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation, create [`ViewporterState`], store it in your `State` struct
-//! and implement the required traits, as shown in this example:
+//! To initialize this implementation, create [`ViewporterState`], store it in your `State` struct and
+//! implement the required traits, as shown in this example:
 //!
 //! ```
 //! use smithay::wayland::viewporter::ViewporterState;
@@ -53,13 +53,16 @@ use std::sync::Mutex;
 
 use tracing::trace;
 use wayland_protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId, protocol::wl_surface,
+};
+
+use crate::{
+    utils::{Client, Logical, Rectangle, Size},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 use super::compositor::{self, Cacheable, CompositorHandler, SurfaceData, with_states};
-use crate::utils::{Client, Logical, Rectangle, Size};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 /// State of the wp_viewporter Global
 #[derive(Debug)]
@@ -210,12 +213,7 @@ where
                     });
                 }
             }
-            wp_viewport::Request::SetSource {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            wp_viewport::Request::SetSource { x, y, width, height } => {
                 // If all of x, y, width and height are -1.0, the source rectangle is unset instead.
                 // Any other set of values where width or height are zero or negative,
                 // or x or y are negative, raise the bad_value protocol error.
@@ -233,10 +231,7 @@ where
                 // If the wl_surface associated with the wp_viewport is destroyed,
                 // all wp_viewport requests except 'destroy' raise the protocol error no_surface.
                 let Ok(surface) = self.surface.upgrade() else {
-                    resource.post_error(
-                        wp_viewport::Error::NoSurface,
-                        "the wl_surface was destroyed",
-                    );
+                    resource.post_error(wp_viewport::Error::NoSurface, "the wl_surface was destroyed");
                     return;
                 };
 
@@ -271,10 +266,7 @@ where
                 // If the wl_surface associated with the wp_viewport is destroyed,
                 // all wp_viewport requests except 'destroy' raise the protocol error no_surface.
                 let Ok(surface) = self.surface.upgrade() else {
-                    resource.post_error(
-                        wp_viewport::Error::NoSurface,
-                        "the wl_surface was destroyed",
-                    );
+                    resource.post_error(wp_viewport::Error::NoSurface, "the wl_surface was destroyed");
                     return;
                 };
 
@@ -334,10 +326,7 @@ fn viewport_pre_commit_hook<D: 'static>(
                 && src_size != src_size.map(|s| Size::from((s.w as i32, s.h as i32)).to_f64())
             {
                 if let Ok(viewport) = viewport.0.upgrade() {
-                    viewport.post_error(
-                        wp_viewport::Error::BadSize,
-                        "destination size is not integer",
-                    );
+                    viewport.post_error(wp_viewport::Error::BadSize, "destination size is not integer");
                 }
             }
         }

@@ -60,8 +60,7 @@ impl IdleInhibitManagerState {
         D: IdleInhibitHandler,
         D: 'static,
     {
-        let global =
-            display.create_global::<D, ZwpIdleInhibitManagerV1, _>(MANAGER_VERSION, GlobalData);
+        let global = display.create_global::<D, ZwpIdleInhibitManagerV1, _>(MANAGER_VERSION, GlobalData);
 
         Self { global }
     }

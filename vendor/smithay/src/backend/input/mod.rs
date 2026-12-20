@@ -12,6 +12,7 @@ pub use tablet::{
     TabletToolCapabilities, TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent,
     TabletToolTipEvent, TabletToolTipState, TabletToolType,
 };
+
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::protocol::wl_pointer;
 
@@ -191,8 +192,8 @@ pub enum ButtonState {
 pub trait PointerButtonEvent<B: InputBackend>: Event<B> {
     /// Pressed button of the event.
     ///
-    /// This may return [`None`] if the button pressed in the event is not a standard mouse button.
-    /// You may obtain the button code using [`PointerButtonEvent::button_code`].
+    /// This may return [`None`] if the button pressed in the event is not a standard mouse button. You may
+    /// obtain the button code using [`PointerButtonEvent::button_code`].
     fn button(&self) -> Option<MouseButton> {
         // These values are coming from <linux/input-event-codes.h>.
         const BTN_LEFT: u32 = 0x110;
@@ -416,14 +417,12 @@ impl From<AxisRelativeDirection> for wl_pointer::AxisRelativeDirection {
 pub trait PointerAxisEvent<B: InputBackend>: Event<B> {
     /// Amount of scrolling in pixels on the given [`Axis`].
     ///
-    /// Guaranteed to be `Some` when source returns either [`AxisSource::Finger`] or
-    /// [`AxisSource::Continuous`].
+    /// Guaranteed to be `Some` when source returns either [`AxisSource::Finger`] or [`AxisSource::Continuous`].
     fn amount(&self, axis: Axis) -> Option<f64>;
 
     /// Amount of scrolling in discrete steps on the given [`Axis`].
     ///
-    /// Guaranteed to be `Some` when source returns either [`AxisSource::Wheel`] or
-    /// [`AxisSource::WheelTilt`].
+    /// Guaranteed to be `Some` when source returns either [`AxisSource::Wheel`] or [`AxisSource::WheelTilt`].
     fn amount_v120(&self, axis: Axis) -> Option<f64>;
 
     /// Source of the scroll event.
@@ -463,12 +462,10 @@ pub trait PointerMotionEvent<B: InputBackend>: Event<B> {
         (self.delta_x_unaccel(), self.delta_y_unaccel()).into()
     }
 
-    /// Delta on the x axis between the last and new pointer device position interpreted as pixel
-    /// movement
+    /// Delta on the x axis between the last and new pointer device position interpreted as pixel movement
     fn delta_x(&self) -> f64;
 
-    /// Delta on the y axis between the last and new pointer device position interpreted as pixel
-    /// movement
+    /// Delta on the y axis between the last and new pointer device position interpreted as pixel movement
     fn delta_y(&self) -> f64;
 
     /// Unaccelerated delta on the x axis between the last and new pointer device position

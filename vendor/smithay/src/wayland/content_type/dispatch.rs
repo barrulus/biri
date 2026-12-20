@@ -1,9 +1,8 @@
-use wayland_protocols::wp::content_type::v1::server::wp_content_type_manager_v1::{
-    self, WpContentTypeManagerV1,
+use wayland_protocols::wp::content_type::v1::server::{
+    wp_content_type_manager_v1::{self, WpContentTypeManagerV1},
+    wp_content_type_v1::{self, WpContentTypeV1},
 };
-use wayland_protocols::wp::content_type::v1::server::wp_content_type_v1::{self, WpContentTypeV1};
-use wayland_server::backend::ClientId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource, backend::ClientId};
 
 use super::{ContentTypeSurfaceCachedState, ContentTypeSurfaceData, ContentTypeUserData};
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};

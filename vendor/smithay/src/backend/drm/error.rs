@@ -1,9 +1,9 @@
-use std::io::{self, ErrorKind};
-use std::path::PathBuf;
-
-use drm::control::{Mode, RawResourceHandle, connector, crtc, plane};
-
 use crate::backend::SwapBuffersError;
+use drm::control::{Mode, RawResourceHandle, connector, crtc, plane};
+use std::{
+    io::{self, ErrorKind},
+    path::PathBuf,
+};
 
 /// DRM access error
 #[derive(Debug, thiserror::Error)]
@@ -46,15 +46,11 @@ pub enum Error {
     /// The given plane cannot be used with the given crtc
     #[error("Plane `{1:?}` is not compatible for use with crtc `{0:?}`")]
     PlaneNotCompatible(crtc::Handle, plane::Handle),
-    /// The given configuration does not specify a plane which is not supported by the underlying
-    /// implementation
+    /// The given configuration does not specify a plane which is not supported by the underlying implementation
     #[error("No Plane has been specified which is not supported by the underlying implementation")]
     NoPlane,
-    /// The given plane is not a primary plane and therefor not supported by the underlying
-    /// implementation
-    #[error(
-        "Non-Primary Planes (provided was `{0:?}`) are not available for use with legacy devices"
-    )]
+    /// The given plane is not a primary plane and therefor not supported by the underlying implementation
+    #[error("Non-Primary Planes (provided was `{0:?}`) are not available for use with legacy devices")]
     NonPrimaryPlane(plane::Handle),
     /// The given plane does not allow to clear the framebuffer
     #[error("Clearing the framebuffer on plane `{0:?}` is not supported")]
@@ -102,15 +98,11 @@ impl From<Error> for SwapBuffersError {
                 SwapBuffersError::TemporaryFailure(Box::new(x))
             }
             Error::Access(AccessError {
-                errmsg,
-                dev,
-                source,
-                ..
+                errmsg, dev, source, ..
             }) if matches!(
                 source.kind(),
                 ErrorKind::PermissionDenied | ErrorKind::WouldBlock | ErrorKind::Interrupted
-            ) || rustix::io::Errno::from_io_error(&source)
-                == Some(rustix::io::Errno::BUSY) =>
+            ) || rustix::io::Errno::from_io_error(&source) == Some(rustix::io::Errno::BUSY) =>
             {
                 SwapBuffersError::TemporaryFailure(Box::new(Error::Access(AccessError {
                     errmsg,

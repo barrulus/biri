@@ -24,8 +24,8 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation create the [`CompositorState`], store it inside your `State`
-//! struct and implement the [`CompositorHandler`], as shown in this example:
+//! To initialize this implementation create the [`CompositorState`], store it inside your `State` struct
+//! and implement the [`CompositorHandler`], as shown in this example:
 //!
 //! ```
 //! # extern crate wayland_server;
@@ -78,21 +78,21 @@
 //! are taken by smithay in the following order:
 //!
 //! 1. Pre Commit hooks registered to this surface are invoked. Such hooks can be registered using
-//!    the [`add_pre_commit_hook`] function. They are typically used by protocol extensions that add
-//!    state to a surface and need to check on commit that client did not request an illegal state
-//!    before it is applied on commit.
-//! 2. The pending state is either applied and made current, or cached for later application is the
-//!    surface is a synchronize subsurface. If the current state is applied, state of the
-//!    synchronized children subsurface are applied as well at this point.
+//!    the [`add_pre_commit_hook`] function. They are typically used by protocol extensions that
+//!    add state to a surface and need to check on commit that client did not request an
+//!    illegal state before it is applied on commit.
+//! 2. The pending state is either applied and made current, or cached for later application
+//!    is the surface is a synchronize subsurface. If the current state is applied, state
+//!    of the synchronized children subsurface are applied as well at this point.
 //! 3. Post Commit hooks registered to this surface are invoked. Such hooks can be registered using
-//!    the [`add_post_commit_hook`] function. They are typically used by abstractions that further
-//!    process the state.
-//! 4. Your implementation of [`CompositorHandler::commit`] is invoked, so that you can access the
-//!    new current state of the surface. The state of sync children subsurfaces of your surface may
-//!    have changed as well, so this is the place to check it, using functions like
-//!    [`with_surface_tree_upward`] or [`with_surface_tree_downward`]. On the other hand, if the
-//!    surface is a sync subsurface, its current state will note have changed as the result of that
-//!    commit. You can check if it is using [`is_sync_subsurface`].
+//!    the [`add_post_commit_hook`] function. They are typically used by abstractions that further process
+//!    the state.
+//! 4. Your implementation of [`CompositorHandler::commit`] is invoked, so that you can access
+//!    the new current state of the surface. The state of sync children subsurfaces of your
+//!    surface may have changed as well, so this is the place to check it, using functions
+//!    like [`with_surface_tree_upward`] or [`with_surface_tree_downward`]. On the other hand,
+//!    if the surface is a sync subsurface, its current state will note have changed as
+//!    the result of that commit. You can check if it is using [`is_sync_subsurface`].
 //! 5. If the surface is destroyed, destruction hooks are invoked. Such hooks can be registered
 //!    using the [`add_destruction_hook`] function. They are typically used to cleanup associated
 //!    state.
@@ -110,32 +110,28 @@ mod handlers;
 mod transaction;
 mod tree;
 
-use std::any::Any;
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-
-use portable_atomic::AtomicF64;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_compositor::WlCompositor;
-use wayland_server::protocol::wl_subcompositor::WlSubcompositor;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::protocol::{wl_buffer, wl_callback, wl_output, wl_region};
-use wayland_server::{Client, DisplayHandle, GlobalDispatch, Resource};
+use std::{any::Any, sync::Mutex};
 
 pub use self::cache::{Cacheable, CachedState, MultiCache};
-pub use self::handlers::{
-    RegionUserData, SubsurfaceCachedState, SubsurfaceUserData, SurfaceUserData,
-};
+pub use self::handlers::{RegionUserData, SubsurfaceCachedState, SubsurfaceUserData, SurfaceUserData};
 use self::transaction::TransactionQueue;
 pub use self::transaction::{Barrier, Blocker, BlockerState};
 pub use self::tree::{AlreadyHasRole, TraversalAction};
 use self::tree::{PrivateSurfaceData, SuggestedSurfaceState};
 use crate::input::touch::FrameMarker;
+use crate::utils::Transform;
 pub use crate::utils::hook::HookId;
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Logical, Point, Rectangle, Transform};
+use crate::utils::{Buffer, Logical, Point, Rectangle, user_data::UserDataMap};
 use crate::wayland::GlobalData;
+use portable_atomic::AtomicF64;
+use wayland_server::backend::GlobalId;
+use wayland_server::protocol::wl_compositor::WlCompositor;
+use wayland_server::protocol::wl_subcompositor::WlSubcompositor;
+use wayland_server::protocol::{wl_buffer, wl_callback, wl_output, wl_region, wl_surface::WlSurface};
+use wayland_server::{Client, DisplayHandle, GlobalDispatch, Resource};
 
 /// The role of a subsurface surface.
 pub const SUBSURFACE_ROLE: &str = "subsurface";
@@ -156,11 +152,12 @@ pub enum Damage {
 ///
 /// This general-purpose container provides 2 main storages:
 ///
-/// - the `data_map` storage has typemap semantics and allows you to associate and access
-///   non-buffered data to the surface
-/// - the `cached_state` storages allows you to associate state to the surface that follows the
-///   double-buffering semantics associated with the `commit` procedure of surfaces, also with
-///   typemap-like semantics
+/// - the `data_map` storage has typemap semantics and allows you
+///   to associate and access non-buffered data to the surface
+/// - the `cached_state` storages allows you to associate state to
+///   the surface that follows the double-buffering semantics associated
+///   with the `commit` procedure of surfaces, also with typemap-like
+///   semantics
 ///
 /// See the respective documentation of each container for its usage.
 ///
@@ -332,8 +329,8 @@ impl RegionAttributes {
 /// - The surface object itself
 /// - a mutable reference to its surface attribute data
 /// - a mutable reference to its role data,
-/// - a custom value that is passed in a fold-like manner, but only from the output of a parent to
-///   its children. See [`TraversalAction`] for details.
+/// - a custom value that is passed in a fold-like manner, but only from the output of a parent
+///   to its children. See [`TraversalAction`] for details.
 ///
 /// If the surface not managed by the `CompositorGlobal` that provided this token, this
 /// will panic (having more than one compositor is not supported).
@@ -353,11 +350,10 @@ pub fn with_surface_tree_upward<F1, F2, F3, T>(
 
 /// Access the data of a surface tree from top to bottom
 ///
-/// Behavior is the same as [`with_surface_tree_upward`], but the processing is done in the reverse
-/// order, from the nearest of the screen to the deepest.
+/// Behavior is the same as [`with_surface_tree_upward`], but the processing is done in the reverse order,
+/// from the nearest of the screen to the deepest.
 ///
-/// This would typically be used to find out which surface of a subsurface tree has been clicked for
-/// example.
+/// This would typically be used to find out which surface of a subsurface tree has been clicked for example.
 pub fn with_surface_tree_downward<F1, F2, F3, T>(
     surface: &WlSurface,
     initial: T,
@@ -412,12 +408,7 @@ where
 /// Send the `scale` and `transform` preferences for the given surface when it supports them.
 ///
 /// The new state is only send when it differs from the already cached one on the calling thread.
-pub fn send_surface_state(
-    surface: &WlSurface,
-    data: &SurfaceData,
-    scale: i32,
-    transform: Transform,
-) {
+pub fn send_surface_state(surface: &WlSurface, data: &SurfaceData, scale: i32, transform: Transform) {
     if surface.version() < 6 {
         return;
     }
@@ -465,8 +456,7 @@ where
     F: Fn(&mut D, &DisplayHandle, &WlSurface) + Send + Sync + 'static,
     D: 'static,
 {
-    let (user_state_type_id, user_state_type) =
-        surface.data::<SurfaceUserData>().unwrap().user_state_type;
+    let (user_state_type_id, user_state_type) = surface.data::<SurfaceUserData>().unwrap().user_state_type;
     assert_eq!(
         std::any::TypeId::of::<D>(),
         user_state_type_id,
@@ -494,8 +484,7 @@ where
     F: Fn(&mut D, &DisplayHandle, &WlSurface) + Send + Sync + 'static,
     D: 'static,
 {
-    let (user_state_type_id, user_state_type) =
-        surface.data::<SurfaceUserData>().unwrap().user_state_type;
+    let (user_state_type_id, user_state_type) = surface.data::<SurfaceUserData>().unwrap().user_state_type;
     assert_eq!(
         std::any::TypeId::of::<D>(),
         user_state_type_id,
@@ -522,8 +511,7 @@ where
     F: Fn(&mut D, &WlSurface) + Send + Sync + 'static,
     D: 'static,
 {
-    let (user_state_type_id, user_state_type) =
-        surface.data::<SurfaceUserData>().unwrap().user_state_type;
+    let (user_state_type_id, user_state_type) = surface.data::<SurfaceUserData>().unwrap().user_state_type;
     assert_eq!(
         std::any::TypeId::of::<D>(),
         user_state_type_id,
@@ -580,9 +568,8 @@ pub trait CompositorHandler {
 
     /// New surface handler.
     ///
-    /// This handler can be used to setup hooks (see
-    /// [`add_pre_commit_hook`]/[`add_post_commit_hook`]/[`add_destruction_hook`]), but not much
-    /// else. The surface has no role or attached data at this point and cannot be rendered.
+    /// This handler can be used to setup hooks (see [`add_pre_commit_hook`]/[`add_post_commit_hook`]/[`add_destruction_hook`]),
+    /// but not much else. The surface has no role or attached data at this point and cannot be rendered.
     fn new_surface(&mut self, surface: &WlSurface) {
         let _ = surface;
     }
@@ -651,11 +638,7 @@ impl CompositorClientState {
     /// To be called, when a previously added blocker (via [`add_blocker`])
     /// got `Released` or `Cancelled` from being `Pending` previously for any
     /// surface belonging to this client.
-    pub fn blocker_cleared<D: CompositorHandler + 'static>(
-        &self,
-        state: &mut D,
-        dh: &DisplayHandle,
-    ) {
+    pub fn blocker_cleared<D: CompositorHandler + 'static>(&self, state: &mut D, dh: &DisplayHandle) {
         let transactions = if let Some(queue) = self.queue.lock().unwrap().as_mut() {
             queue.take_ready()
         } else {
@@ -712,9 +695,7 @@ impl CompositorState {
     /// [`wl_subcompositor`]: wayland_server::protocol::wl_subcompositor
     pub fn new<D>(display: &DisplayHandle) -> Self
     where
-        D: GlobalDispatch<WlCompositor, GlobalData>
-            + GlobalDispatch<WlSubcompositor, GlobalData>
-            + 'static,
+        D: GlobalDispatch<WlCompositor, GlobalData> + GlobalDispatch<WlSubcompositor, GlobalData> + 'static,
     {
         Self::new_with_version::<D>(display, 5)
     }
@@ -728,18 +709,14 @@ impl CompositorState {
     /// [`wl_compositor`]: wayland_server::protocol::wl_compositor
     pub fn new_v6<D>(display: &DisplayHandle) -> Self
     where
-        D: GlobalDispatch<WlCompositor, GlobalData>
-            + GlobalDispatch<WlSubcompositor, GlobalData>
-            + 'static,
+        D: GlobalDispatch<WlCompositor, GlobalData> + GlobalDispatch<WlSubcompositor, GlobalData> + 'static,
     {
         Self::new_with_version::<D>(display, 6)
     }
 
     fn new_with_version<D>(display: &DisplayHandle, version: u32) -> Self
     where
-        D: GlobalDispatch<WlCompositor, GlobalData>
-            + GlobalDispatch<WlSubcompositor, GlobalData>
-            + 'static,
+        D: GlobalDispatch<WlCompositor, GlobalData> + GlobalDispatch<WlSubcompositor, GlobalData> + 'static,
     {
         let compositor = display.create_global::<D, WlCompositor, _>(version, GlobalData);
         let subcompositor = display.create_global::<D, WlSubcompositor, _>(1, GlobalData);
@@ -800,10 +777,7 @@ mod tests {
             rects: vec![
                 (RectangleKind::Add, Rectangle::from_size((10, 10).into())),
                 (RectangleKind::Subtract, Rectangle::from_size((5, 5).into())),
-                (
-                    RectangleKind::Add,
-                    Rectangle::new((2, 2).into(), (2, 2).into()),
-                ),
+                (RectangleKind::Add, Rectangle::new((2, 2).into(), (2, 2).into())),
             ],
         };
 

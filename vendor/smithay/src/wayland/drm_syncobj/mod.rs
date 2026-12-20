@@ -38,32 +38,30 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use std::cell::RefCell;
-use std::os::unix::io::AsFd;
-use std::sync::{Arc, Weak};
-
+use std::{
+    cell::RefCell,
+    os::unix::io::AsFd,
+    sync::{Arc, Weak},
+};
 use tracing::warn;
-use wayland_protocols::wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_manager_v1::{
-    self, WpLinuxDrmSyncobjManagerV1,
+use wayland_protocols::wp::linux_drm_syncobj::v1::server::{
+    wp_linux_drm_syncobj_manager_v1::{self, WpLinuxDrmSyncobjManagerV1},
+    wp_linux_drm_syncobj_surface_v1::{self, WpLinuxDrmSyncobjSurfaceV1},
+    wp_linux_drm_syncobj_timeline_v1::{self, WpLinuxDrmSyncobjTimelineV1},
 };
-use wayland_protocols::wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_surface_v1::{
-    self, WpLinuxDrmSyncobjSurfaceV1,
-};
-use wayland_protocols::wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_timeline_v1::{
-    self, WpLinuxDrmSyncobjTimelineV1,
-};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak as WlWeak,
+    backend::GlobalId, protocol::wl_surface::WlSurface,
 };
 
-use super::compositor::{
-    self, BufferAssignment, Cacheable, HookId, SurfaceAttributes, with_states,
+use super::{
+    compositor::{self, BufferAssignment, Cacheable, HookId, SurfaceAttributes, with_states},
+    dmabuf::get_dmabuf,
 };
-use super::dmabuf::get_dmabuf;
-use crate::backend::drm::DrmDeviceFd;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::{
+    backend::drm::DrmDeviceFd,
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 mod sync_point;
 pub use sync_point::*;
@@ -144,11 +142,7 @@ impl DrmSyncobjState {
     /// Create a new `wp_linuxdrm_syncobj_manager_v1` global with a client filter
     ///
     /// The `import_device` will be used to import the syncobj fds, and wait on them.
-    pub fn new_with_filter<D, F>(
-        display: &DisplayHandle,
-        import_device: DrmDeviceFd,
-        filter: F,
-    ) -> Self
+    pub fn new_with_filter<D, F>(display: &DisplayHandle, import_device: DrmDeviceFd, filter: F) -> Self
     where
         D: GlobalDispatch<WpLinuxDrmSyncobjManagerV1, DrmSyncobjGlobalData>,
         D: 'static,
@@ -187,8 +181,7 @@ impl DrmSyncobjState {
     /// Destroys the state and returns the `GlobalId` for compositors to disable/destroy.
     ///
     /// Note: This will cause any future timeline import to raise a protocol error for
-    /// clients that have bound this protocol until [`DrmSyncobjHandler::drm_syncobj_state`] returns
-    /// `Some` again.
+    /// clients that have bound this protocol until [`DrmSyncobjHandler::drm_syncobj_state`] returns `Some` again.
     pub fn into_global(self) -> GlobalId {
         for timeline in self.known_timelines.iter().filter_map(Weak::upgrade) {
             timeline.invalidate();
@@ -197,8 +190,7 @@ impl DrmSyncobjState {
     }
 }
 
-/// Guard returned by [`DrmSyncobjState::close_device`] to allow temporarily closing the import
-/// device.
+/// Guard returned by [`DrmSyncobjState::close_device`] to allow temporarily closing the import device.
 #[derive(Debug)]
 #[must_use = "You need to assign a new import device to not break the drm_syncobj global."]
 pub struct CloseGuard<'a> {
@@ -262,10 +254,9 @@ fn commit_hook<D: DrmSyncobjHandler>(_data: &mut D, _dh: &DisplayHandle, surface
                         wp_linux_drm_syncobj_surface_v1::Error::NoAcquirePoint,
                         "release point without acquire point",
                     );
-                } else if let (Some(acquire), Some(release)) = (
-                    pending.acquire_point.as_ref(),
-                    pending.release_point.as_ref(),
-                ) {
+                } else if let (Some(acquire), Some(release)) =
+                    (pending.acquire_point.as_ref(), pending.release_point.as_ref())
+                {
                     if acquire.timeline == release.timeline && release.point <= acquire.point {
                         syncobj_surface.post_error(
                             wp_linux_drm_syncobj_surface_v1::Error::ConflictingPoints,
@@ -355,11 +346,7 @@ where
             }
             wp_linux_drm_syncobj_manager_v1::Request::ImportTimeline { id, fd } => {
                 if let Some(state) = state.drm_syncobj_state() {
-                    match state
-                        .import_device
-                        .as_ref()
-                        .map(|dev| DrmTimeline::new(dev, fd))
-                    {
+                    match state.import_device.as_ref().map(|dev| DrmTimeline::new(dev, fd)) {
                         Some(Ok(timeline)) => {
                             state.known_timelines.push(Arc::downgrade(&timeline.0));
                             data_init.init::<_, _>(id, DrmSyncobjTimelineData { timeline });
@@ -522,10 +509,9 @@ impl<D: DrmSyncobjHandler> Dispatch2<WpLinuxDrmSyncobjTimelineV1, D> for DrmSync
         _resource: &WpLinuxDrmSyncobjTimelineV1,
     ) {
         if let Some(state) = state.drm_syncobj_state() {
-            state.known_timelines.retain(|t| {
-                t.upgrade()
-                    .is_some_and(|t| !Arc::ptr_eq(&t, &self.timeline.0))
-            })
+            state
+                .known_timelines
+                .retain(|t| t.upgrade().is_some_and(|t| !Arc::ptr_eq(&t, &self.timeline.0)))
         }
     }
 }

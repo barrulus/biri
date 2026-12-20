@@ -47,17 +47,22 @@
 use std::sync::{Arc, Mutex};
 
 use tracing::{trace, trace_span};
-use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_shell_v1::ZwlrLayerShellV1;
-use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_output::WlOutput;
-use wayland_server::protocol::wl_surface;
-use wayland_server::{Client, DisplayHandle, GlobalDispatch, Resource as _};
+use wayland_protocols_wlr::layer_shell::v1::server::{
+    zwlr_layer_shell_v1::ZwlrLayerShellV1, zwlr_layer_surface_v1,
+};
+use wayland_server::{
+    Client, DisplayHandle, GlobalDispatch, Resource as _,
+    backend::GlobalId,
+    protocol::{wl_output::WlOutput, wl_surface},
+};
 
-use crate::utils::alive_tracker::IsAlive;
-use crate::utils::{Logical, SERIAL_COUNTER, Serial, Size};
-use crate::wayland::compositor::{self, BufferAssignment, Cacheable, SurfaceAttributes};
-use crate::wayland::shell::xdg;
+use crate::{
+    utils::{Logical, SERIAL_COUNTER, Serial, Size, alive_tracker::IsAlive},
+    wayland::{
+        compositor::{self, BufferAssignment, Cacheable, SurfaceAttributes},
+        shell::xdg,
+    },
+};
 
 mod handlers;
 mod types;
@@ -310,10 +315,7 @@ impl LayerSurface {
     /// Returns `None` if either no `server_pending` or the pending
     /// has already been sent to the client or the pending is equal
     /// to the `last_acked`
-    fn get_pending_state(
-        &self,
-        attributes: &mut LayerSurfaceAttributes,
-    ) -> Option<LayerSurfaceState> {
+    fn get_pending_state(&self, attributes: &mut LayerSurfaceAttributes) -> Option<LayerSurfaceState> {
         if !attributes.initial_configure_sent {
             return Some(
                 attributes
@@ -335,12 +337,12 @@ impl LayerSurface {
 
     /// Send a pending configure event to this layer surface to suggest it a new configuration
     ///
-    /// If changes have occurred a configure event will be send to the clients and the serial will
-    /// be returned (for tracking the configure in [`WlrLayerShellHandler::ack_configure`] if
-    /// desired). If no changes occurred no event will be send and `None` will be returned.
+    /// If changes have occurred a configure event will be send to the clients and the serial will be returned
+    /// (for tracking the configure in [`WlrLayerShellHandler::ack_configure`] if desired).
+    /// If no changes occurred no event will be send and `None` will be returned.
     ///
-    /// See [`send_configure`](LayerSurface::send_configure) and
-    /// [`has_pending_changes`](LayerSurface::has_pending_changes) for more information.
+    /// See [`send_configure`](LayerSurface::send_configure) and [`has_pending_changes`](LayerSurface::has_pending_changes)
+    /// for more information.
     pub fn send_pending_configure(&self) -> Option<Serial> {
         if self.has_pending_changes() {
             Some(self.send_configure())
@@ -353,11 +355,10 @@ impl LayerSurface {
     ///
     /// The serial of this configure will be tracked waiting for the client to ACK it.
     ///
-    /// You can manipulate the state that will be sent to the client with the
-    /// [`with_pending_state`](#method.with_pending_state) method.
+    /// You can manipulate the state that will be sent to the client with the [`with_pending_state`](#method.with_pending_state)
+    /// method.
     ///
-    /// Note: This will always send a configure event, if you intend to only send a configure event
-    /// on changes take a look at
+    /// Note: This will always send a configure event, if you intend to only send a configure event on changes take a look at
     /// [`send_pending_configure`](LayerSurface::send_pending_configure)
     pub fn send_configure(&self) -> Serial {
         let configure = compositor::with_states(&self.wl_surface, |states| {
@@ -410,8 +411,7 @@ impl LayerSurface {
     /// This should be used to inform the client about size and state changes,
     /// for example after a resize request from the client.
     ///
-    /// The state will be sent to the client when calling
-    /// [`send_configure`](#method.send_configure).
+    /// The state will be sent to the client when calling [`send_configure`](#method.send_configure).
     pub fn with_pending_state<F, T>(&self, f: F) -> T
     where
         F: FnOnce(&mut LayerSurfaceState) -> T,
@@ -434,9 +434,8 @@ impl LayerSurface {
 
     /// Tests this [`LayerSurface`] for pending changes
     ///
-    /// Returns `true` if [`with_pending_state`](LayerSurface::with_pending_state) was used to
-    /// manipulate the state and resulted in a different state or if the initial configure is
-    /// still pending.
+    /// Returns `true` if [`with_pending_state`](LayerSurface::with_pending_state) was used to manipulate the state
+    /// and resulted in a different state or if the initial configure is still pending.
     pub fn has_pending_changes(&self) -> bool {
         compositor::with_states(&self.wl_surface, |states| {
             let attributes = states
@@ -483,12 +482,7 @@ impl LayerSurface {
         let _span = trace_span!("layer-surface pre-commit", surface = %surface.id()).entered();
 
         compositor::with_states(surface, |states| {
-            let mut role = states
-                .data_map
-                .get::<LayerSurfaceData>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let mut role = states.data_map.get::<LayerSurfaceData>().unwrap().lock().unwrap();
 
             if !role.surface.is_alive() {
                 return;
@@ -577,6 +571,7 @@ impl LayerSurface {
     }
 
     /// Access the underlying `zwlr_layer_surface_v1` of this layer surface
+    ///
     pub fn shell_surface(&self) -> &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1 {
         &self.shell_surface
     }

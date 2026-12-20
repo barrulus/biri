@@ -3,8 +3,7 @@
 //! This protocol allows clients to set a tag and description of a toplevel.
 //!
 //! In order to advertise toplevel tag global call [XdgToplevelTagManager::new].
-//! Currently attached tag is available either via [XdgToplevelTagHandler] or in
-//! [XdgToplevelTagSurfaceData]
+//! Currently attached tag is available either via [XdgToplevelTagHandler] or in [XdgToplevelTagSurfaceData]
 //!
 //! ```
 //! use smithay::wayland::xdg_toplevel_tag::{XdgToplevelTagManager, XdgToplevelTagHandler};
@@ -33,15 +32,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel;
-use wayland_protocols::xdg::toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{
-    self, XdgToplevelTagManagerV1,
+use wayland_protocols::xdg::{
+    shell::server::xdg_toplevel::XdgToplevel,
+    toplevel_tag::v1::server::xdg_toplevel_tag_manager_v1::{self, XdgToplevelTagManagerV1},
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::wayland::shell::xdg::XdgShellSurfaceUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::GlobalId,
+};
+
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2, compositor, shell::xdg::XdgShellSurfaceUserData,
+};
 
 /// Data associated with WlSurface
 /// Represents the client pending state
@@ -77,8 +79,7 @@ impl XdgToplevelTagSurfaceData {
 
     /// Get description of a toplevel.
     ///
-    /// This description may be shown to the user in UI or read by a screen reader for accessibility
-    /// purposes.
+    /// This description may be shown to the user in UI or read by a screen reader for accessibility purposes.
     pub fn description(&self) -> Option<Arc<str>> {
         self.description.lock().unwrap().clone()
     }

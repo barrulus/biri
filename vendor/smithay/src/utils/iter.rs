@@ -1,8 +1,7 @@
-use std::fmt;
-use std::sync::MutexGuard;
-
 /// Common iterator types
 use wayland_server::{Resource, Weak, backend::ClientId};
+
+use std::{fmt, sync::MutexGuard};
 
 /// Iterator helper over a mutex of client objects
 pub struct LockedClientObjsIter<'a, T: 'static, G, F> {
@@ -28,9 +27,9 @@ pub(crate) fn new_locked_obj_iter<
     iterator_fn: F,
 ) -> impl Iterator<Item = T> + 'a {
     let iterator = unsafe {
-        std::mem::transmute::<std::slice::Iter<'_, Weak<T>>, std::slice::Iter<'static, Weak<T>>>(
-            iterator_fn(&*guard),
-        )
+        std::mem::transmute::<std::slice::Iter<'_, Weak<T>>, std::slice::Iter<'static, Weak<T>>>(iterator_fn(
+            &*guard,
+        ))
     };
 
     let iterator = iterator.filter_map(move |p| {

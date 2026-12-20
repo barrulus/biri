@@ -47,16 +47,20 @@
 //! };
 //! ```
 
-use std::sync::Mutex;
-use std::sync::atomic::{self, AtomicBool};
+use std::sync::{
+    Mutex,
+    atomic::{self, AtomicBool},
+};
 
-use wayland_protocols::wp::content_type::v1::server::wp_content_type_manager_v1::WpContentTypeManagerV1;
-use wayland_protocols::wp::content_type::v1::server::wp_content_type_v1;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_protocols::wp::content_type::v1::server::{
+    wp_content_type_manager_v1::WpContentTypeManagerV1, wp_content_type_v1,
+};
+use wayland_server::{
+    DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId, protocol::wl_surface::WlSurface,
+};
 
 use super::compositor::Cacheable;
+
 use crate::wayland::GlobalData;
 
 mod dispatch;
@@ -81,8 +85,7 @@ pub struct ContentTypeSurfaceCachedState {
 }
 
 impl ContentTypeSurfaceCachedState {
-    /// This informs the compositor that the client believes it is displaying buffers matching this
-    /// content type.
+    /// This informs the compositor that the client believes it is displaying buffers matching this content type.
     pub fn content_type(&self) -> &wp_content_type_v1::Type {
         &self.content_type
     }

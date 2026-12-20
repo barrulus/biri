@@ -1,26 +1,25 @@
 //! This module contains the [`Space`] helper class as well has related
 //! rendering helpers to add custom elements or different clients to a space.
 
-use std::collections::HashMap;
-use std::fmt;
-
-use tracing::{debug, debug_span, instrument};
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::wl_surface::WlSurface;
-
-use crate::backend::renderer::damage::{
-    Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult,
+use crate::{
+    backend::renderer::{
+        Color32F, Renderer, Texture,
+        damage::{Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult},
+        element::{AsRenderElements, RenderElement, Wrap},
+    },
+    output::{Output, OutputModeSource, OutputNoMode},
+    utils::{IsAlive, Logical, Point, Rectangle, Scale, Transform},
 };
-use crate::backend::renderer::element::{AsRenderElements, RenderElement, Wrap};
-use crate::backend::renderer::{Color32F, Renderer, Texture};
-use crate::output::{Output, OutputModeSource, OutputNoMode};
-use crate::utils::{IsAlive, Logical, Point, Rectangle, Scale, Transform};
 #[cfg(feature = "wayland_frontend")]
 use crate::{
     backend::renderer::{ImportAll, element::surface::WaylandSurfaceRenderElement},
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     wayland::shell::wlr_layer::Layer,
 };
+use std::{collections::HashMap, fmt};
+use tracing::{debug, debug_span, instrument};
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::wl_surface::WlSurface;
 
 mod element;
 mod output;
@@ -120,13 +119,8 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     /// If activate is true it will set the new windows state
     /// to be activate and removes that state from every
     /// other mapped window.
-    pub fn map_element_above<P>(
-        &mut self,
-        element: E,
-        location: P,
-        reference_element: &E,
-        activate: bool,
-    ) where
+    pub fn map_element_above<P>(&mut self, element: E, location: P, reference_element: &E, activate: bool)
+    where
         P: Into<Point<i32, Logical>>,
     {
         if let Some(reference_pos) = self
@@ -134,24 +128,18 @@ impl<E: SpaceElement + PartialEq> Space<E> {
             .iter()
             .position(|inner| &inner.element == reference_element)
         {
-            let (inner, index) = if let Some(pos) = self
-                .elements
-                .iter()
-                .position(|inner| inner.element == element)
-            {
-                let inner = self.elements.remove(pos);
-                let index = if pos > reference_pos {
-                    reference_pos + 1
+            let (inner, index) =
+                if let Some(pos) = self.elements.iter().position(|inner| inner.element == element) {
+                    let inner = self.elements.remove(pos);
+                    let index = if pos > reference_pos {
+                        reference_pos + 1
+                    } else {
+                        reference_pos
+                    };
+                    (inner, index)
                 } else {
-                    reference_pos
+                    (self.create_inner_element(element, location), reference_pos + 1)
                 };
-                (inner, index)
-            } else {
-                (
-                    self.create_inner_element(element, location),
-                    reference_pos + 1,
-                )
-            };
 
             self.insert_elem(index, inner, activate);
         }
@@ -162,11 +150,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
         P: Into<Point<i32, Logical>>,
     {
         #[allow(clippy::mutable_key_type)]
-        let outputs = if let Some(pos) = self
-            .elements
-            .iter()
-            .position(|inner| inner.element == element)
-        {
+        let outputs = if let Some(pos) = self.elements.iter().position(|inner| inner.element == element) {
             self.elements.remove(pos).outputs
         } else {
             HashMap::new()
@@ -187,11 +171,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     /// to be activate and removes that state from every
     /// other mapped window.
     pub fn raise_element(&mut self, element: &E, activate: bool) {
-        if let Some(pos) = self
-            .elements
-            .iter()
-            .position(|inner| &inner.element == element)
-        {
+        if let Some(pos) = self.elements.iter().position(|inner| &inner.element == element) {
             let inner = self.elements.remove(pos);
             self.insert_elem(self.elements.len(), inner, activate);
         }
@@ -207,11 +187,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     /// to be activate and removes that state from every
     /// other mapped window.
     pub fn raise_element_above(&mut self, element: &E, reference_element: &E, activate: bool) {
-        if let Some(pos) = self
-            .elements
-            .iter()
-            .position(|inner| &inner.element == element)
-        {
+        if let Some(pos) = self.elements.iter().position(|inner| &inner.element == element) {
             if let Some(reference_pos) = self
                 .elements
                 .iter()
@@ -233,11 +209,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     ///
     /// This function does nothing for unmapped windows.
     pub fn lower_element(&mut self, element: &E) {
-        if let Some(pos) = self
-            .elements
-            .iter()
-            .position(|inner| &inner.element == element)
-        {
+        if let Some(pos) = self.elements.iter().position(|inner| &inner.element == element) {
             let inner = self.elements.remove(pos);
             self.insert_elem(0, inner, false);
         }
@@ -264,11 +236,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     where
         P: Into<Point<i32, Logical>>,
     {
-        if let Some(inner) = self
-            .elements
-            .iter_mut()
-            .find(|inner| &inner.element == element)
-        {
+        if let Some(inner) = self.elements.iter_mut().find(|inner| &inner.element == element) {
             inner.location = location.into();
         }
     }
@@ -277,11 +245,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     ///
     /// This function does nothing for already unmapped windows
     pub fn unmap_elem(&mut self, element: &E) {
-        if let Some(pos) = self
-            .elements
-            .iter()
-            .position(|inner| &inner.element == element)
-        {
+        if let Some(pos) = self.elements.iter().position(|inner| &inner.element == element) {
             let elem = self.elements.remove(pos);
             for output in elem.outputs.keys() {
                 elem.element.output_leave(output);
@@ -314,10 +278,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     ///
     /// Note that [`SpaceElement::is_in_input_region`] expects the point
     /// to be relative to the elements origin.
-    pub fn element_under<P: Into<Point<f64, Logical>>>(
-        &self,
-        point: P,
-    ) -> Option<(&E, Point<i32, Logical>)> {
+    pub fn element_under<P: Into<Point<f64, Logical>>>(&self, point: P) -> Option<(&E, Point<i32, Logical>)> {
         let point = point.into();
         self.elements
             .iter()
@@ -326,9 +287,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
             .find_map(|e| {
                 // we need to offset the point to the location where the surface is actually drawn
                 let render_location = e.render_location();
-                if e.element
-                    .is_in_input_region(&(point - render_location.to_f64()))
-                {
+                if e.element.is_in_input_region(&(point - render_location.to_f64())) {
                     Some((&e.element, render_location))
                 } else {
                     None
@@ -337,15 +296,11 @@ impl<E: SpaceElement + PartialEq> Space<E> {
     }
 
     /// Get a reference to the outputs under a given point
-    pub fn output_under<P: Into<Point<f64, Logical>>>(
-        &self,
-        point: P,
-    ) -> impl Iterator<Item = &Output> {
+    pub fn output_under<P: Into<Point<f64, Logical>>>(&self, point: P) -> impl Iterator<Item = &Output> {
         let point = point.into();
         self.outputs.iter().rev().filter(move |o| {
             let bbox = self.output_geometry(o);
-            bbox.map(|bbox| bbox.to_f64().contains(point))
-                .unwrap_or(false)
+            bbox.map(|bbox| bbox.to_f64().contains(point)).unwrap_or(false)
         })
     }
 
@@ -372,8 +327,7 @@ impl<E: SpaceElement + PartialEq> Space<E> {
             .map(|e| e.location)
     }
 
-    /// Returns the bounding box of a [`SpaceElement`] including its relative position inside the
-    /// Space.
+    /// Returns the bounding box of a [`SpaceElement`] including its relative position inside the Space.
     pub fn element_bbox(&self, elem: &E) -> Option<Rectangle<i32, Logical>> {
         self.elements
             .iter()
@@ -582,21 +536,15 @@ impl<E: SpaceElement + PartialEq> Space<E> {
         // The unwrap is safe or we would have returned OutputError::Unmapped already
         let output_geo = self.output_geometry(output).unwrap();
 
-        let mut space_elements: Vec<SpaceElements<'a, E>> = self
-            .elements
-            .iter()
-            .rev()
-            .map(SpaceElements::Element)
-            .collect();
+        let mut space_elements: Vec<SpaceElements<'a, E>> =
+            self.elements.iter().rev().map(SpaceElements::Element).collect();
 
         #[cfg(feature = "wayland_frontend")]
         {
             let layer_map = layer_map_for_output(output);
-            space_elements.extend(layer_map.layers().rev().cloned().map(|l| {
-                SpaceElements::Layer {
-                    surface: l,
-                    output_location: output_geo.loc,
-                }
+            space_elements.extend(layer_map.layers().rev().cloned().map(|l| SpaceElements::Layer {
+                surface: l,
+                output_location: output_geo.loc,
             }));
         }
 
@@ -756,11 +704,7 @@ where
         render_elements.extend(
             upper
                 .into_iter()
-                .filter_map(|surface| {
-                    layer_map
-                        .layer_geometry(surface)
-                        .map(|geo| (geo.loc, surface))
-                })
+                .filter_map(|surface| layer_map.layer_geometry(surface).map(|geo| (geo.loc, surface)))
                 .flat_map(|(loc, surface)| {
                     AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
                         surface,
@@ -793,11 +737,7 @@ where
     render_elements.extend(
         lower
             .into_iter()
-            .filter_map(|surface| {
-                layer_map
-                    .layer_geometry(surface)
-                    .map(|geo| (geo.loc, surface))
-            })
+            .filter_map(|surface| layer_map.layer_geometry(surface).map(|geo| (geo.loc, surface)))
             .flat_map(|(loc, surface)| {
                 AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
                     surface,
@@ -851,16 +791,11 @@ where
 
     let space_render_elements = space_render_elements(renderer, spaces, output, alpha)?;
 
-    let mut render_elements: Vec<
-        OutputRenderElements<'a, R, <E as AsRenderElements<R>>::RenderElement, C>,
-    > = Vec::with_capacity(custom_elements.len() + space_render_elements.len());
+    let mut render_elements: Vec<OutputRenderElements<'a, R, <E as AsRenderElements<R>>::RenderElement, C>> =
+        Vec::with_capacity(custom_elements.len() + space_render_elements.len());
 
     render_elements.extend(custom_elements.iter().map(OutputRenderElements::Custom));
-    render_elements.extend(
-        space_render_elements
-            .into_iter()
-            .map(OutputRenderElements::Space),
-    );
+    render_elements.extend(space_render_elements.into_iter().map(OutputRenderElements::Space));
 
     damage_tracker.render_output(renderer, framebuffer, age, &render_elements, clear_color)
 }

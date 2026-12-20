@@ -1,5 +1,4 @@
-use wayland_server::backend::ClientId;
-use wayland_server::{Client, DataInit, DisplayHandle, New, Resource};
+use wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId};
 
 /// A simplified version of [`wayland_server::Dispatch`]
 ///

@@ -1,5 +1,7 @@
-use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
+use std::{
+    ffi::{CStr, CString},
+    os::raw::c_char,
+};
 
 use super::ffi::{self, Gles2};
 
@@ -95,11 +97,8 @@ impl TryFrom<&Gles2> for GlVersion {
 
 #[cfg(test)]
 mod tests {
-    use std::convert::TryFrom;
-    use std::ffi::CStr;
-    use std::os::raw::c_char;
-
     use super::GlVersion;
+    use std::{convert::TryFrom, ffi::CStr, os::raw::c_char};
 
     #[test]
     fn test_parse_1234_4321() {
@@ -115,10 +114,7 @@ mod tests {
     fn test_parse_mesa_3_2() {
         let gl_version = b"OpenGL ES 3.2 Mesa 20.3.5\0";
         let gl_version_str = unsafe { CStr::from_ptr(gl_version.as_ptr() as *const c_char) };
-        assert_eq!(
-            GlVersion::try_from(gl_version_str).unwrap(),
-            GlVersion::new(3, 2)
-        )
+        assert_eq!(GlVersion::try_from(gl_version_str).unwrap(), GlVersion::new(3, 2))
     }
 
     #[test]

@@ -1,26 +1,33 @@
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use indexmap::IndexSet;
-use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
-use wayland_protocols::xdg::dialog::v1::server::xdg_dialog_v1;
-use wayland_protocols::xdg::shell::server::xdg_popup::XdgPopup;
-use wayland_protocols::xdg::shell::server::xdg_surface::XdgSurface;
-use wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel;
-use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_wm_base};
-use wayland_server::protocol::wl_surface;
-use wayland_server::{DataInit, Dispatch, DisplayHandle, Resource, Weak};
+
+use crate::utils::alive_tracker::{AliveTracker, IsAlive};
+use crate::wayland::shell::xdg::{XdgPopupSurfaceData, XdgToplevelSurfaceData};
+use crate::{
+    utils::{Rectangle, Serial},
+    wayland::{
+        Dispatch2, compositor,
+        shell::xdg::{PopupState, XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE},
+    },
+};
+
+use wayland_protocols::{
+    xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1,
+    xdg::dialog::v1::server::xdg_dialog_v1,
+    xdg::shell::server::{
+        xdg_popup::XdgPopup, xdg_surface, xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, xdg_wm_base,
+    },
+};
+
+use wayland_server::{DataInit, Dispatch, DisplayHandle, Resource, Weak, protocol::wl_surface};
 
 use super::{
     PopupConfigure, SurfaceCachedState, ToplevelConfigure, XdgPopupSurfaceRoleAttributes,
     XdgPositionerUserData, XdgShellHandler, XdgToplevelSurfaceRoleAttributes,
 };
-use crate::utils::alive_tracker::{AliveTracker, IsAlive};
-use crate::utils::{Rectangle, Serial};
-use crate::wayland::shell::xdg::{
-    PopupState, XDG_POPUP_ROLE, XDG_TOPLEVEL_ROLE, XdgPopupSurfaceData, XdgToplevelSurfaceData,
-};
-use crate::wayland::{Dispatch2, compositor};
 
 mod toplevel;
 use toplevel::make_toplevel_handle;
@@ -109,8 +116,7 @@ where
                         let current = attributes.current_server_state();
                         attributes.server_pending = Some(current);
                     }
-                    let current_capabilities =
-                        &mut attributes.server_pending.as_mut().unwrap().capabilities;
+                    let current_capabilities = &mut attributes.server_pending.as_mut().unwrap().capabilities;
                     current_capabilities.replace(default_capabilities.capabilities.iter().copied());
 
                     initial
@@ -222,12 +228,7 @@ where
 
                 XdgShellHandler::new_popup(state, handle, positioner_data);
             }
-            xdg_surface::Request::SetWindowGeometry {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            xdg_surface::Request::SetWindowGeometry { x, y, width, height } => {
                 // Check the role of the surface, this can be either xdg_toplevel
                 // or xdg_popup. If none of the role matches the xdg_surface has no role set
                 // which is a protocol error.
@@ -259,11 +260,8 @@ where
                 }
 
                 compositor::with_states(surface, |states| {
-                    states
-                        .cached_state
-                        .get::<SurfaceCachedState>()
-                        .pending()
-                        .geometry = Some(Rectangle::new((x, y).into(), (width, height).into()));
+                    states.cached_state.get::<SurfaceCachedState>().pending().geometry =
+                        Some(Rectangle::new((x, y).into(), (width, height).into()));
                 });
             }
             xdg_surface::Request::AckConfigure { serial } => {
@@ -289,8 +287,8 @@ where
                 // Invoke the user impl with the found configuration
                 // This has to include the serial and the role specific data.
                 // - For xdg_popup there is no data.
-                // - For xdg_toplevel send the state data including width, height, min/max size,
-                //   maximized, fullscreen, resizing, activated
+                // - For xdg_toplevel send the state data including
+                //   width, height, min/max size, maximized, fullscreen, resizing, activated
                 //
                 // This can be used to integrate custom protocol extensions
                 let found_configure = compositor::with_states(surface, |states| {

@@ -1,9 +1,10 @@
 //! `wl_fixes` protocol
 
 use tracing::error;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_fixes;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::GlobalId,
+    protocol::wl_fixes,
+};
 
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 

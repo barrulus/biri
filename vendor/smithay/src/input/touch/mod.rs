@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-pub use grab::{DefaultGrab, GrabStartData, TouchDownGrab, TouchGrab};
 use tracing::{info_span, instrument};
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::Weak;
 
-use super::{Seat, SeatHandler};
 use crate::backend::input::{InputTime, TouchSlot};
 use crate::input::{Grab, GrabOp};
 use crate::utils::{IsAlive, Logical, Point, Serial};
+
+pub use grab::{DefaultGrab, GrabStartData, TouchDownGrab, TouchGrab};
+
+use super::{Seat, SeatHandler};
 
 mod grab;
 
@@ -211,8 +213,8 @@ where
 {
     /// A new touch point has appeared on the target.
     ///
-    /// This touch point is assigned a unique ID. Future events from this touch point reference this
-    /// ID. The ID ceases to be valid after a touch up event and may be reused in the future.
+    /// This touch point is assigned a unique ID. Future events from this touch point reference this ID.
+    /// The ID ceases to be valid after a touch up event and may be reused in the future.
     fn down(&self, seat: &Seat<D>, data: &mut D, event: &DownEvent);
 
     /// The touch point has disappeared.
@@ -247,16 +249,15 @@ where
     /// A touch point shape is approximated by an ellipse through the major and minor axis length.
     /// The major axis length describes the longer diameter of the ellipse, while the minor axis
     /// length describes the shorter diameter. Major and minor are orthogonal and both are specified
-    /// in surface-local coordinates. The center of the ellipse is always at the touch point
-    /// location as reported by [`TouchTarget::down`] or [`TouchTarget::motion`].
+    /// in surface-local coordinates. The center of the ellipse is always at the touch point location
+    /// as reported by [`TouchTarget::down`] or [`TouchTarget::motion`].
     fn shape(&self, seat: &Seat<D>, data: &mut D, event: &ShapeEvent);
 
     /// Sent when a touch point has changed its orientation.
     ///
-    /// The orientation describes the clockwise angle of a touch point's major axis to the positive
-    /// surface y-axis and is normalized to the -180 to +180 degree range. The granularity of
-    /// orientation depends on the touch device, some devices only support binary rotation
-    /// values between 0 and 90 degrees.
+    /// The orientation describes the clockwise angle of a touch point's major axis to the positive surface
+    /// y-axis and is normalized to the -180 to +180 degree range. The granularity of orientation depends
+    /// on the touch device, some devices only support binary rotation values between 0 and 90 degrees.
     fn orientation(&self, seat: &Seat<D>, data: &mut D, event: &OrientationEvent);
 
     /// Returns last know [`FrameMarker`].
@@ -318,8 +319,8 @@ impl<D: SeatHandler + 'static> TouchHandle<D> {
     ///
     /// Touch has no enter event, so this is the equivalent of
     /// [`PointerHandle::last_enter`](crate::input::pointer::PointerHandle::last_enter)
-    /// for validating serials, for example of xdg-activation tokens. It isn't cleared when the
-    /// touch point goes up, since clients usually act on a tap after it ended.
+    /// for validating serials, for example of xdg-activation tokens. It isn't cleared when the touch
+    /// point goes up, since clients usually act on a tap after it ended.
     #[cfg(feature = "wayland_frontend")]
     pub fn last_down(&self) -> Option<Serial> {
         *self.arc.latest_down.lock().unwrap()
@@ -382,8 +383,9 @@ impl<D: SeatHandler + 'static> TouchHandle<D> {
     /// You provide the location of the touch, in the form of:
     ///
     /// - The coordinates of the touch in the global compositor space
-    /// - The surface on top of which the touch point is, and the coordinates of its origin in the
-    ///   global compositor space (or `None` of the touch is not on top of a client surface).
+    /// - The surface on top of which the touch point is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the touch is not
+    ///   on top of a client surface).
     pub fn down(
         &self,
         data: &mut D,
@@ -407,8 +409,9 @@ impl<D: SeatHandler + 'static> TouchHandle<D> {
     /// You provide the location of the touch, in the form of:
     ///
     /// - The coordinates of the touch in the global compositor space
-    /// - The surface on top of which the touch point is, and the coordinates of its origin in the
-    ///   global compositor space (or `None` of the touch is not on top of a client surface).
+    /// - The surface on top of which the touch point is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the touch is not
+    ///   on top of a client surface).
     ///
     /// **Note** that this will **not** update the focus of the touch point, the focus
     /// is only set on [`TouchHandle::down`]. The focus provided to this function
@@ -426,8 +429,7 @@ impl<D: SeatHandler + 'static> TouchHandle<D> {
 
     /// Notify about the end of a set of events that logically belong together.
     ///
-    /// This needs to be called after one or move calls to [`TouchHandle::down`] or
-    /// [`TouchHandle::motion`]
+    /// This needs to be called after one or move calls to [`TouchHandle::down`] or [`TouchHandle::motion`]
     pub fn frame(&self, data: &mut D) {
         self.run_grab_with_inner_handle(data, |data, handle, grab| {
             grab.frame(data, handle);
@@ -516,18 +518,16 @@ impl<D: SeatHandler + 'static> TouchInnerHandle<'_, D> {
     /// You provide the location of the touch, in the form of:
     ///
     /// - The coordinates of the touch in the global compositor space
-    /// - The surface on top of which the touch point is, and the coordinates of its origin in the
-    ///   global compositor space (or `None` of the touch is not on top of a client surface).
+    /// - The surface on top of which the touch point is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the touch is not
+    ///   on top of a client surface).
     pub fn down(
         &mut self,
         data: &mut D,
         focus: Option<(<D as SeatHandler>::TouchFocus, Point<f64, Logical>)>,
         event: &DownEvent,
     ) {
-        self.inner
-            .lock()
-            .unwrap()
-            .down(data, self.seat, focus, event)
+        self.inner.lock().unwrap().down(data, self.seat, focus, event)
     }
 
     /// Notify that a touch point disappeared
@@ -540,8 +540,9 @@ impl<D: SeatHandler + 'static> TouchInnerHandle<'_, D> {
     /// You provide the location of the touch, in the form of:
     ///
     /// - The coordinates of the touch in the global compositor space
-    /// - The surface on top of which the touch point is, and the coordinates of its origin in the
-    ///   global compositor space (or `None` of the touch is not on top of a client surface).
+    /// - The surface on top of which the touch point is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the touch is not
+    ///   on top of a client surface).
     ///
     /// **Note** that this will **not** update the focus of the touch point, the focus
     /// is only set on [`TouchHandle::down`]. The focus provided to this function
@@ -552,16 +553,12 @@ impl<D: SeatHandler + 'static> TouchInnerHandle<'_, D> {
         focus: Option<(<D as SeatHandler>::TouchFocus, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
-        self.inner
-            .lock()
-            .unwrap()
-            .motion(data, self.seat, focus, event)
+        self.inner.lock().unwrap().motion(data, self.seat, focus, event)
     }
 
     /// Notify about the end of a set of events that logically belong together.
     ///
-    /// This needs to be called after one or move calls to [`TouchHandle::down`] or
-    /// [`TouchHandle::motion`]
+    /// This needs to be called after one or move calls to [`TouchHandle::down`] or [`TouchHandle::motion`]
     pub fn frame(&mut self, data: &mut D) {
         self.inner.lock().unwrap().frame(data, self.seat)
     }
@@ -573,10 +570,7 @@ impl<D: SeatHandler + 'static> TouchInnerHandle<'_, D> {
 
     /// Notify that a touch point has changed its orientation.
     pub fn orientation(&mut self, data: &mut D, event: &OrientationEvent) {
-        self.inner
-            .lock()
-            .unwrap()
-            .orientation(data, self.seat, event)
+        self.inner.lock().unwrap().orientation(data, self.seat, event)
     }
 
     /// Notify that the touch session has been cancelled.

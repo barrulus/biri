@@ -1,30 +1,31 @@
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
 
 use tracing::warn;
-use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2;
-use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_v2::{
-    self, ZwpInputMethodV2,
+use wayland_protocols_misc::zwp_input_method_v2::server::{
+    zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
+    zwp_input_method_v2::{self, ZwpInputMethodV2},
+    zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2,
 };
-use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2;
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_keyboard::KeymapFormat;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, Resource, protocol::wl_keyboard::KeymapFormat,
+};
+use wayland_server::{backend::ClientId, protocol::wl_surface::WlSurface};
 
-use super::input_method_keyboard_grab::InputMethodKeyboardGrab;
-use super::input_method_popup_surface::{PopupHandle, PopupParent, PopupSurface};
+use crate::{
+    input::{SeatHandler, keyboard::KeyboardHandle},
+    utils::{Logical, Rectangle, SERIAL_COUNTER, alive_tracker::AliveTracker},
+    wayland::{Dispatch2, compositor, seat::WaylandFocus, text_input::TextInputHandle},
+};
+
 use super::{
     INPUT_POPUP_SURFACE_ROLE, InputMethodHandler, InputMethodKeyboardUserData,
     InputMethodPopupSurfaceUserData,
+    input_method_keyboard_grab::InputMethodKeyboardGrab,
+    input_method_popup_surface::{PopupHandle, PopupParent, PopupSurface},
 };
-use crate::input::SeatHandler;
-use crate::input::keyboard::KeyboardHandle;
-use crate::utils::alive_tracker::AliveTracker;
-use crate::utils::{Logical, Rectangle, SERIAL_COUNTER};
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::text_input::TextInputHandle;
-use crate::wayland::{Dispatch2, compositor};
 
 #[derive(Default, Debug)]
 pub(crate) struct InputMethod {
@@ -151,11 +152,7 @@ impl InputMethodHandle {
     }
 
     /// Activate input method on the given surface.
-    pub(crate) fn activate_input_method<D: SeatHandler + 'static>(
-        &self,
-        state: &mut D,
-        surface: &WlSurface,
-    ) {
+    pub(crate) fn activate_input_method<D: SeatHandler + 'static>(&self, state: &mut D, surface: &WlSurface) {
         self.with_input_method(|im| {
             if let Some(instance) = im.instance.as_ref() {
                 instance.object.activate();
@@ -263,29 +260,26 @@ where
         }
         match request {
             zwp_input_method_v2::Request::CommitString { text } => {
-                self.text_input_handle
-                    .with_active_text_input(|ti, _surface| {
-                        ti.commit_string(Some(text.clone()));
-                    });
+                self.text_input_handle.with_active_text_input(|ti, _surface| {
+                    ti.commit_string(Some(text.clone()));
+                });
             }
             zwp_input_method_v2::Request::SetPreeditString {
                 text,
                 cursor_begin,
                 cursor_end,
             } => {
-                self.text_input_handle
-                    .with_active_text_input(|ti, _surface| {
-                        ti.preedit_string(Some(text.clone()), cursor_begin, cursor_end);
-                    });
+                self.text_input_handle.with_active_text_input(|ti, _surface| {
+                    ti.preedit_string(Some(text.clone()), cursor_begin, cursor_end);
+                });
             }
             zwp_input_method_v2::Request::DeleteSurroundingText {
                 before_length,
                 after_length,
             } => {
-                self.text_input_handle
-                    .with_active_text_input(|ti, _surface| {
-                        ti.delete_surrounding_text(before_length, after_length);
-                    });
+                self.text_input_handle.with_active_text_input(|ti, _surface| {
+                    ti.delete_surrounding_text(before_length, after_length);
+                });
             }
             zwp_input_method_v2::Request::Commit { serial } => {
                 let current_serial = self

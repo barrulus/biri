@@ -140,23 +140,30 @@
 //! [`TabletSeat::add_tablet`] and [`TabletSeat::add_tool`].
 //! These method return handles that can be cloned and sent across thread, so you can keep them
 //! around in your event-handling code to forward inputs to your clients.
+//!
 
-use std::collections::HashMap;
-use std::fmt;
-use std::hash::Hash;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::{
+    collections::HashMap,
+    fmt,
+    hash::Hash,
+    path::PathBuf,
+    sync::{Arc, Mutex, Weak},
+};
+
+use crate::{
+    backend::input::{Device, TabletToolDescriptor},
+    input::{
+        Seat, SeatHandler,
+        pointer::CursorImageStatus,
+        tablet::tool::{
+            DownGrab, GrabStartData as TabletToolGrabStartData, TabletToolGrab, TabletToolHandle,
+            TabletToolTarget,
+        },
+    },
+};
 
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::Weak as WlWeak;
-
-use crate::backend::input::{Device, TabletToolDescriptor};
-use crate::input::pointer::CursorImageStatus;
-use crate::input::tablet::tool::{
-    DownGrab, GrabStartData as TabletToolGrabStartData, TabletToolGrab, TabletToolHandle,
-    TabletToolTarget,
-};
-use crate::input::{Seat, SeatHandler};
 
 pub mod tool;
 
@@ -303,9 +310,7 @@ pub trait TabletSeatTrait<D: TabletSeatHandler> {
 impl<D: SeatHandler + TabletSeatHandler + 'static> TabletSeatTrait<D> for Seat<D> {
     fn tablet_seat(&self) -> TabletSeat<D> {
         let user_data = self.user_data();
-        user_data
-            .get_or_insert_threadsafe(TabletSeat::default)
-            .clone()
+        user_data.get_or_insert_threadsafe(TabletSeat::default).clone()
     }
 }
 
@@ -325,10 +330,7 @@ pub trait TabletSeatHandler: SeatHandler + Sized {
     /// When the user presses down a tool, an implicit grab is installed. If your
     /// compositor needs custom behavior for this grab, you can implement this trait item and
     /// return your own [`TabletToolGrab`] implementation.
-    fn down_grab(
-        &mut self,
-        start_data: TabletToolGrabStartData<Self>,
-    ) -> impl TabletToolGrab<Self> {
+    fn down_grab(&mut self, start_data: TabletToolGrabStartData<Self>) -> impl TabletToolGrab<Self> {
         DownGrab::new(start_data)
     }
 }
@@ -366,9 +368,7 @@ impl<D: TabletSeatHandler> Clone for TabletSeat<D> {
 
 impl<D: TabletSeatHandler> fmt::Debug for TabletSeat<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TabletSeat")
-            .field("arc", &self.arc)
-            .finish()
+        f.debug_struct("TabletSeat").field("arc", &self.arc).finish()
     }
 }
 
@@ -417,9 +417,8 @@ pub(crate) struct Inner<D: TabletSeatHandler> {
     pub(crate) tablets: HashMap<TabletDescriptor, Tablet>,
     pub(crate) tools: HashMap<TabletToolDescriptor, TabletToolHandle<D>>,
     #[cfg(feature = "wayland_frontend")]
-    pub(crate) instances: Vec<
-        WlWeak<wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2>,
-    >,
+    pub(crate) instances:
+        Vec<WlWeak<wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2>>,
 }
 
 #[cfg(not(feature = "wayland_frontend"))]
@@ -498,10 +497,7 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
     ///
     /// [DeviceAdded]: crate::backend::input::InputEvent::DeviceAdded
     pub fn add_tablet(&self, tablet_desc: &TabletDescriptor) -> Tablet {
-        self.arc
-            .lock()
-            .unwrap()
-            .add_tablet(tablet_desc, Tablet::new)
+        self.arc.lock().unwrap().add_tablet(tablet_desc, Tablet::new)
     }
 
     /// Get a handler to a tablet
@@ -581,8 +577,7 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
     ///
     /// Policy of tool removal is a compositor-specific.
     ///
-    /// One possible policy would be to remove a tool when all tablets the tool was used on are
-    /// removed.
+    /// One possible policy would be to remove a tool when all tablets the tool was used on are removed.
     pub fn remove_tool(&self, tool_desc: &TabletToolDescriptor) {
         self.arc.lock().unwrap().tools.remove(tool_desc);
     }

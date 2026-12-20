@@ -1,10 +1,13 @@
 use drm_fourcc::{DrmFourcc, DrmModifier};
 use thiserror::Error;
+
+use crate::backend::{
+    SwapBuffersError,
+    allocator::dmabuf::{DmabufMappingFailed, DmabufSyncFailed},
+};
+
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::protocol::wl_shm;
-
-use crate::backend::SwapBuffersError;
-use crate::backend::allocator::dmabuf::{DmabufMappingFailed, DmabufSyncFailed};
 
 /// Error returned during rendering using pixman
 #[derive(Debug, Error)]

@@ -1,14 +1,18 @@
 use std::hash::Hash;
 
-use crate::backend::renderer::element::{AsRenderElements, Wrap};
-use crate::backend::renderer::{Renderer, Texture};
-use crate::output::Output;
-use crate::utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale};
 #[cfg(feature = "wayland_frontend")]
 use crate::{
     backend::renderer::{ImportAll, element::surface::WaylandSurfaceRenderElement},
     desktop::LayerSurface,
     wayland::shell::wlr_layer::Layer,
+};
+use crate::{
+    backend::renderer::{
+        Renderer, Texture,
+        element::{AsRenderElements, Wrap},
+    },
+    output::Output,
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale},
 };
 
 #[cfg(feature = "wayland_frontend")]
@@ -182,15 +186,13 @@ where
     ) -> Vec<C> {
         match &self {
             #[cfg(feature = "wayland_frontend")]
-            SpaceElements::Layer { surface, .. } => {
-                AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
-                    surface, renderer, location, scale, alpha,
-                )
-                .into_iter()
-                .map(SpaceRenderElements::Surface)
-                .map(C::from)
-                .collect()
-            }
+            SpaceElements::Layer { surface, .. } => AsRenderElements::<R>::render_elements::<
+                WaylandSurfaceRenderElement<R>,
+            >(surface, renderer, location, scale, alpha)
+            .into_iter()
+            .map(SpaceRenderElements::Surface)
+            .map(C::from)
+            .collect(),
             SpaceElements::Element(element) => element
                 .element
                 .render_elements::<Wrap<<E as AsRenderElements<R>>::RenderElement>>(
@@ -204,8 +206,8 @@ where
     }
 }
 
-// Clippy: `large_enum_variant` is easily triggered here, as the `_GenericCatcher` is always
-// zero-size.          Thus we disable the lint.
+// Clippy: `large_enum_variant` is easily triggered here, as the `_GenericCatcher` is always zero-size.
+//          Thus we disable the lint.
 
 #[macro_export]
 #[doc(hidden)]
@@ -488,9 +490,11 @@ use super::{InnerElement, SpaceRenderElements};
 #[cfg(test)]
 #[allow(dead_code)]
 mod tests {
-    use crate::desktop::space::SpaceElement;
-    use crate::output::Output;
-    use crate::utils::{IsAlive, Logical, Point, Rectangle};
+    use crate::{
+        desktop::space::SpaceElement,
+        output::Output,
+        utils::{IsAlive, Logical, Point, Rectangle},
+    };
 
     pub struct TestElement;
     impl SpaceElement for TestElement {

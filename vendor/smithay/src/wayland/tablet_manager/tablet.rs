@@ -1,15 +1,16 @@
 use std::sync::{Arc, Mutex};
 
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_v2::ZwpTabletV2;
-use wayland_server::backend::ObjectId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, Dispatch, DisplayHandle, Resource, Weak};
-
-use crate::input::tablet::{
-    Tablet, TabletDescriptor, TabletRc, TabletSeat, TabletSeatHandler, WeakTablet,
+use wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_seat_v2::ZwpTabletSeatV2, zwp_tablet_v2::ZwpTabletV2,
 };
-use crate::wayland::Dispatch2;
+use wayland_server::{
+    Client, Dispatch, DisplayHandle, Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
+};
+
+use crate::{
+    input::tablet::{Tablet, TabletDescriptor, TabletRc, TabletSeat, TabletSeatHandler, WeakTablet},
+    wayland::Dispatch2,
+};
 
 impl Tablet {
     fn new_bound(descriptor: TabletDescriptor) -> Self {
@@ -54,13 +55,10 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
             };
 
             if let Ok(client) = dh.get_client(seat.id()) {
-                tablet.arc.wp_tablet.new_instance::<D>(
-                    &client,
-                    dh,
-                    &seat,
-                    tablet.clone(),
-                    tablet_desc,
-                );
+                tablet
+                    .arc
+                    .wp_tablet
+                    .new_instance::<D>(&client, dh, &seat, tablet.clone(), tablet_desc);
             }
         }
 
@@ -78,8 +76,7 @@ pub struct TabletUserData {
 #[derive(Default, Debug)]
 pub(crate) struct WpTabletHandle {
     bound: bool,
-    known_instances:
-        Mutex<Vec<Weak<wayland_protocols::wp::tablet::zv2::server::zwp_tablet_v2::ZwpTabletV2>>>,
+    known_instances: Mutex<Vec<Weak<wayland_protocols::wp::tablet::zv2::server::zwp_tablet_v2::ZwpTabletV2>>>,
 }
 
 impl WpTabletHandle {
@@ -123,10 +120,7 @@ impl WpTabletHandle {
 
         wp_tablet.done();
 
-        self.known_instances
-            .lock()
-            .unwrap()
-            .push(wp_tablet.downgrade());
+        self.known_instances.lock().unwrap().push(wp_tablet.downgrade());
     }
 
     pub(crate) fn focused_tablet_for_seat(
@@ -134,16 +128,12 @@ impl WpTabletHandle {
         surface: &WlSurface,
         seat_id: &ObjectId,
     ) -> Option<ZwpTabletV2> {
-        self.known_instances
-            .lock()
-            .unwrap()
-            .iter()
-            .find_map(|tablet| {
-                tablet.upgrade().ok().filter(|wp_tablet| {
-                    Resource::id(wp_tablet).same_client_as(&surface.id())
-                        && &wp_tablet.data::<TabletUserData>().unwrap().seat_id == seat_id
-                })
+        self.known_instances.lock().unwrap().iter().find_map(|tablet| {
+            tablet.upgrade().ok().filter(|wp_tablet| {
+                Resource::id(wp_tablet).same_client_as(&surface.id())
+                    && &wp_tablet.data::<TabletUserData>().unwrap().seat_id == seat_id
             })
+        })
     }
 }
 
@@ -176,12 +166,7 @@ where
     ) {
     }
 
-    fn destroyed(
-        &self,
-        _state: &mut D,
-        _client: wayland_server::backend::ClientId,
-        wp_tablet: &ZwpTabletV2,
-    ) {
+    fn destroyed(&self, _state: &mut D, _client: wayland_server::backend::ClientId, wp_tablet: &ZwpTabletV2) {
         let Some(tablet) = self.tablet.upgrade() else {
             return;
         };

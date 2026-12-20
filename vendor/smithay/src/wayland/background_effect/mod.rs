@@ -29,19 +29,23 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
-pub use ext_background_effect_manager_v1::Capability;
+use crate::wayland::{
+    GlobalData,
+    compositor::{self, Cacheable},
+};
 use wayland_protocols::ext::background_effect::v1::server::ext_background_effect_manager_v1::{
     self, ExtBackgroundEffectManagerV1,
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_server::{
+    DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId, protocol::wl_surface::WlSurface,
+};
 
-use crate::wayland::GlobalData;
-use crate::wayland::compositor::{self, Cacheable};
+pub use ext_background_effect_manager_v1::Capability;
 
 mod dispatch;
 
@@ -122,8 +126,7 @@ impl BackgroundEffectSurfaceData {
     }
 
     fn set_is_resource_attached(&self, is_attached: bool) {
-        self.is_resource_attached
-            .store(is_attached, Ordering::Release)
+        self.is_resource_attached.store(is_attached, Ordering::Release)
     }
 
     fn is_resource_attached(&self) -> bool {

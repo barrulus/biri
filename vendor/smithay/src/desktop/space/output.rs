@@ -1,16 +1,13 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
+use crate::{
+    output::Output,
+    utils::{Logical, Point},
+};
 
-use crate::output::Output;
-use crate::utils::{Logical, Point};
+use std::{collections::HashMap, sync::Mutex};
 
 type OutputUserdata = Mutex<HashMap<usize, Point<i32, Logical>>>;
 
-pub fn set_output_location(
-    space: usize,
-    o: &Output,
-    new_loc: impl Into<Option<Point<i32, Logical>>>,
-) {
+pub fn set_output_location(space: usize, o: &Output, new_loc: impl Into<Option<Point<i32, Logical>>>) {
     let userdata = o.user_data();
     userdata.insert_if_missing_threadsafe(OutputUserdata::default);
 

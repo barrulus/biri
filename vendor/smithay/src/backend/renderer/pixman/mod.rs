@@ -1,11 +1,33 @@
 //! Implementation of the rendering traits using pixman
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{
+    Arc, LazyLock, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 use pixman::{Filter, FormatCode, Image, Operation, Repeat};
 use tracing::warn;
+
+use crate::{
+    backend::{
+        allocator::{
+            Buffer,
+            dmabuf::{
+                Dmabuf, DmabufMapping, DmabufMappingMode, DmabufSyncFailed, DmabufSyncFlags, WeakDmabuf,
+            },
+            format::{FormatSet, has_alpha},
+        },
+        renderer::FrameContext,
+    },
+    utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform},
+};
+
+#[cfg(feature = "wayland_frontend")]
+use crate::{
+    backend::renderer::{ImportDmaWl, ImportMemWl},
+    wayland::{compositor::SurfaceData, shm},
+};
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::protocol::wl_buffer;
 
@@ -15,22 +37,9 @@ use wayland_server::protocol::wl_buffer;
     feature = "use_system_lib"
 ))]
 use super::ImportEgl;
-use super::sync::SyncPoint;
 use super::{
-    Bind, Color32F, ContextId, DebugFlags, ExportMem, Frame, ImportDma, ImportMem, Offscreen,
-    Renderer, RendererSuper, Texture, TextureFilter, TextureMapping,
-};
-use crate::backend::allocator::Buffer;
-use crate::backend::allocator::dmabuf::{
-    Dmabuf, DmabufMapping, DmabufMappingMode, DmabufSyncFailed, DmabufSyncFlags, WeakDmabuf,
-};
-use crate::backend::allocator::format::{FormatSet, has_alpha};
-use crate::backend::renderer::FrameContext;
-use crate::utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform};
-#[cfg(feature = "wayland_frontend")]
-use crate::{
-    backend::renderer::{ImportDmaWl, ImportMemWl},
-    wayland::{compositor::SurfaceData, shm},
+    Bind, Color32F, ContextId, DebugFlags, ExportMem, Frame, ImportDma, ImportMem, Offscreen, Renderer,
+    RendererSuper, Texture, TextureFilter, TextureMapping, sync::SyncPoint,
 };
 
 mod error;
@@ -63,10 +72,7 @@ const SUPPORTED_FORMATS: &[DrmFourcc] = &[
 pub struct PixmanTarget<'a>(PixmanTargetInternal<'a>);
 #[derive(Debug)]
 enum PixmanTargetInternal<'a> {
-    Dmabuf {
-        dmabuf: &'a Dmabuf,
-        image: PixmanImage,
-    },
+    Dmabuf { dmabuf: &'a Dmabuf, image: PixmanImage },
     Image(&'a mut pixman::Image<'static, 'static>),
 }
 
@@ -95,9 +101,7 @@ impl Texture for PixmanTarget<'_> {
     fn size(&self) -> Size<i32, BufferCoords> {
         match &self.0 {
             PixmanTargetInternal::Dmabuf { dmabuf, .. } => dmabuf.size(),
-            PixmanTargetInternal::Image(image) => {
-                Size::from((image.width() as i32, image.height() as i32))
-            }
+            PixmanTargetInternal::Image(image) => Size::from((image.width() as i32, image.height() as i32)),
         }
     }
 }
@@ -124,10 +128,7 @@ impl PixmanImage {
     #[profiling::function]
     fn accessor<'l>(&'l self) -> Result<TextureAccessor<'l>, PixmanError> {
         let guard = if let Some(mapping) = self.0.dmabuf.as_ref() {
-            let dmabuf = mapping
-                .dmabuf
-                .upgrade()
-                .ok_or(PixmanError::BufferDestroyed)?;
+            let dmabuf = mapping.dmabuf.upgrade().ok_or(PixmanError::BufferDestroyed)?;
             Some(DmabufReadGuard::new(dmabuf)?)
         } else {
             None
@@ -203,11 +204,9 @@ impl TextureAccessor<'_> {
             // a shm buffer. In this case we need to guard against SIGPIPE
             // when accessing the image
             return shm::with_buffer_contents(buffer, move |ptr, len, data| {
-                if unsafe { ptr.offset(data.offset as isize) as *mut u32 }
-                    != unsafe { image.data() }
-                {
-                    // Our stored data ptr changed, this is most likely the result of a shm pool
-                    // resize. In this case we need to re-map the image
+                if unsafe { ptr.offset(data.offset as isize) as *mut u32 } != unsafe { image.data() } {
+                    // Our stored data ptr changed, this is most likely the result of a shm pool resize.
+                    // In this case we need to re-map the image
                     let expected_len = (data.offset + data.stride * data.height) as usize;
                     if len < expected_len {
                         return Err(PixmanError::IncompleteBuffer {
@@ -367,11 +366,7 @@ impl Frame for PixmanFrame<'_, '_> {
     }
 
     #[profiling::function]
-    fn clear(
-        &mut self,
-        color: Color32F,
-        at: &[Rectangle<i32, Physical>],
-    ) -> Result<(), Self::Error> {
+    fn clear(&mut self, color: Color32F, at: &[Rectangle<i32, Physical>]) -> Result<(), Self::Error> {
         self.draw_solid_color(
             Rectangle::from_size(self.size),
             at,
@@ -528,15 +523,11 @@ impl Frame for PixmanFrame<'_, '_> {
 
                 // flipped
                 if image_transform.flipped() {
-                    transform = transform
-                        .scale(-1, 1, false)
-                        .ok_or(PixmanError::Unsupported)?;
+                    transform = transform.scale(-1, 1, false).ok_or(PixmanError::Unsupported)?;
                 }
 
                 // Compensate rotation and flipped
-                transform = transform
-                    .translate(x, y, false)
-                    .ok_or(PixmanError::Unsupported)?;
+                transform = transform.translate(x, y, false).ok_or(PixmanError::Unsupported)?;
 
                 // crop src
                 transform = transform
@@ -617,10 +608,7 @@ impl Frame for PixmanFrame<'_, '_> {
             };
 
             let mask = if alpha != 1f32 {
-                Some(
-                    pixman::Solid::new([0f32, 0f32, 0f32, alpha])
-                        .map_err(|_| PixmanError::Unsupported)?,
-                )
+                Some(pixman::Solid::new([0f32, 0f32, 0f32, alpha]).map_err(|_| PixmanError::Unsupported)?)
             } else {
                 None
             };
@@ -724,8 +712,7 @@ pub struct PixmanRenderer {
 impl PixmanRenderer {
     /// Creates a new pixman renderer
     pub fn new() -> Result<Self, PixmanError> {
-        let tint =
-            pixman::Solid::new([0.0, 0.2, 0.0, 0.2]).map_err(|_| PixmanError::Unsupported)?;
+        let tint = pixman::Solid::new([0.0, 0.2, 0.0, 0.2]).map_err(|_| PixmanError::Unsupported)?;
         Ok(Self {
             downscale_filter: TextureFilter::Linear,
             upscale_filter: TextureFilter::Linear,
@@ -922,8 +909,8 @@ impl ImportMem for PixmanRenderer {
         size: Size<i32, BufferCoords>,
         flipped: bool,
     ) -> Result<Self::TextureId, Self::Error> {
-        let format = pixman::FormatCode::try_from(format)
-            .map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
+        let format =
+            pixman::FormatCode::try_from(format).map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
         let image = pixman::Image::new(format, size.w as usize, size.h as usize, false)
             .map_err(|_| PixmanError::Unsupported)?;
         let expected_len = image.stride() * image.height();
@@ -1038,15 +1025,11 @@ impl ExportMem for PixmanRenderer {
         region: Rectangle<i32, BufferCoords>,
         format: DrmFourcc,
     ) -> Result<Self::TextureMapping, Self::Error> {
-        let format_code = pixman::FormatCode::try_from(format)
-            .map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
-        let mut copy_image = pixman::Image::new(
-            format_code,
-            region.size.w as usize,
-            region.size.h as usize,
-            false,
-        )
-        .map_err(|_| PixmanError::Unsupported)?;
+        let format_code =
+            pixman::FormatCode::try_from(format).map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
+        let mut copy_image =
+            pixman::Image::new(format_code, region.size.w as usize, region.size.h as usize, false)
+                .map_err(|_| PixmanError::Unsupported)?;
 
         let binding;
         let target_image = match &target.0 {
@@ -1082,15 +1065,11 @@ impl ExportMem for PixmanRenderer {
         format: DrmFourcc,
     ) -> Result<Self::TextureMapping, Self::Error> {
         let accessor = texture.accessor()?;
-        let format_code = pixman::FormatCode::try_from(format)
-            .map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
-        let mut copy_image = pixman::Image::new(
-            format_code,
-            region.size.w as usize,
-            region.size.h as usize,
-            false,
-        )
-        .map_err(|_| PixmanError::Unsupported)?;
+        let format_code =
+            pixman::FormatCode::try_from(format).map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
+        let mut copy_image =
+            pixman::Image::new(format_code, region.size.w as usize, region.size.h as usize, false)
+                .map_err(|_| PixmanError::Unsupported)?;
         accessor.with_image(|image| {
             copy_image.composite32(
                 Operation::Src,
@@ -1253,8 +1232,7 @@ impl Bind<Dmabuf> for PixmanRenderer {
         let image = if let Some(image) = existing_image {
             image
         } else {
-            let image =
-                self.import_dmabuf(target, DmabufMappingMode::READ | DmabufMappingMode::WRITE)?;
+            let image = self.import_dmabuf(target, DmabufMappingMode::READ | DmabufMappingMode::WRITE)?;
             self.buffers.push(image.clone());
             image
         };
@@ -1287,8 +1265,8 @@ impl Offscreen<Image<'static, 'static>> for PixmanRenderer {
         format: DrmFourcc,
         size: Size<i32, BufferCoords>,
     ) -> Result<Image<'static, 'static>, Self::Error> {
-        let format_code = FormatCode::try_from(format)
-            .map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
+        let format_code =
+            FormatCode::try_from(format).map_err(|_| PixmanError::UnsupportedPixelFormat(format))?;
         let image = pixman::Image::new(format_code, size.w as usize, size.h as usize, true)
             .map_err(|_| PixmanError::Unsupported)?;
         Ok(image)
@@ -1297,10 +1275,7 @@ impl Offscreen<Image<'static, 'static>> for PixmanRenderer {
 
 impl Bind<Image<'static, 'static>> for PixmanRenderer {
     #[profiling::function]
-    fn bind<'a>(
-        &mut self,
-        target: &'a mut Image<'static, 'static>,
-    ) -> Result<PixmanTarget<'a>, Self::Error> {
+    fn bind<'a>(&mut self, target: &'a mut Image<'static, 'static>) -> Result<PixmanTarget<'a>, Self::Error> {
         Ok(PixmanTarget(PixmanTargetInternal::Image(target)))
     }
 
@@ -1337,8 +1312,7 @@ impl AsMut<PixmanRenderer> for PixmanFrameGuard<'_, '_> {
     }
 }
 
-impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, PixmanRenderer>
-    for PixmanFrame<'frame, 'buffer>
+impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, PixmanRenderer> for PixmanFrame<'frame, 'buffer>
 where
     'frame: 'a,
 {
@@ -1363,8 +1337,7 @@ mod tests {
     // A memfd stands in for a real dmabuf: `Dmabuf::builder` accepts any fd and
     // `map_plane` is a plain mmap, which is all the cache entries below need.
     fn memfd_dmabuf() -> Dmabuf {
-        let fd =
-            rustix::fs::memfd_create("dmabuf-stand-in", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        let fd = rustix::fs::memfd_create("dmabuf-stand-in", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
         rustix::fs::ftruncate(&fd, (STRIDE * SIZE as u32) as u64).unwrap();
         let mut builder = Dmabuf::builder(
             (SIZE, SIZE),
@@ -1378,8 +1351,7 @@ mod tests {
 
     fn cache_entry(dmabuf: &Dmabuf) -> PixmanImage {
         let mapping = dmabuf.map_plane(0, DmabufMappingMode::READ).unwrap();
-        let image =
-            pixman::Image::new(FormatCode::A8R8G8B8, SIZE as usize, SIZE as usize, false).unwrap();
+        let image = pixman::Image::new(FormatCode::A8R8G8B8, SIZE as usize, SIZE as usize, false).unwrap();
         PixmanImage(Arc::new(PixmanImageInner {
             #[cfg(feature = "wayland_frontend")]
             buffer: None,

@@ -10,21 +10,23 @@
 //
 // The logic of the `Cache` is as follows:
 //
-// - The protocol handlers mutably access the `pending` state to modify it accord to the client
-//   requests
-// - On commit, a snapshot of this pending state is created by invoking `Cacheable::commit` and
-//   stored in the cache alongside an externally provided id
-// - When the compositor decides that a given state (represented by its commit id) should become
-//   active, `Cache::apply_state` is invoked with that commit id. The associated state is then
-//   applied to the `current` state, that the compositor can then use as a reference for the current
-//   window state. Note that, to preserve the commit ordering, all states with a commit id older
-//   than the one requested are applied as well, in order.
+// - The protocol handlers mutably access the `pending` state to modify it accord to
+//   the client requests
+// - On commit, a snapshot of this pending state is created by invoking `Cacheable::commit`
+//   and stored in the cache alongside an externally provided id
+// - When the compositor decides that a given state (represented by its commit id) should
+//   become active, `Cache::apply_state` is invoked with that commit id. The associated state
+//   is then applied to the `current` state, that the compositor can then use as a reference
+//   for the current window state. Note that, to preserve the commit ordering, all states
+//   with a commit id older than the one requested are applied as well, in order.
 //
 // The logic for generating these commit ids and deciding when to apply them is implemented
 // and described in `transaction.rs`.
 
-use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, MutexGuard},
+};
 
 use downcast_rs::{Downcast, impl_downcast};
 use wayland_server::DisplayHandle;
@@ -118,21 +120,11 @@ impl<T: Cacheable + 'static> Cache for Mutex<CachedState<T>> {
     fn apply_state(&self, commit_id: Serial, dh: &DisplayHandle) {
         let mut me = self.lock().unwrap();
         loop {
-            if me
-                .cache
-                .front()
-                .map(|&(s, _)| s > commit_id)
-                .unwrap_or(true)
-            {
-                // if the cache is empty or the next state has a commit_id greater than the
-                // requested one
+            if me.cache.front().map(|&(s, _)| s > commit_id).unwrap_or(true) {
+                // if the cache is empty or the next state has a commit_id greater than the requested one
                 break;
             }
-            me.cache
-                .pop_front()
-                .unwrap()
-                .1
-                .merge_into(&mut me.current, dh);
+            me.cache.pop_front().unwrap().1.merge_into(&mut me.current, dh);
         }
     }
 }
@@ -141,23 +133,22 @@ impl<T: Cacheable + 'static> Cache for Mutex<CachedState<T>> {
 ///
 /// All values inserted into this container must implement the [`Cacheable`] trait,
 /// which defines their buffering semantics. They furthermore must be [`Send`] as the surface state
-/// can be accessed from multiple threads (but [`Sync`] is not required, the surface internally
-/// synchronizes access to its state).
+/// can be accessed from multiple threads (but [`Sync`] is not required, the surface internally synchronizes
+/// access to its state).
 ///
 /// [`MultiCache::get`] provides access to the [`CachedState`] associated with a particular type.
 ///
 /// Consumers of surface state (like compositor applications using Smithay) will mostly be concerned
-/// with the [`CachedState::current`] method, which gives access to the current state of the surface
-/// for a particular type.
+/// with the [`CachedState::current`] method, which gives access to the current state of the surface for
+/// a particular type.
 ///
-/// Writers of protocol extensions logic will mostly be concerned with the [`CachedState::pending`]
-/// method, which provides access to the pending state of the surface, in which new state from
-/// clients will be stored.
+/// Writers of protocol extensions logic will mostly be concerned with the [`CachedState::pending`] method,
+/// which provides access to the pending state of the surface, in which new state from clients will be
+/// stored.
 ///
-/// This contained has [`Mutex`]-like semantics: values of multiple stored types can be accessed at
-/// the same time, but accessing the same value multiple times will cause a deadlock.
-/// The stored values are initialized lazily the first time [`get`][Self::get] is invoked with this
-/// type as argument.
+/// This contained has [`Mutex`]-like semantics: values of multiple stored types can be accessed at the
+/// same time, but accessing the same value multiple times will cause a deadlock.
+/// The stored values are initialized lazily the first time [`get`][Self::get] is invoked with this type as argument.
 pub struct MultiCache {
     caches: appendlist::AppendList<Box<dyn Cache + Send>>,
 }

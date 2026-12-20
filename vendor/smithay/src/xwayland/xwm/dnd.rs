@@ -1,9 +1,14 @@
-use std::any::Any;
-use std::collections::HashMap;
-use std::os::fd::OwnedFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-use std::{cmp, fmt};
+use std::{
+    any::Any,
+    cmp,
+    collections::HashMap,
+    fmt,
+    os::fd::OwnedFd,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use calloop::LoopHandle;
 use portable_atomic::AtomicF64;
@@ -12,27 +17,34 @@ use smallvec::SmallVec;
 use tracing::{debug, trace, warn};
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::DisplayHandle;
-use x11rb::CURRENT_TIME;
-use x11rb::connection::Connection as _;
-use x11rb::errors::{ConnectionError, ReplyOrIdError};
-use x11rb::protocol::xfixes::SelectionNotifyEvent;
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ConfigureWindowAux, ConnectionExt,
-    CreateWindowAux, EventMask, PropMode, Screen, StackMode, Window as X11Window, WindowClass,
+use x11rb::{
+    CURRENT_TIME,
+    connection::Connection as _,
+    errors::{ConnectionError, ReplyOrIdError},
+    protocol::{
+        xfixes::SelectionNotifyEvent,
+        xproto::{
+            Atom, AtomEnum, ClientMessageData, ClientMessageEvent, ConfigureWindowAux, ConnectionExt,
+            CreateWindowAux, EventMask, PropMode, Screen, StackMode, Window as X11Window, WindowClass,
+        },
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
-use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
 
-use crate::backend::input::InputTime;
-use crate::input::dnd::{
-    DnDGrab, DndAction, DndFocus, DndGrabHandler, OfferData, Source, SourceMetadata,
+use crate::{
+    backend::input::InputTime,
+    input::{
+        Seat, SeatHandler,
+        dnd::{DnDGrab, DndAction, DndFocus, DndGrabHandler, OfferData, Source, SourceMetadata},
+        pointer::Focus,
+    },
+    utils::{IsAlive, Logical, Point, Serial},
+    xwayland::{
+        X11Surface, XwmHandler,
+        xwm::{Atoms, OwnedX11Window, XwmId, atom_from_mime, mime_from_atom, selection::XWmSelection},
+    },
 };
-use crate::input::pointer::Focus;
-use crate::input::{Seat, SeatHandler};
-use crate::utils::{IsAlive, Logical, Point, Serial};
-use crate::xwayland::xwm::selection::XWmSelection;
-use crate::xwayland::xwm::{Atoms, OwnedX11Window, XwmId, atom_from_mime, mime_from_atom};
-use crate::xwayland::{X11Surface, XwmHandler};
 
 // TODO: We should have a central source for this
 const BTN_LEFT: u32 = 0x110;
@@ -48,11 +60,7 @@ pub struct XWmDnd {
 }
 
 impl XWmDnd {
-    pub fn new(
-        conn: &Arc<RustConnection>,
-        screen: &Screen,
-        atoms: &Atoms,
-    ) -> Result<Self, ReplyOrIdError> {
+    pub fn new(conn: &Arc<RustConnection>, screen: &Screen, atoms: &Atoms) -> Result<Self, ReplyOrIdError> {
         let selection = XWmSelection::new(conn, screen, atoms, atoms.XdndSelection)?;
 
         conn.change_property32(
@@ -84,19 +92,14 @@ impl XWmDnd {
                         .height(screen.height_in_pixels as u32),
                 )?;
             } else {
-                drag_state.pending_configure =
-                    Some((screen.width_in_pixels, screen.height_in_pixels));
+                drag_state.pending_configure = Some((screen.width_in_pixels, screen.height_in_pixels));
             }
         }
 
         Ok(())
     }
 
-    pub fn window_destroyed<D>(
-        &mut self,
-        window: &X11Window,
-        loop_handle: &LoopHandle<'_, D>,
-    ) -> bool {
+    pub fn window_destroyed<D>(&mut self, window: &X11Window, loop_handle: &LoopHandle<'_, D>) -> bool {
         let mut res = self.selection.window_destroyed(window, loop_handle);
         if let Some(active_drag) = self.active_drag.as_ref() {
             if active_drag.owner == *window
@@ -147,11 +150,8 @@ impl XWmDnd {
 
         if xwm.dnd.active_offer.is_some() {
             // rough X11 client tries to take over the selection, take it back.
-            xwm.conn.set_selection_owner(
-                *xwm.dnd.selection.window,
-                xwm.atoms.XdndSelection,
-                CURRENT_TIME,
-            )?;
+            xwm.conn
+                .set_selection_owner(*xwm.dnd.selection.window, xwm.atoms.XdndSelection, CURRENT_TIME)?;
             return Ok(());
         }
 
@@ -198,8 +198,7 @@ impl XWmDnd {
             .iter()
             .flat_map(|seat| {
                 seat.get_touch().and_then(|touch| {
-                    touch
-                        .with_grab(|serial, grab| (seat.clone(), serial, grab.start_data().clone()))
+                    touch.with_grab(|serial, grab| (seat.clone(), serial, grab.start_data().clone()))
                 })
             })
             .max_by(|(_, s1, _), (_, s2, _)| s1.partial_cmp(s2).unwrap_or(cmp::Ordering::Equal));
@@ -239,10 +238,8 @@ impl XWmDnd {
             "Smithay XDND proxy".as_bytes(),
         )?;
         xwm.conn.map_window(window)?;
-        xwm.conn.configure_window(
-            window,
-            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-        )?;
+        xwm.conn
+            .configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
         xwm.conn.flush()?;
 
         let window = OwnedX11Window::new(window, &xwm.conn);
@@ -283,9 +280,7 @@ impl XWmDnd {
             (Some((seat, s1, start_data)), Some((_, s2, _))) if s1 >= s2 => {
                 // pointer_grab
                 let grab = DnDGrab::new_pointer(dh, start_data, source, seat.clone());
-                seat.get_pointer()
-                    .unwrap()
-                    .set_grab(data, grab, s1, Focus::Keep);
+                seat.get_pointer().unwrap().set_grab(data, grab, s1, Focus::Keep);
             }
             (Some((seat, serial, start_data)), None) => {
                 // pointer grab
@@ -376,12 +371,7 @@ impl XWmDnd {
                         false,
                         window.window_id(),
                         EventMask::NO_EVENT,
-                        ClientMessageEvent::new(
-                            32,
-                            window.window_id(),
-                            self.selection.atoms.XdndDrop,
-                            data,
-                        ),
+                        ClientMessageEvent::new(32, window.window_id(), self.selection.atoms.XdndDrop, data),
                     ) {
                         warn!("Failed to send DND_DROP event: {:?}", err);
                     }
@@ -443,8 +433,7 @@ impl XWmDnd {
             let mimes = if (data[1] & 1) == 0 {
                 (2..5)
                     .flat_map(|i| {
-                        mime_from_atom(data[i], &self.selection.conn, &self.selection.atoms)
-                            .transpose()
+                        mime_from_atom(data[i], &self.selection.conn, &self.selection.atoms).transpose()
                     })
                     .collect::<Result<Vec<_>, _>>()?
             } else {
@@ -466,8 +455,7 @@ impl XWmDnd {
 
                 values
                     .flat_map(|atom| {
-                        mime_from_atom(atom, &self.selection.conn, &self.selection.atoms)
-                            .transpose()
+                        mime_from_atom(atom, &self.selection.conn, &self.selection.atoms).transpose()
                     })
                     .collect::<Result<Vec<_>, _>>()?
             };
@@ -535,8 +523,7 @@ impl XWmDnd {
                     unreachable!()
                 };
 
-                let Some(atom) =
-                    atom_from_mime(&mime_type, &self.selection.conn, &self.selection.atoms)?
+                let Some(atom) = atom_from_mime(&mime_type, &self.selection.conn, &self.selection.atoms)?
                 else {
                     warn!("Unable to determine atom for mime_type ({})", mime_type);
                     return Ok(());
@@ -647,8 +634,7 @@ impl XWmDnd {
                     .unwrap()
                     .insert(*drag.target, (drag.target.clone(), fd));
 
-                let Some(atom) =
-                    atom_from_mime(&mime_type, &self.selection.conn, &self.selection.atoms)?
+                let Some(atom) = atom_from_mime(&mime_type, &self.selection.conn, &self.selection.atoms)?
                 else {
                     warn!("Unable to determine atom for mime_type ({})", mime_type);
 
@@ -877,9 +863,7 @@ impl Source for XwmDndSource {
     }
 
     fn is_client_local(&self, target: &dyn Any) -> bool {
-        target
-            .downcast_ref::<XwmId>()
-            .is_some_and(|id| *id == self.xwm)
+        target.downcast_ref::<XwmId>().is_some_and(|id| *id == self.xwm)
     }
 }
 
@@ -984,11 +968,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
             trace!("Wayland dnd grab entered Xwayland surface, taking over XDND_SELECTION");
             if xwm.dnd.selection.owner != *xwm.dnd.selection.window {
                 xwm.conn
-                    .set_selection_owner(
-                        *xwm.dnd.selection.window,
-                        xwm.atoms.XdndSelection,
-                        CURRENT_TIME,
-                    )
+                    .set_selection_owner(*xwm.dnd.selection.window, xwm.atoms.XdndSelection, CURRENT_TIME)
                     .inspect_err(|err| warn!("Failed to take X11 DND_SELECTION: {:?}", err))
                     .ok()?;
             }
@@ -998,14 +978,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
 
             let prop = xwm
                 .conn
-                .get_property(
-                    false,
-                    proxy_or_window,
-                    self.atoms.XdndAware,
-                    AtomEnum::ANY,
-                    0,
-                    1,
-                )
+                .get_property(false, proxy_or_window, self.atoms.XdndAware, AtomEnum::ANY, 0, 1)
                 .ok()?
                 .reply()
                 .ok()?;
@@ -1096,14 +1069,7 @@ impl<D: XwmHandler + SeatHandler> DndFocus<D> for X11Surface {
                 source: offer.source.clone(),
             });
 
-            DndFocus::motion(
-                self,
-                data,
-                Some(&mut offer),
-                seat,
-                location,
-                InputTime::now(),
-            );
+            DndFocus::motion(self, data, Some(&mut offer), seat, location, InputTime::now());
             Some(offer)
         }
     }

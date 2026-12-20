@@ -7,22 +7,22 @@
 //!
 //! - Raw OpenGL ES 2
 
-use std::any::TypeId;
-use std::cmp::Ordering;
-use std::error::Error;
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::marker::PhantomData;
-use std::sync::Arc;
-
+use crate::utils::{Buffer as BufferCoord, Physical, Point, Rectangle, Scale, Size, Transform, ids::id_gen};
 use glam::Affine2;
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::{wl_buffer, wl_shm};
+use std::{
+    any::TypeId,
+    cmp::Ordering,
+    error::Error,
+    fmt,
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+    sync::Arc,
+};
 
-use crate::utils::ids::id_gen;
-use crate::utils::{Buffer as BufferCoord, Physical, Point, Rectangle, Scale, Size, Transform};
 #[cfg(feature = "wayland_frontend")]
 use crate::wayland::{compositor::SurfaceData, shm::fourcc_to_shm_format};
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::{wl_buffer, wl_shm};
 
 #[cfg(feature = "renderer_gl")]
 pub mod gles;
@@ -36,9 +36,7 @@ pub mod pixman;
 mod color;
 pub use color::Color32F;
 
-use super::allocator::format::FormatSet;
-use crate::backend::allocator::dmabuf::Dmabuf;
-use crate::backend::allocator::{Format, Fourcc};
+use crate::backend::allocator::{Format, Fourcc, dmabuf::Dmabuf};
 #[cfg(all(
     feature = "wayland_frontend",
     feature = "backend_egl",
@@ -48,6 +46,8 @@ use crate::backend::egl::{
     Error as EglError,
     display::{BUFFER_READER, EGLBufferReader},
 };
+
+use super::allocator::format::FormatSet;
 
 #[cfg(feature = "renderer_multi")]
 pub mod multigpu;
@@ -170,11 +170,9 @@ impl Drop for InnerContextId {
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 /// Texture filtering methods
 pub enum TextureFilter {
-    /// Returns the value of the texture element that is nearest (in Manhattan distance) to the
-    /// center of the pixel being textured.
+    /// Returns the value of the texture element that is nearest (in Manhattan distance) to the center of the pixel being textured.
     Linear,
-    /// Returns the weighted average of the four texture elements that are closest to the center of
-    /// the pixel being textured.
+    /// Returns the weighted average of the four texture elements that are closest to the center of the pixel being textured.
     Nearest,
 }
 
@@ -265,12 +263,10 @@ pub trait TextureMapping: Texture {
     }
 }
 
-/// Helper trait for [`Renderer`], which defines a rendering api for a currently in-progress frame
-/// during [`Renderer::render`].
+/// Helper trait for [`Renderer`], which defines a rendering api for a currently in-progress frame during [`Renderer::render`].
 ///
-/// Dropping the [`Frame`] or explicitly calling [`Frame::finish`] will free any unused resources.
-/// If you need explicit control over resource clean-up take a look at
-/// [`Renderer::cleanup_texture_cache`].
+/// Dropping the [`Frame`] or explicitly calling [`Frame::finish`] will free any unused resources. If you need explicit control
+/// over resource clean-up take a look at [`Renderer::cleanup_texture_cache`].
 pub trait Frame {
     /// Error type returned by the rendering operations of this renderer.
     type Error: Error;
@@ -282,20 +278,14 @@ pub trait Frame {
 
     /// Clear the complete current target with a single given color.
     ///
-    /// The `at` parameter specifies a set of rectangles to clear in the current target. This allows
-    /// partially clearing the target which may be useful for damaged rendering.
+    /// The `at` parameter specifies a set of rectangles to clear in the current target. This allows partially
+    /// clearing the target which may be useful for damaged rendering.
     ///
     /// This operation is only valid in between a `begin` and `finish`-call.
-    /// If called outside this operation may error-out, do nothing or modify future rendering
-    /// results in any way.
-    fn clear(
-        &mut self,
-        color: Color32F,
-        at: &[Rectangle<i32, Physical>],
-    ) -> Result<(), Self::Error>;
+    /// If called outside this operation may error-out, do nothing or modify future rendering results in any way.
+    fn clear(&mut self, color: Color32F, at: &[Rectangle<i32, Physical>]) -> Result<(), Self::Error>;
 
-    /// Draw a solid color to the current target at the specified destination with the specified
-    /// color.
+    /// Draw a solid color to the current target at the specified destination with the specified color.
     fn draw_solid(
         &mut self,
         dst: Rectangle<i32, Physical>,
@@ -335,8 +325,8 @@ pub trait Frame {
         )
     }
 
-    /// Render part of a texture as given by src to the current target into the rectangle described
-    /// by dst as a flat 2d-plane after applying the inverse of the given transformation.
+    /// Render part of a texture as given by src to the current target into the rectangle described by dst
+    /// as a flat 2d-plane after applying the inverse of the given transformation.
     /// (Meaning `src_transform` should match the orientation of surface being rendered).
     #[allow(clippy::too_many_arguments)]
     fn render_texture_from_to(
@@ -361,16 +351,14 @@ pub trait Frame {
 
     /// Finish this [`Frame`] returning any error that may happen during any cleanup.
     ///
-    /// Dropping the frame instead may result in any of the following and is implementation
-    /// dependent:
+    /// Dropping the frame instead may result in any of the following and is implementation dependent:
     /// - All actions done to the frame vanish and are never executed
     /// - A partial renderer with undefined framebuffer contents occurs
     /// - All actions are performed as normal without errors being returned.
     ///
     /// Leaking the frame instead will leak resources and can cause any of the previous effects.
     /// Leaking might make the renderer return Errors and force it's recreation.
-    /// Leaking may not cause otherwise undefined behavior and program execution will always
-    /// continue normally.
+    /// Leaking may not cause otherwise undefined behavior and program execution will always continue normally.
     fn finish(self) -> Result<sync::SyncPoint, Self::Error>;
 }
 
@@ -427,18 +415,15 @@ pub trait Renderer: RendererSuper {
     /// Returns the current enabled [`DebugFlags`]
     fn debug_flags(&self) -> DebugFlags;
 
-    /// Initialize a rendering context on the provided framebuffer with given dimensions and
-    /// transformation.
+    /// Initialize a rendering context on the provided framebuffer with given dimensions and transformation.
     ///
     /// The `output_size` specifies the dimensions of the display **before** the `dst_transform` is
     /// applied.
     ///
     /// This function *may* error, if:
     /// - The given dimensions are unsupported (too large) for this renderer
-    /// - The given Transformation is not supported by the renderer (`Transform::Normal` is always
-    ///   supported).
-    /// - The underlying object of the given framebuffer is incompatible with this particular render
-    ///   instance.
+    /// - The given Transformation is not supported by the renderer (`Transform::Normal` is always supported).
+    /// - The underlying object of the given framebuffer is incompatible with this particular render instance.
     fn render<'frame, 'buffer>(
         &'frame mut self,
         framebuffer: &'frame mut Self::Framebuffer<'buffer>,
@@ -486,11 +471,7 @@ pub trait Offscreen<Target>: Renderer + Bind<Target> {
     /// - The maximum amount of framebuffers for this renderer would be exceeded
     /// - The format is not supported to be rendered into
     /// - The size is too large for a framebuffer
-    fn create_buffer(
-        &mut self,
-        format: Fourcc,
-        size: Size<i32, BufferCoord>,
-    ) -> Result<Target, Self::Error>;
+    fn create_buffer(&mut self, format: Fourcc, size: Size<i32, BufferCoord>) -> Result<Target, Self::Error>;
 }
 
 /// Trait for Renderers supporting importing wl_buffers using shared memory.
@@ -498,22 +479,19 @@ pub trait Offscreen<Target>: Renderer + Bind<Target> {
 pub trait ImportMemWl: ImportMem {
     /// Import a given shm-based buffer into the renderer (see [`buffer_type`]).
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`]) or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    /// or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it. This operation needs no bound or default rendering target.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
+    /// This operation needs no bound or default rendering target.
     ///
     /// The implementation defines, if the id keeps being valid, if the buffer is released,
-    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this
-    /// texture again.
+    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this texture again.
     ///
-    /// If provided the `SurfaceAttributes` can be used to do caching of rendering resources and is
-    /// generally recommended.
+    /// If provided the `SurfaceAttributes` can be used to do caching of rendering resources and is generally recommended.
     ///
-    /// The `damage` argument provides a list of rectangle locating parts of the buffer that need to
-    /// be updated. When provided with an empty list `&[]`, the renderer is allowed to not
-    /// update the texture at all.
+    /// The `damage` argument provides a list of rectangle locating parts of the buffer that need to be updated. When provided
+    /// with an empty list `&[]`, the renderer is allowed to not update the texture at all.
     fn import_shm_buffer(
         &mut self,
         buffer: &wl_buffer::WlBuffer,
@@ -533,21 +511,20 @@ pub trait ImportMemWl: ImportMem {
 pub trait ImportMem: Renderer {
     /// Import a given chunk of memory into the renderer.
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`])  or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    ///  or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it. This operation needs no bound or default rendering target.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
+    /// This operation needs no bound or default rendering target.
     ///
     /// Settings flipped to true will cause the buffer to be interpreted like the y-axis is flipped
     /// (opposed to the lower left begin (0, 0)).
-    /// This is a texture specific property, so future uploads to the same texture via
-    /// [`ImportMem::update_memory`] will also be interpreted as flipped.
+    /// This is a texture specific property, so future uploads to the same texture via [`ImportMem::update_memory`]
+    /// will also be interpreted as flipped.
     ///
-    /// The provided data slice needs to be in a format supported as indicated by
-    /// [`ImportMem::mem_formats`]. Its length should thus be `size.w * size.h *
-    /// bits_per_pixel`. Anything beyond will be truncated, if the buffer is too small an error
-    /// will be returned.
+    /// The provided data slice needs to be in a format supported as indicated by [`ImportMem::mem_formats`].
+    /// Its length should thus be `size.w * size.h * bits_per_pixel`.
+    /// Anything beyond will be truncated, if the buffer is too small an error will be returned.
     fn import_memory(
         &mut self,
         data: &[u8],
@@ -560,17 +537,16 @@ pub trait ImportMem: Renderer {
     ///
     /// This operation needs no bound or default rendering target.
     ///
-    /// The provided data slice needs to be in the same format used to create the texture and the
-    /// same size of the texture. Its length should this be `texture.size().w * texture.size().h
-    /// * bits_per_pixel`. Anything beyond will be ignored, if the buffer is too small an error
-    /// will be returned.
+    /// The provided data slice needs to be in the same format used to create the texture and the same size of the texture.
+    /// Its length should this be `texture.size().w * texture.size().h * bits_per_pixel`.
+    /// Anything beyond will be ignored, if the buffer is too small an error will be returned.
     ///
     /// This function *may* error, if (but not limited to):
-    /// - The texture was not created using either [`ImportMemWl::import_shm_buffer`] or
-    ///   [`ImportMem::import_memory`]. External textures imported by other means (e.g. via
-    ///   ImportDma) may not be writable. This property is defined by the implementation.
-    /// - The region is out of bounds of the initial size the texture was created with.
-    ///   Implementations are not required to support resizing the original texture.
+    /// - The texture was not created using either [`ImportMemWl::import_shm_buffer`] or [`ImportMem::import_memory`].
+    ///   External textures imported by other means (e.g. via ImportDma) may not be writable. This property is defined
+    ///   by the implementation.
+    /// - The region is out of bounds of the initial size the texture was created with. Implementations are not required
+    ///   to support resizing the original texture.
     fn update_memory(
         &mut self,
         texture: &Self::TextureId,
@@ -599,8 +575,7 @@ pub trait ImportEgl: Renderer {
     /// This might return [`EglExtensionNotSupported`](super::egl::Error::EglExtensionNotSupported)
     /// if binding is not supported by the EGL implementation.
     ///
-    /// This might return
-    /// [`OtherEGLDisplayAlreadyBound`](super::egl::Error::OtherEGLDisplayAlreadyBound)
+    /// This might return [`OtherEGLDisplayAlreadyBound`](super::egl::Error::OtherEGLDisplayAlreadyBound)
     /// if called for the same [`Display`](wayland_server::Display) multiple times, as only one egl
     /// display may be bound at any given time.
     fn bind_wl_display(&mut self, display: &wayland_server::DisplayHandle) -> Result<(), EglError>;
@@ -615,23 +590,21 @@ pub trait ImportEgl: Renderer {
     ///
     /// The primary use for this is calling [`buffer_dimensions`] or [`buffer_type`].
     ///
-    /// Returns `None` if no [`Display`](wayland_server::Display) was previously bound to the
-    /// underlying [`EGLDisplay`](super::egl::EGLDisplay) (see [`ImportEgl::bind_wl_display`]).
+    /// Returns `None` if no [`Display`](wayland_server::Display) was previously bound to the underlying
+    /// [`EGLDisplay`](super::egl::EGLDisplay) (see [`ImportEgl::bind_wl_display`]).
     fn egl_reader(&self) -> Option<&EGLBufferReader>;
 
     /// Import a given wl_drm-based buffer into the renderer (see [`buffer_type`]).
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`]) or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    /// or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
     ///
     /// This operation needs no bound or default rendering target.
     ///
     /// The implementation defines, if the id keeps being valid, if the buffer is released,
-    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this
-    /// texture again.
+    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this texture again.
     fn import_egl_buffer(
         &mut self,
         buffer: &wl_buffer::WlBuffer,
@@ -645,17 +618,15 @@ pub trait ImportEgl: Renderer {
 pub trait ImportDmaWl: ImportDma {
     /// Import a given dmabuf-based buffer into the renderer (see [`buffer_type`]).
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`]) or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    /// or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
     ///
     /// This operation needs no bound or default rendering target.
     ///
     /// The implementation defines, if the id keeps being valid, if the buffer is released,
-    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this
-    /// texture again.
+    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this texture again.
     fn import_dma_buffer(
         &mut self,
         buffer: &wl_buffer::WlBuffer,
@@ -682,17 +653,15 @@ pub trait ImportDma: Renderer {
 
     /// Import a given raw dmabuf into the renderer.
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`]) or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    /// or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
     ///
     /// This operation needs no bound or default rendering target.
     ///
     /// The implementation defines, if the id keeps being valid, if the buffer is released,
-    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this
-    /// texture again.
+    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this texture again.
     fn import_dmabuf(
         &mut self,
         dmabuf: &Dmabuf,
@@ -708,27 +677,22 @@ pub trait ImportDma: Renderer {
 pub trait ImportAll: Renderer {
     /// Import a given buffer into the renderer.
     ///
-    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or
-    /// [`Frame::render_texture_at`]) or implementation-specific functions.
+    /// Returns a texture_id, which can be used with [`Frame::render_texture_from_to`] (or [`Frame::render_texture_at`])
+    /// or implementation-specific functions.
     ///
-    /// If not otherwise defined by the implementation, this texture id is only valid for the
-    /// renderer, that created it.
+    /// If not otherwise defined by the implementation, this texture id is only valid for the renderer, that created it.
     ///
     /// This operation needs no bound or default rendering target.
     ///
     /// The implementation defines, if the id keeps being valid, if the buffer is released,
-    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this
-    /// texture again.
+    /// to avoid relying on implementation details, keep the buffer alive, until you destroyed this texture again.
     ///
-    /// If provided the `SurfaceAttributes` can be used to do caching of rendering resources and is
-    /// generally recommended.
+    /// If provided the `SurfaceAttributes` can be used to do caching of rendering resources and is generally recommended.
     ///
-    /// The `damage` argument provides a list of rectangle locating parts of the buffer that need to
-    /// be updated. When provided with an empty list `&[]`, the renderer is allowed to not
-    /// update the texture at all.
+    /// The `damage` argument provides a list of rectangle locating parts of the buffer that need to be updated. When provided
+    /// with an empty list `&[]`, the renderer is allowed to not update the texture at all.
     ///
-    /// Returns `None`, if the buffer type cannot be determined or does not correspond to a texture
-    /// (e.g.: single pixel buffer).
+    /// Returns `None`, if the buffer type cannot be determined or does not correspond to a texture (e.g.: single pixel buffer).
     fn import_buffer(
         &mut self,
         buffer: &wl_buffer::WlBuffer,
@@ -803,9 +767,8 @@ pub trait ExportMem: Renderer {
     /// Copies the contents of the passed texture.
     /// *Note*: This function may change or invalidate the current bind.
     ///
-    /// Renderers are not required to support any format other than what was returned by
-    /// `Texture::format`. This operation is not destructive, the contents of the texture keep
-    /// being valid.
+    /// Renderers are not required to support any format other than what was returned by `Texture::format`.
+    /// This operation is not destructive, the contents of the texture keep being valid.
     ///
     /// This function *may* fail, if:
     /// - There is not enough space to create the mapping
@@ -835,10 +798,8 @@ pub trait ExportMem: Renderer {
     ///
     /// This function *may* fail, if (but not limited to):
     /// - There is not enough space in memory
-    fn map_texture<'a>(
-        &mut self,
-        texture_mapping: &'a Self::TextureMapping,
-    ) -> Result<&'a [u8], Self::Error>;
+    fn map_texture<'a>(&mut self, texture_mapping: &'a Self::TextureMapping)
+    -> Result<&'a [u8], Self::Error>;
 }
 
 /// Trait for renderers supporting blitting contents from one framebuffer to another.
@@ -927,8 +888,7 @@ pub enum BufferType {
     /// Buffer is managed by the [`crate::wayland::shm`] global
     Shm,
     #[cfg(all(feature = "backend_egl", feature = "use_system_lib"))]
-    /// Buffer is managed by a currently initialized
-    /// [`crate::backend::egl::display::EGLBufferReader`]
+    /// Buffer is managed by a currently initialized [`crate::backend::egl::display::EGLBufferReader`]
     Egl,
     /// Buffer is managed by the [`crate::wayland::dmabuf`] global
     Dma,
@@ -939,8 +899,7 @@ pub enum BufferType {
 /// Returns the *type* of a wl_buffer
 ///
 /// Returns `None` if the type is not known to smithay
-/// or otherwise not supported (e.g. not initialized using one of smithays
-/// [`crate::wayland`]-handlers).
+/// or otherwise not supported (e.g. not initialized using one of smithays [`crate::wayland`]-handlers).
 #[cfg(feature = "wayland_frontend")]
 pub fn buffer_type(buffer: &wl_buffer::WlBuffer) -> Option<BufferType> {
     use crate::wayland::shm::BufferAccessError;
@@ -979,8 +938,7 @@ pub fn buffer_type(buffer: &wl_buffer::WlBuffer) -> Option<BufferType> {
 /// Returns if the buffer has an alpha channel
 ///
 /// Returns `None` if the type is not known to smithay
-/// or otherwise not supported (e.g. not initialized using one of smithays
-/// [`crate::wayland`]-handlers).
+/// or otherwise not supported (e.g. not initialized using one of smithays [`crate::wayland`]-handlers).
 ///
 /// Note: This is on a best-effort, but will never return false for a buffer
 /// with a format that supports alpha.
@@ -990,9 +948,7 @@ pub fn buffer_has_alpha(buffer: &wl_buffer::WlBuffer) -> Option<bool> {
     use crate::wayland::shm::shm_format_to_fourcc;
 
     if let Ok(dmabuf) = crate::wayland::dmabuf::get_dmabuf(buffer) {
-        return Some(crate::backend::allocator::format::has_alpha(
-            dmabuf.0.format,
-        ));
+        return Some(crate::backend::allocator::format::has_alpha(dmabuf.0.format));
     }
 
     if let Ok(has_alpha) = crate::wayland::shm::with_buffer_contents(buffer, |_, _, data| {
@@ -1026,8 +982,10 @@ pub fn buffer_has_alpha(buffer: &wl_buffer::WlBuffer) -> Option<bool> {
 /// *Note*: This will only return dimensions for buffer types known to smithay (see [`buffer_type`])
 #[cfg(feature = "wayland_frontend")]
 pub fn buffer_dimensions(buffer: &wl_buffer::WlBuffer) -> Option<Size<i32, BufferCoord>> {
-    use crate::backend::allocator::Buffer;
-    use crate::wayland::shm::{self, BufferAccessError};
+    use crate::{
+        backend::allocator::Buffer,
+        wayland::shm::{self, BufferAccessError},
+    };
 
     if let Ok(buf) = crate::wayland::dmabuf::get_dmabuf(buffer) {
         return Some((buf.width() as i32, buf.height() as i32).into());

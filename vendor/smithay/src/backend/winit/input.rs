@@ -1,15 +1,16 @@
 use std::path::PathBuf;
 
-use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, MouseButton as WinitMouseButton, MouseScrollDelta, ScrollSource};
+use winit::{
+    dpi::PhysicalPosition,
+    event::{ElementState, MouseButton as WinitMouseButton, MouseScrollDelta, ScrollSource},
+};
 
 use crate::backend::input::{
     self, AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
-    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GestureHoldBeginEvent,
-    GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
-    InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent,
-    PointerButtonEvent, PointerMotionAbsoluteEvent, TouchCancelEvent, TouchDownEvent, TouchEvent,
-    TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
+    DeviceCapability, Event, GestureBeginEvent, GestureEndEvent, GestureHoldBeginEvent, GestureHoldEndEvent,
+    GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, InputBackend, InputTime, KeyState,
+    KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent,
+    TouchCancelEvent, TouchDownEvent, TouchEvent, TouchMotionEvent, TouchSlot, TouchUpEvent, UnusedEvent,
 };
 
 /// Marker used to define the `InputBackend` types for the winit backend.
@@ -369,8 +370,7 @@ impl Event<WinitInput> for WinitGesturePinchBeginEvent {
 
 impl GestureBeginEvent<WinitInput> for WinitGesturePinchBeginEvent {
     fn fingers(&self) -> u32 {
-        // Libinput only reports pinch gestures with 2 fingers, and winit-wayland also filters
-        // fingers != 2.
+        // Libinput only reports pinch gestures with 2 fingers, and winit-wayland also filters fingers != 2.
         2
     }
 }
@@ -458,8 +458,7 @@ impl Event<WinitInput> for WinitGestureHoldBeginEvent {
 
 impl GestureBeginEvent<WinitInput> for WinitGestureHoldBeginEvent {
     fn fingers(&self) -> u32 {
-        // winit's HoldGesture carries no finger count; winit-wayland drops 1-finger holds, so every
-        // hold observed here has ≥ 2 fingers.
+        // winit's HoldGesture carries no finger count; winit-wayland drops 1-finger holds, so every hold observed here has ≥ 2 fingers.
         2
     }
 }

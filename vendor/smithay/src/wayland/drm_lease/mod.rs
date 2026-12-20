@@ -5,20 +5,17 @@
 //!
 //! This is in particular useful for VR applications, that would like to take over
 //! a directly attached VR display from the DRM device otherwise controlled by the compositor.
-//! In theory however any sorts of DRM resources can be lend out to less privileged clients via this
-//! protocol.
+//! In theory however any sorts of DRM resources can be lend out to less privileged clients via this protocol.
 //!
 //! ## How to use
 //!
-//! To setup the drm_lease global, you will need to first provide the `DrmNode` you want to lease
-//! resources from. You can usually get that from your [`DrmDevice`]. Once the global is up,
+//! To setup the drm_lease global, you will need to first provide the `DrmNode` you want to lease resources from.
+//! You can usually get that from your [`DrmDevice`]. Once the global is up,
 //! you can advertise connectors as available through [`DrmLeaseState::add_connector`].
-//! Should a connector become unavailable or is used by the compositor, you may remove it again
-//! using [`DrmLeaseState::withdraw_connector`].
+//! Should a connector become unavailable or is used by the compositor, you may remove it again using [`DrmLeaseState::withdraw_connector`].
 //!
 //! Any client requests will be issued through [`DrmLeaseHandler::lease_request`], which
-//! allows you to add additional needed DRM resources to the lease and accept or decline the
-//! request.
+//! allows you to add additional needed DRM resources to the lease and accept or decline the request.
 //!
 //! ```no_run
 //! # use smithay::wayland::drm_lease::*;
@@ -76,14 +73,17 @@
 //! // Rest of the compositor goes here
 //! ```
 
-use std::collections::{HashMap, HashSet};
-use std::num::NonZeroU32;
-use std::os::unix::io::OwnedFd;
-use std::os::unix::prelude::AsFd;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-use std::{fmt, io};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt, io,
+    num::NonZeroU32,
+    os::unix::{io::OwnedFd, prelude::AsFd},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use drm::control::{Device, RawResourceHandle, connector, crtc, plane};
 use rustix::fs::OFlags;
@@ -91,8 +91,10 @@ use wayland_protocols::wp::drm_lease::v1::server::*;
 use wayland_server::backend::GlobalId;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::backend::drm::{DrmDevice, DrmDeviceFd, DrmNode, NodeType, PlaneClaim};
-use crate::wayland::{Dispatch2, GlobalDispatch2};
+use crate::{
+    backend::drm::{DrmDevice, DrmDeviceFd, DrmNode, NodeType, PlaneClaim},
+    wayland::{Dispatch2, GlobalDispatch2},
+};
 
 /// Delegate type for a drm_lease global
 #[derive(Debug)]
@@ -293,8 +295,7 @@ impl std::error::Error for LeaseRejected {
 }
 
 impl LeaseRejected {
-    /// Wrap any error type in a `LeaseRejected` error to be returned from
-    /// [`DrmLeaseHandler::lease_request`].
+    /// Wrap any error type in a `LeaseRejected` error to be returned from [`DrmLeaseHandler::lease_request`].
     pub fn with_cause<T: std::error::Error + 'static>(err: T) -> Self {
         LeaseRejected(Some(Box::new(err)))
     }
@@ -307,13 +308,11 @@ pub trait DrmLeaseHandler {
     fn drm_lease_state(&mut self, node: DrmNode) -> Option<&mut DrmLeaseState>;
     /// A client has issued a new request.
     ///
-    /// The request only contains connectors and the compositor is lease any resources it may seem
-    /// fit. It is recommended however to lease the requested connectors and any resources
-    /// necessary to drive them (free CRTCs per connector and at least their primary plane) or
-    /// reject the request.
+    /// The request only contains connectors and the compositor is lease any resources it may seem fit.
+    /// It is recommended however to lease the requested connectors and any resources necessary to drive them
+    /// (free CRTCs per connector and at least their primary plane) or reject the request.
     ///
-    /// To reject the request return `Err(LeaseRejected::default())`, otherwise return a
-    /// [`DrmLeaseBuilder`] with all the resources added.
+    /// To reject the request return `Err(LeaseRejected::default())`, otherwise return a [`DrmLeaseBuilder`] with all the resources added.
     fn lease_request(
         &mut self,
         node: DrmNode,
@@ -321,8 +320,7 @@ pub trait DrmLeaseHandler {
     ) -> Result<DrmLeaseBuilder, LeaseRejected>;
     /// A new DRM lease is active. Dropping the provided [`DrmLease`] will revoke the lease.
     fn new_active_lease(&mut self, node: DrmNode, lease: DrmLease);
-    /// A DRM lease was destroyed, the previously given [`DrmLease`] should be cleaned up, if not
-    /// revoked already.
+    /// A DRM lease was destroyed, the previously given [`DrmLease`] should be cleaned up, if not revoked already.
     ///
     /// Note: Destruction might happen explicitly by the client, or implicitly
     /// when the client quits. In case of implicit destruction the order the
@@ -377,9 +375,7 @@ fn get_non_master_fd<P: AsRef<Path>>(path: P) -> Result<OwnedFd, Error> {
     // the file descriptor is not authenticated in the first place.
     match drm_ffi::auth::release_master(fd.as_fd()) {
         Ok(()) => {}
-        Err(e)
-            if e.kind() == io::ErrorKind::InvalidInput
-                || e.kind() == io::ErrorKind::PermissionDenied => {}
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput || e.kind() == io::ErrorKind::PermissionDenied => {}
         Err(e) => return Err(Error::UnableToDropMaster(e)),
     }
 
@@ -424,8 +420,7 @@ impl DrmLeaseState {
             node: *drm_node,
         };
 
-        let global =
-            display.create_global::<D, wp_drm_lease_device_v1::WpDrmLeaseDeviceV1, _>(1, data);
+        let global = display.create_global::<D, wp_drm_lease_device_v1::WpDrmLeaseDeviceV1, _>(1, data);
 
         Ok(DrmLeaseState {
             node: *drm_node,
@@ -438,12 +433,8 @@ impl DrmLeaseState {
     }
 
     /// Add a connector, that is free to be leased to clients.
-    pub fn add_connector<D>(
-        &mut self,
-        connector: connector::Handle,
-        name: String,
-        description: String,
-    ) where
+    pub fn add_connector<D>(&mut self, connector: connector::Handle, name: String, description: String)
+    where
         D: DrmLeaseHandler
             + Dispatch<wp_drm_lease_connector_v1::WpDrmLeaseConnectorV1, DrmLeaseConnectorData>
             + 'static,
@@ -486,11 +477,7 @@ impl DrmLeaseState {
     pub fn withdraw_connector(&mut self, connector: connector::Handle) {
         #[allow(clippy::mutable_key_type)]
         let mut clients = HashSet::new();
-        if let Some(pos) = self
-            .connectors
-            .iter()
-            .position(|conn| conn.handle == connector)
-        {
+        if let Some(pos) = self.connectors.iter().position(|conn| conn.handle == connector) {
             let lease_connector = self.connectors.remove(pos);
             for instance in &lease_connector.known_instances {
                 instance.withdrawn();
@@ -511,8 +498,7 @@ impl DrmLeaseState {
             .retain(|lease| !lease.connectors.contains(&connector));
     }
 
-    /// Suspend all connectors temporarily (e.g. upon losing DRM master as the session becomes
-    /// inactive)
+    /// Suspend all connectors temporarily (e.g. upon losing DRM master as the session becomes inactive)
     pub fn suspend(&mut self) {
         self.suspend_internal(None);
     }
@@ -544,8 +530,7 @@ impl DrmLeaseState {
         }
     }
 
-    /// Resume all connectors temporarily (e.g. upon gaining DRM master as the session becomes
-    /// active)
+    /// Resume all connectors temporarily (e.g. upon gaining DRM master as the session becomes active)
     pub fn resume<D>(&mut self)
     where
         D: DrmLeaseHandler
@@ -717,9 +702,7 @@ where
         }
         wp_drm_lease_device.done();
 
-        drm_lease_state
-            .known_lease_devices
-            .push(wp_drm_lease_device);
+        drm_lease_state.known_lease_devices.push(wp_drm_lease_device);
     }
 
     fn can_view(&self, client: &Client) -> bool {
@@ -844,10 +827,7 @@ where
                         .iter()
                         .find(|conn| conn.known_instances.iter().any(|obj| obj == connector))
                     {
-                        if connector_handles
-                            .iter()
-                            .any(|handle| handle == &conn.handle)
-                        {
+                        if connector_handles.iter().any(|handle| handle == &conn.handle) {
                             resource.post_error(
                                 wp_drm_lease_request_v1::Error::DuplicateConnector,
                                 format!("Duplicate connector: {}", conn.name),

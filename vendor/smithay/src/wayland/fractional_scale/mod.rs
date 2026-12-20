@@ -4,8 +4,8 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation create the [`FractionalScaleManagerState`], store it inside
-//! your `State` struct and implement the [`FractionalScaleHandler`], as shown in this example:
+//! To initialize this implementation create the [`FractionalScaleManagerState`], store it inside your `State` struct
+//! and implement the [`FractionalScaleHandler`], as shown in this example:
 //!
 //! ```
 //! use smithay::wayland::compositor;
@@ -65,11 +65,12 @@ use std::cell::RefCell;
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId, protocol::wl_surface,
+};
 
 use super::compositor::{SurfaceData, with_states};
+
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 /// State of the wp_fractional_scale_manager_v1 Global
@@ -79,9 +80,7 @@ pub struct FractionalScaleManagerState {
 }
 
 impl FractionalScaleManagerState {
-    /// Create new
-    /// [`wp_fraction_scale_manager`](wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_manager_v1)
-    /// global.
+    /// Create new [`wp_fraction_scale_manager`](wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_manager_v1) global.
     pub fn new<D>(display: &DisplayHandle) -> FractionalScaleManagerState
     where
         D: GlobalDispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, GlobalData>
@@ -104,8 +103,7 @@ impl FractionalScaleManagerState {
     }
 }
 
-impl<D> GlobalDispatch2<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, D>
-    for GlobalData
+impl<D> GlobalDispatch2<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, D> for GlobalData
 where
     D: Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, GlobalData>
         + Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, FractionalScaleData>,

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::unix::io::{AsFd, BorrowedFd};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::{Duration, SystemTime};
 
 use calloop::{EventSource, Interest, Poll, PostAction, Readiness, Token, TokenFactory};
@@ -14,16 +14,15 @@ pub(super) mod atomic;
 mod fd;
 pub use self::fd::{DrmDeviceFd, WeakDrmDeviceFd};
 pub(super) mod legacy;
+use crate::utils::{Buffer, DevPath, Size};
+
+use super::error::AccessError;
+use super::surface::{DrmSurface, DrmSurfaceInternal, atomic::AtomicDrmSurface, legacy::LegacyDrmSurface};
+use super::{Planes, error::Error, planes};
 use atomic::AtomicDrmDevice;
 use legacy::LegacyDrmDevice;
-use tracing::{debug_span, error, info, instrument, trace};
 
-use super::error::{AccessError, Error};
-use super::surface::atomic::AtomicDrmSurface;
-use super::surface::legacy::LegacyDrmSurface;
-use super::surface::{DrmSurface, DrmSurfaceInternal};
-use super::{Planes, planes};
-use crate::utils::{Buffer, DevPath, Size};
+use tracing::{debug_span, error, info, instrument, trace};
 
 #[derive(Debug)]
 struct PlaneClaimInner {
@@ -84,11 +83,7 @@ impl PlaneClaimStorage {
     ) -> Option<PlaneClaim> {
         let mut guard = self.claimed_planes.lock().unwrap();
         if let Some(claim) = guard.get(&plane).and_then(|claim| claim.upgrade()) {
-            if claim.crtc() == crtc {
-                Some(claim)
-            } else {
-                None
-            }
+            if claim.crtc() == crtc { Some(claim) } else { None }
         } else {
             let claim = PlaneClaim {
                 claim: Arc::new(PlaneClaimInner {
@@ -173,19 +168,17 @@ impl DrmDevice {
     /// # Arguments
     ///
     /// - `fd` - Open drm node
-    /// - `disable_connectors` - Setting this to true will initialize all connectors \ as disabled
-    ///   on device creation. smithay enables connectors, when attached \ to a surface, and disables
-    ///   them, when detached. Setting this to `false` \ requires usage of `drm-rs` to disable
-    ///   unused connectors to prevent them \ showing garbage, but will also prevent flickering of
-    ///   already turned on \ connectors (assuming you won't change the resolution).
+    /// - `disable_connectors` - Setting this to true will initialize all connectors \
+    ///   as disabled on device creation. smithay enables connectors, when attached \
+    ///   to a surface, and disables them, when detached. Setting this to `false` \
+    ///   requires usage of `drm-rs` to disable unused connectors to prevent them \
+    ///   showing garbage, but will also prevent flickering of already turned on \
+    ///   connectors (assuming you won't change the resolution).
     ///
     /// # Return
     ///
     /// Returns an error if the file is no valid drm node or the device is not accessible.
-    pub fn new(
-        fd: DrmDeviceFd,
-        disable_connectors: bool,
-    ) -> Result<(Self, DrmDeviceNotifier), Error> {
+    pub fn new(fd: DrmDeviceFd, disable_connectors: bool) -> Result<(Self, DrmDeviceNotifier), Error> {
         // setup parent span for internal device types
         let span = debug_span!(
             "drm_device",
@@ -247,10 +240,7 @@ impl DrmDevice {
     ) -> Result<DrmDeviceInternal, Error> {
         let force_legacy = std::env::var("SMITHAY_USE_LEGACY")
             .map(|x| {
-                x == "1"
-                    || x.to_lowercase() == "true"
-                    || x.to_lowercase() == "yes"
-                    || x.to_lowercase() == "y"
+                x == "1" || x.to_lowercase() == "true" || x.to_lowercase() == "yes" || x.to_lowercase() == "y"
             })
             .unwrap_or(false);
 
@@ -259,11 +249,7 @@ impl DrmDevice {
         };
 
         Ok(
-            if !force_legacy
-                && fd
-                    .set_client_capability(ClientCapability::Atomic, true)
-                    .is_ok()
-            {
+            if !force_legacy && fd.set_client_capability(ClientCapability::Atomic, true).is_ok() {
                 DrmDeviceInternal::Atomic(AtomicDrmDevice::new(fd, active, disable_connectors)?)
             } else {
                 info!("Falling back to LegacyDrmDevice");
@@ -313,14 +299,13 @@ impl DrmDevice {
     /// Initialization of surfaces happens through the types provided by
     /// [`drm-rs`](drm).
     ///
-    /// - [`crtcs`](drm::control::crtc) represent scanout engines of the device pointing to one
-    ///   framebuffer. \ Their responsibility is to read the data of the framebuffer and export it
-    ///   into an "Encoder". \ The number of crtc's represent the number of independent output
-    ///   devices the hardware may handle.
-    /// - [`mode`](drm::control::Mode) describes the resolution and rate of images produced by the
-    ///   crtc and \ has to be compatible with the provided `connectors`.
-    /// - [`connectors`](drm::control::connector) - List of connectors driven by the crtc. At least
-    ///   one(!) connector needs to be \ attached to a crtc in smithay.
+    /// - [`crtcs`](drm::control::crtc) represent scanout engines of the device pointing to one framebuffer. \
+    ///     Their responsibility is to read the data of the framebuffer and export it into an "Encoder". \
+    ///     The number of crtc's represent the number of independent output devices the hardware may handle.
+    /// - [`mode`](drm::control::Mode) describes the resolution and rate of images produced by the crtc and \
+    ///     has to be compatible with the provided `connectors`.
+    /// - [`connectors`](drm::control::connector) - List of connectors driven by the crtc. At least one(!) connector needs to be \
+    ///     attached to a crtc in smithay.
     #[instrument(skip(self), parent = self.internal.span(), err)]
     pub fn create_surface(
         &mut self,
@@ -424,9 +409,8 @@ impl DrmDevice {
     /// Pauses the device.
     ///
     /// This will cause the `DrmDevice` to avoid making calls to the file descriptor e.g. on drop.
-    /// Note that calls directly utilizing the underlying file descriptor, like the traits of the
-    /// `drm-rs` crate, will ignore this state. Use [`DrmDevice::is_active`] to guard these
-    /// calls.
+    /// Note that calls directly utilizing the underlying file descriptor, like the traits of the `drm-rs` crate,
+    /// will ignore this state. Use [`DrmDevice::is_active`] to guard these calls.
     pub fn pause(&mut self) {
         self.set_active(false);
         self.surfaces.retain(|surface| surface.strong_count() != 0);
@@ -544,12 +528,7 @@ impl EventSource for DrmDeviceNotifier {
     type Ret = ();
     type Error = io::Error;
 
-    fn process_events<F>(
-        &mut self,
-        _: Readiness,
-        token: Token,
-        mut callback: F,
-    ) -> io::Result<PostAction>
+    fn process_events<F>(&mut self, _: Readiness, token: Token, mut callback: F) -> io::Result<PostAction>
     where
         F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
     {
@@ -597,8 +576,7 @@ impl EventSource for DrmDeviceNotifier {
 
     fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.token = Some(factory.token());
-        // Safety: the FD cannot be closed without removing the DrmDeviceNotifier from the event
-        // loop
+        // Safety: the FD cannot be closed without removing the DrmDeviceNotifier from the event loop
         unsafe {
             poll.register(
                 self.internal.as_fd(),

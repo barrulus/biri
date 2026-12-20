@@ -57,8 +57,7 @@
 //!
 //! ## EGL
 //!
-//! When using [`EGL`](crate::backend::egl), an [`X11Surface`] may be used to create an
-//! [`EGLDisplay`].
+//! When using [`EGL`](crate::backend::egl), an [`X11Surface`] may be used to create an [`EGLDisplay`].
 
 /*
 A note for future contributors and maintainers:
@@ -78,12 +77,15 @@ mod input;
 mod surface;
 mod window_inner;
 
-use std::collections::HashMap;
-use std::io;
-use std::os::unix::io::OwnedFd;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, Weak, mpsc};
-
+use crate::{
+    backend::{
+        allocator::{Allocator, Swapchain},
+        drm::{CreateDrmNodeError, DrmNode, NodeType},
+        egl::{EGLDevice, EGLDisplay, Error as EGLError, native::X11DefaultDisplay},
+        input::{Axis, ButtonState, InputEvent, KeyState, Keycode},
+    },
+    utils::{Logical, Size, x11rb::X11Source},
+};
 use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use drm::node::path_to_type;
 use drm_fourcc::{DrmFourcc, DrmModifier};
@@ -94,29 +96,36 @@ use nix::{
 };
 */
 use rustix::fs::{Mode, OFlags};
-use tracing::{debug_span, error, info, instrument, warn};
-use x11rb::atom_manager;
-use x11rb::connection::Connection;
-use x11rb::protocol::dri3::ConnectionExt as _;
-use x11rb::protocol::xproto::{
-    ColormapAlloc, ConnectionExt, CreateWindowAux, VisualClass, WindowClass, WindowWrapper,
+use std::{
+    collections::HashMap,
+    io,
+    os::unix::io::OwnedFd,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
 };
-use x11rb::protocol::{self as x11, ErrorKind, xinput};
-use x11rb::rust_connection::{ReplyError, RustConnection};
+use tracing::{debug_span, error, info, instrument, warn};
+use x11rb::{
+    atom_manager,
+    connection::Connection,
+    protocol::{
+        self as x11, ErrorKind,
+        dri3::ConnectionExt as _,
+        xinput,
+        xproto::{ColormapAlloc, ConnectionExt, CreateWindowAux, VisualClass, WindowClass, WindowWrapper},
+    },
+    rust_connection::{ReplyError, RustConnection},
+};
+
+use self::{extension::Extensions, window_inner::WindowInner};
 
 pub use self::error::*;
-use self::extension::Extensions;
 pub use self::input::*;
 pub use self::surface::*;
-use self::window_inner::WindowInner;
+
 use super::allocator::dmabuf::{AnyError, Dmabuf};
-use crate::backend::allocator::{Allocator, Swapchain};
-use crate::backend::drm::{CreateDrmNodeError, DrmNode, NodeType};
-use crate::backend::egl::native::X11DefaultDisplay;
-use crate::backend::egl::{EGLDevice, EGLDisplay, Error as EGLError};
-use crate::backend::input::{Axis, ButtonState, InputEvent, KeyState, Keycode};
-use crate::utils::x11rb::X11Source;
-use crate::utils::{Logical, Size};
 
 /// An event emitted by the X11 backend.
 #[derive(Debug)]
@@ -226,9 +235,9 @@ impl X11Backend {
 
         let atoms = Atoms::new(&*connection)?.reply()?;
 
-        // We need to give the X11Source a window we have created, we cannot send the close event to
-        // the root window (0). To handle this, we will create a window we never map or
-        // provide to users to the backend can be sent a message for shutdown.
+        // We need to give the X11Source a window we have created, we cannot send the close event to the root
+        // window (0). To handle this, we will create a window we never map or provide to users to the backend
+        // can be sent a message for shutdown.
 
         let close_window = WindowWrapper::create_window(
             &*connection,
@@ -245,11 +254,7 @@ impl X11Backend {
         )?
         .into_window();
 
-        let source = X11Source::new(
-            connection.clone(),
-            close_window,
-            atoms._SMITHAY_X11_BACKEND_CLOSE,
-        );
+        let source = X11Source::new(connection.clone(), close_window, atoms._SMITHAY_X11_BACKEND_CLOSE);
 
         let inner = X11Inner {
             connection: connection.clone(),
@@ -335,13 +340,12 @@ impl X11Handle {
         // Since giving the X11 backend the ability to do modesetting is a big nono, we try to only
         // ever create a gbm device from a render node.
         //
-        // Of course if the DRM device does not support render nodes, no DRIVER_RENDER capability,
-        // then fall back to the primary node.
+        // Of course if the DRM device does not support render nodes, no DRIVER_RENDER capability, then
+        // fall back to the primary node.
 
-        // We cannot fallback on the egl_init method, because there is no way for us to authenticate
-        // a primary node. dri3 does not work for closed-source drivers, but *may* give us a
-        // authenticated fd as a fallback. As a result we try to use egl for a cleaner,
-        // better supported approach at first and only if that fails use dri3.
+        // We cannot fallback on the egl_init method, because there is no way for us to authenticate a primary node.
+        // dri3 does not work for closed-source drivers, but *may* give us a authenticated fd as a fallback.
+        // As a result we try to use egl for a cleaner, better supported approach at first and only if that fails use dri3.
         let inner = self.inner.lock().unwrap();
 
         egl_init(&inner).or_else(|err| {
@@ -450,8 +454,8 @@ impl<'a> WindowBuilder<'a> {
 
     /// Sets the size of the window that will be created.
     ///
-    /// There is no guarantee the size specified here will be the actual size of the window when it
-    /// is presented.
+    /// There is no guarantee the size specified here will be the actual size of the window when it is
+    /// presented.
     pub fn size(self, size: Size<u16, Logical>) -> Self {
         Self {
             size: Some(size),
@@ -590,19 +594,11 @@ impl EventSource for X11Backend {
         Ok(post_action)
     }
 
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn register(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.source.register(poll, token_factory)
     }
 
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn reregister(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.source.reregister(poll, token_factory)
     }
 
@@ -707,9 +703,9 @@ impl X11Inner {
                     // release is them immediately followed for scrolling. This means we can
                     // ignore release for scrolling.
 
-                    // Ideally we would use `ButtonIndex` from XCB, however it does not cover 6 and
-                    // 7 for horizontal scroll and does not work nicely in match
-                    // statements, so we use magic constants here:
+                    // Ideally we would use `ButtonIndex` from XCB, however it does not cover 6 and 7
+                    // for horizontal scroll and does not work nicely in match statements, so we
+                    // use magic constants here:
                     //
                     // 1 => MouseButton::Left
                     // 2 => MouseButton::Middle
@@ -773,8 +769,8 @@ impl X11Inner {
 
             x11::Event::XinputButtonRelease(button_release) => {
                 // Ignore release tick because this event is always sent immediately after the press
-                // tick for scrolling and the backend will dispatch release event automatically
-                // during the press event.
+                // tick for scrolling and the backend will dispatch release event automatically during
+                // the press event.
                 if button_release.detail >= 4 && button_release.detail <= 7 {
                     return;
                 }
@@ -804,14 +800,7 @@ impl X11Inner {
 
                 if let Some(window) = X11Inner::window_ref_from_id(inner, &key_press.event) {
                     // Do not hold the lock.
-                    let count = {
-                        inner
-                            .lock()
-                            .unwrap()
-                            .key_counter
-                            .fetch_add(1, Ordering::SeqCst)
-                            + 1
-                    };
+                    let count = { inner.lock().unwrap().key_counter.fetch_add(1, Ordering::SeqCst) + 1 };
 
                     callback(
                         Input {
@@ -863,8 +852,8 @@ impl X11Inner {
             }
 
             x11::Event::XinputMotion(motion_notify) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &motion_notify.event)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &motion_notify.event).and_then(|w| w.upgrade())
                 {
                     // Use event_x/y since those are relative the the window receiving events.
                     let x = fixed_point_to_float(motion_notify.event_x);
@@ -891,8 +880,8 @@ impl X11Inner {
             }
 
             x11::Event::ConfigureNotify(configure_notify) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &configure_notify.window)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &configure_notify.window).and_then(|w| w.upgrade())
                 {
                     let previous_size = { *window.size.lock().unwrap() };
 
@@ -925,24 +914,24 @@ impl X11Inner {
             }
 
             x11::Event::XinputEnter(enter_notify) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &enter_notify.event)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &enter_notify.event).and_then(|w| w.upgrade())
                 {
                     window.cursor_enter();
                 }
             }
 
             x11::Event::XinputLeave(leave_notify) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &leave_notify.event)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &leave_notify.event).and_then(|w| w.upgrade())
                 {
                     window.cursor_leave();
                 }
             }
 
             x11::Event::ClientMessage(client_message) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &client_message.window)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &client_message.window).and_then(|w| w.upgrade())
                 {
                     if client_message.data.as_data32()[0] == window.atoms.WM_DELETE_WINDOW
                     // Destroy the window?
@@ -969,8 +958,8 @@ impl X11Inner {
             }
 
             x11::Event::PresentCompleteNotify(complete_notify) => {
-                if let Some(window) = X11Inner::window_ref_from_id(inner, &complete_notify.window)
-                    .and_then(|w| w.upgrade())
+                if let Some(window) =
+                    X11Inner::window_ref_from_id(inner, &complete_notify.window).and_then(|w| w.upgrade())
                 {
                     window.last_msc.store(complete_notify.msc, Ordering::SeqCst);
 
@@ -1029,8 +1018,8 @@ fn dri3_init(x11: &X11Inner) -> Result<(DrmNode, OwnedFd), X11Error> {
         Err(err) => {
             return Err(if let ReplyError::X11Error(ref protocol_error) = err {
                 match protocol_error.error_kind {
-                    // Implementation is risen when the renderer is not capable of X server is not
-                    // capable of rendering at all.
+                    // Implementation is risen when the renderer is not capable of X server is not capable
+                    // of rendering at all.
                     ErrorKind::Implementation => X11Error::CannotDirectRender,
                     // Match may occur when the node cannot be authenticated for the client.
                     ErrorKind::Match => X11Error::CannotDirectRender,
@@ -1048,9 +1037,10 @@ fn dri3_init(x11: &X11Inner) -> Result<(DrmNode, OwnedFd), X11Error> {
         // Try to get the render node.
         match dri_node.node_with_type(NodeType::Render) {
             Some(Ok(node)) => {
-                match node.dev_path().map(|path| {
-                    rustix::fs::open(path, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty())
-                }) {
+                match node
+                    .dev_path()
+                    .map(|path| rustix::fs::open(path, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty()))
+                {
                     Some(Ok(fd)) => return Ok((node, fd)),
                     Some(Err(err)) => {
                         warn!(

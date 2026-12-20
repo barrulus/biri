@@ -249,12 +249,7 @@ impl ImageCaptureSource {
 
     /// Add a protocol resource instance to this source.
     pub fn add_instance(&self, resource: &ExtImageCaptureSourceV1) {
-        self.inner
-            .0
-            .instances
-            .lock()
-            .unwrap()
-            .push(resource.downgrade());
+        self.inner.0.instances.lock().unwrap().push(resource.downgrade());
     }
 
     /// Mark this source as destroyed.
@@ -454,10 +449,7 @@ where
         data_init: &mut DataInit<'_, D>,
     ) {
         match request {
-            ext_output_image_capture_source_manager_v1::Request::CreateSource {
-                source,
-                output,
-            } => {
+            ext_output_image_capture_source_manager_v1::Request::CreateSource { source, output } => {
                 let output_inner = Output::from_resource(&output);
 
                 let capture_source = ImageCaptureSource::new();
@@ -556,17 +548,12 @@ pub trait ToplevelCaptureSourceHandler:
     ///
     /// This method is **not** called if the toplevel handle is invalid at the time the
     /// source was created.
-    fn toplevel_source_created(
-        &mut self,
-        source: ImageCaptureSource,
-        toplevel: ForeignToplevelHandle,
-    ) {
+    fn toplevel_source_created(&mut self, source: ImageCaptureSource, toplevel: ForeignToplevelHandle) {
         let _ = (source, toplevel);
     }
 }
 
-impl<D> GlobalDispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, D>
-    for ToplevelCaptureSourceGlobalData
+impl<D> GlobalDispatch2<ExtForeignToplevelImageCaptureSourceManagerV1, D> for ToplevelCaptureSourceGlobalData
 where
     D: ToplevelCaptureSourceHandler,
 {

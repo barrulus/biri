@@ -1,18 +1,18 @@
 //! Utilities for handling the security context protocol
 
-use std::os::unix::io::OwnedFd;
-use std::os::unix::net::UnixListener;
-use std::sync::Mutex;
-
+use std::{
+    os::unix::{io::OwnedFd, net::UnixListener},
+    sync::Mutex,
+};
 use tracing::error;
-use wayland_protocols::wp::security_context::v1::server::wp_security_context_manager_v1::{
-    self, WpSecurityContextManagerV1,
+use wayland_protocols::wp::security_context::v1::server::{
+    wp_security_context_manager_v1::{self, WpSecurityContextManagerV1},
+    wp_security_context_v1::{self, WpSecurityContextV1},
 };
-use wayland_protocols::wp::security_context::v1::server::wp_security_context_v1::{
-    self, WpSecurityContextV1,
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId},
 };
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
@@ -78,8 +78,7 @@ impl SecurityContextState {
         let global_data = SecurityContextGlobalData {
             filter: Box::new(filter),
         };
-        let global =
-            display.create_global::<D, WpSecurityContextManagerV1, _>(MANAGER_VERSION, global_data);
+        let global = display.create_global::<D, WpSecurityContextManagerV1, _>(MANAGER_VERSION, global_data);
 
         Self { global }
     }
@@ -216,8 +215,7 @@ where
             }
             wp_security_context_v1::Request::Commit => {
                 let builder = data.take().unwrap();
-                let listener_source =
-                    SecurityContextListenerSource::new(builder.listen_fd, builder.close_fd);
+                let listener_source = SecurityContextListenerSource::new(builder.listen_fd, builder.close_fd);
                 let security_context = SecurityContext {
                     sandbox_engine: builder.sandbox_engine,
                     app_id: builder.app_id,

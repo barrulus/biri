@@ -1,12 +1,13 @@
+use crate::backend::input::{
+    self as backend, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolTipState,
+    TabletToolType,
+};
+
 use input as libinput;
 use input::event;
 use input::event::{EventTrait, tablet_pad, tablet_tool};
 
 use super::LibinputInputBackend;
-use crate::backend::input::{
-    self as backend, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolTipState,
-    TabletToolType,
-};
 
 /// Marker for tablet tool events
 pub trait IsTabletEvent: tablet_tool::TabletToolEventTrait + EventTrait {}
@@ -61,9 +62,7 @@ impl backend::Event<LibinputInputBackend> for tablet_pad::TabletPadStripEvent {
 
 impl backend::TabletToolAxisEvent<LibinputInputBackend> for tablet_tool::TabletToolAxisEvent {}
 
-impl backend::TabletToolProximityEvent<LibinputInputBackend>
-    for tablet_tool::TabletToolProximityEvent
-{
+impl backend::TabletToolProximityEvent<LibinputInputBackend> for tablet_tool::TabletToolProximityEvent {
     fn state(&self) -> backend::ProximityState {
         match tablet_tool::TabletToolProximityEvent::proximity_state(self) {
             tablet_tool::ProximityState::In => backend::ProximityState::In,
@@ -202,8 +201,7 @@ where
     }
 
     fn wheel_delta_discrete(&self) -> i32 {
-        // I have no idea why f64 is returned by this fn, in libinput's api wheel clicks are always
-        // i32
+        // I have no idea why f64 is returned by this fn, in libinput's api wheel clicks are always i32
         tablet_tool::TabletToolEventTrait::wheel_delta_discrete(self) as i32
     }
 

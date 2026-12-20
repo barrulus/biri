@@ -1,23 +1,30 @@
-use std::cell::RefCell;
-use std::fmt;
-use std::sync::Weak;
+use std::{cell::RefCell, fmt, sync::Weak};
 
 use tracing::{instrument, trace, warn};
-use wayland_server::backend::{ClientId, ObjectId};
-use wayland_server::protocol::wl_keyboard::{self, KeyState as WlKeyState, WlKeyboard};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DisplayHandle, Resource};
+use wayland_server::{
+    Client, DisplayHandle, Resource,
+    backend::{ClientId, ObjectId},
+    protocol::{
+        wl_keyboard::{self, KeyState as WlKeyState, WlKeyboard},
+        wl_surface::WlSurface,
+    },
+};
 
 use super::WaylandFocus;
-use crate::backend::input::{InputTime, KeyState, Keycode};
-use crate::input::keyboard::{KbdRc, KeyboardHandle, KeyboardTarget, KeysymHandle, ModifiersState};
-use crate::input::{Seat, SeatHandler, WeakSeat};
-use crate::utils::iter::new_locked_obj_iter_from_vec;
-use crate::utils::{HookId, Serial};
-use crate::wayland::Dispatch2;
-use crate::wayland::compositor::{add_destruction_hook, remove_destruction_hook, with_states};
-use crate::wayland::input_method::InputMethodSeat;
-use crate::wayland::text_input::TextInputSeat;
+use crate::{
+    backend::input::{InputTime, KeyState, Keycode},
+    input::{
+        Seat, SeatHandler, WeakSeat,
+        keyboard::{KbdRc, KeyboardHandle, KeyboardTarget, KeysymHandle, ModifiersState},
+    },
+    utils::{HookId, Serial, iter::new_locked_obj_iter_from_vec},
+    wayland::{
+        Dispatch2,
+        compositor::{add_destruction_hook, remove_destruction_hook, with_states},
+        input_method::InputMethodSeat,
+        text_input::TextInputSeat,
+    },
+};
 
 impl<D> KeyboardHandle<D>
 where
@@ -37,10 +44,7 @@ where
     }
 
     /// Return all raw [`WlKeyboard`] instances for a particular [`Client`]
-    pub fn client_keyboards<'a>(
-        &'a self,
-        client: &Client,
-    ) -> impl Iterator<Item = WlKeyboard> + 'a {
+    pub fn client_keyboards<'a>(&'a self, client: &Client) -> impl Iterator<Item = WlKeyboard> + 'a {
         let guard = self.arc.known_kbds.lock().unwrap();
 
         new_locked_obj_iter_from_vec(guard, client.id())
@@ -69,10 +73,7 @@ where
 
         let guard = self.arc.internal.lock().unwrap();
         if kbd.version() >= 4 {
-            kbd.repeat_info(
-                guard.advertised_repeat_rate(kbd.version()),
-                guard.repeat_delay,
-            );
+            kbd.repeat_info(guard.advertised_repeat_rate(kbd.version()), guard.repeat_delay);
         }
         if let Some((focused, serial)) = guard.focus.as_ref() {
             if focused.same_client_as(&kbd.id()) {
@@ -136,10 +137,7 @@ where
 
     fn destroyed(&self, _state: &mut D, _client_id: ClientId, keyboard: &WlKeyboard) {
         if let Some(arc) = self.arc.upgrade() {
-            arc.known_kbds
-                .lock()
-                .unwrap()
-                .retain(|k| k.id() != keyboard.id())
+            arc.known_kbds.lock().unwrap().retain(|k| k.id() != keyboard.id())
         }
     }
 }

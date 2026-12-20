@@ -15,12 +15,10 @@
 //!   protocol, which is for windows rendering above/below normal XDG windows
 //! - The [`kde`](kde/index.html) module provides handlers for KDE-specific protocols
 
+use crate::{utils::Serial, wayland::compositor};
 use thiserror::Error;
 use wayland_server::protocol::wl_surface::WlSurface;
 use xdg::XdgToplevelSurfaceData;
-
-use crate::utils::Serial;
-use crate::wayland::compositor;
 
 pub mod kde;
 pub mod wlr_layer;

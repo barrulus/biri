@@ -7,18 +7,15 @@
 //! been damaged and only redraw the damaged parts on an output.
 //!
 //! It does so by keeping track of the last used [`CommitCounter`] for all provided
-//! [`RenderElement`]s and queries the element for new damage on each call to
-//! [`render_output`](OutputDamageTracker::render_output) or
-//! [`damage_output`](OutputDamageTracker::damage_output).
+//! [`RenderElement`]s and queries the element for new damage on each call to [`render_output`](OutputDamageTracker::render_output) or [`damage_output`](OutputDamageTracker::damage_output).
 //!
 //! Additionally the damage tracker will automatically generate damage in the following situations:
 //! - Current geometry for elements entering the output
 //! - Current and last known geometry for moved elements (includes z-index changes)
 //! - Last known geometry for elements no longer present
 //!
-//! Elements fully occluded by opaque regions as defined by elements higher in the stack are
-//! skipped. The actual action taken by the damage tracker can be inspected from the returned
-//! [`RenderElementStates`].
+//! Elements fully occluded by opaque regions as defined by elements higher in the stack are skipped.
+//! The actual action taken by the damage tracker can be inspected from the returned [`RenderElementStates`].
 //!
 //! You can initialize it with a static output by using [`OutputDamageTracker::new`] or
 //! allow it to track a specific [`Output`] with [`OutputDamageTracker::from_output`].
@@ -96,23 +93,30 @@
 //! }
 //! ```
 
-use std::collections::{HashMap, VecDeque};
-use std::ops::Range;
-use std::sync::Once;
+use std::{
+    collections::{HashMap, VecDeque},
+    ops::Range,
+    sync::Once,
+};
 
 use indexmap::IndexMap;
 use smallvec::{SmallVec, smallvec};
 use tracing::{info_span, instrument, trace, warn};
 
-use super::element::{Element, Id, RenderElement, RenderElementState, RenderElementStates};
-use super::sync::SyncPoint;
-use super::utils::CommitCounter;
-use super::{Color32F, Renderer, Texture};
-use crate::backend::renderer::Frame;
-use crate::backend::renderer::element::RenderElementPresentationState;
-use crate::output::{Output, OutputModeSource, OutputNoMode};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform};
+use crate::{
+    backend::renderer::{Frame, element::RenderElementPresentationState},
+    output::{Output, OutputModeSource, OutputNoMode},
+    utils::{Buffer as BufferCoords, Physical, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
+};
+
+use super::{
+    Color32F,
+    element::{Element, Id, RenderElement, RenderElementState, RenderElementStates},
+    sync::SyncPoint,
+    utils::CommitCounter,
+};
+
+use super::{Renderer, Texture};
 
 mod shaper;
 
@@ -167,16 +171,9 @@ impl ElementState {
         z_index: usize,
         is_framebuffer_effect: bool,
     ) -> bool {
-        self.last_instances.iter().any(|instance| {
-            instance.matches(
-                src,
-                geometry,
-                transform,
-                alpha,
-                z_index,
-                is_framebuffer_effect,
-            )
-        })
+        self.last_instances
+            .iter()
+            .any(|instance| instance.matches(src, geometry, transform, alpha, z_index, is_framebuffer_effect))
     }
 }
 
@@ -341,9 +338,7 @@ impl OutputDamageTracker {
     {
         let clear_color = clear_color.into();
         let (output_size, output_scale, output_transform) =
-            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(
-                &self.mode,
-            )?;
+            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(&self.mode)?;
 
         // Output transform is specified in surface-rotation, so inversion gives us the
         // render transform for the output itself.
@@ -400,9 +395,7 @@ impl OutputDamageTracker {
     {
         let clear_color = clear_color.into();
         let (output_size, output_scale, output_transform) =
-            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(
-                &self.mode,
-            )?;
+            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(&self.mode)?;
 
         // Output transform is specified in surface-rotation, so inversion gives us the
         // render transform for the output itself.
@@ -443,13 +436,7 @@ impl OutputDamageTracker {
         &'a mut self,
         age: usize,
         elements: &'e [E],
-    ) -> Result<
-        (
-            Option<&'a Vec<Rectangle<i32, Physical>>>,
-            RenderElementStates,
-        ),
-        OutputNoMode,
-    >
+    ) -> Result<(Option<&'a Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>
     where
         E: Element,
     {
@@ -511,8 +498,7 @@ impl OutputDamageTracker {
         // we have to take the element damage to be able to move it around
         let mut element_damage = std::mem::take(&mut self.element_damage);
 
-        let mut element_visible_area_workhouse =
-            std::mem::take(&mut self.element_visible_area_workhouse);
+        let mut element_visible_area_workhouse = std::mem::take(&mut self.element_visible_area_workhouse);
         let mut render_element_z_index = 0;
         for element in elements.iter() {
             let element_id = element.id();
@@ -520,11 +506,10 @@ impl OutputDamageTracker {
 
             // First test if the element overlaps with the output
             // if not we can skip it
-            let element_output_geometry =
-                match element.geometry(output_scale).intersection(output_geo) {
-                    Some(geo) => geo,
-                    None => continue,
-                };
+            let element_output_geometry = match element.geometry(output_scale).intersection(output_geo) {
+                Some(geo) => geo,
+                None => continue,
+            };
 
             // Then test if the element is completely hidden behind opaque regions
             element_visible_area_workhouse.clear();
@@ -535,9 +520,7 @@ impl OutputDamageTracker {
             );
             let element_visible_area = element_visible_area_workhouse
                 .iter()
-                .fold(0usize, |acc, item| {
-                    acc + (item.size.w * item.size.h) as usize
-                });
+                .fold(0usize, |acc, item| acc + (item.size.w * item.size.h) as usize);
 
             // No need to draw a completely hidden element
             if element_visible_area == 0 {
@@ -587,10 +570,7 @@ impl OutputDamageTracker {
                 let element_output_damage = element
                     .damage_since(
                         output_scale,
-                        self.last_state
-                            .elements
-                            .get(element_id)
-                            .map(|s| s.last_commit),
+                        self.last_state.elements.get(element_id).map(|s| s.last_commit),
                     )
                     .into_iter()
                     .map(|mut d| {
@@ -619,18 +599,14 @@ impl OutputDamageTracker {
             render_elements.push(element);
 
             if let Some(state) = element_render_states.states.get_mut(element_id) {
-                if matches!(
-                    state.presentation_state,
-                    RenderElementPresentationState::Skipped
-                ) {
+                if matches!(state.presentation_state, RenderElementPresentationState::Skipped) {
                     *state = RenderElementState::rendered(element_visible_area);
                 } else {
                     state.visible_area += element_visible_area;
                 }
                 if element_is_framebuffer_effect {
                     // if we have multiple instance of the same Id, we need to force a call
-                    // to `capture_framebuffer` before both `draw`-calls, as we can't rely on the
-                    // cache.
+                    // to `capture_framebuffer` before both `draw`-calls, as we can't rely on the cache.
                     static WARN_ONCE: Once = Once::new();
                     WARN_ONCE.call_once(|| {
                         warn!("Duplicated FramebufferEffect element. Re-capturing every frame");
@@ -660,9 +636,7 @@ impl OutputDamageTracker {
                 element_render_states
                     .states
                     .get(id)
-                    .map(|state| {
-                        state.presentation_state == RenderElementPresentationState::Skipped
-                    })
+                    .map(|state| state.presentation_state == RenderElementPresentationState::Skipped)
                     .unwrap_or(true)
             })
             .peekable();
@@ -683,10 +657,8 @@ impl OutputDamageTracker {
         // damage regions no longer covered by opaque regions
         element_damage.clear();
         element_damage.extend_from_slice(&self.last_state.opaque_regions);
-        element_damage = Rectangle::subtract_rects_many_in_place(
-            element_damage,
-            self.opaque_regions.iter().copied(),
-        );
+        element_damage =
+            Rectangle::subtract_rects_many_in_place(element_damage, self.opaque_regions.iter().copied());
         if element_damage.iter().any(|rect| !rect.is_empty()) {
             force_effect_redraw = true;
         }
@@ -714,8 +686,7 @@ impl OutputDamageTracker {
             force_effect_redraw = true;
         }
 
-        // for backdrop elements check if anything below them changed and add full-damage, if it
-        // did.
+        // for backdrop elements check if anything below them changed and add full-damage, if it did.
         for (z_index, element) in render_elements
             .iter()
             .enumerate()
@@ -750,8 +721,7 @@ impl OutputDamageTracker {
             {
                 element_state.needs_capture = true;
                 self.damage.push(intersection);
-                // also drop all opaque regions on top, so they don't block re-drawing below the
-                // blur element
+                // also drop all opaque regions on top, so they don't block re-drawing below the blur element
                 for region in self.opaque_regions.iter_mut().take(opaque_regions_index) {
                     // we want to leave `self.opaque_regions_index` intact,
                     // fixing it up would be very involved, so lets do the next best thing
@@ -773,14 +743,8 @@ impl OutputDamageTracker {
             trace!("age of {} recent enough, using old damage", age);
             // We do not need even older states anymore
             self.last_state.old_damage.truncate(age);
-            self.damage.extend(
-                self.last_state
-                    .old_damage
-                    .iter()
-                    .take(age - 1)
-                    .flatten()
-                    .copied(),
-            );
+            self.damage
+                .extend(self.last_state.old_damage.iter().take(age - 1).flatten().copied());
         } else {
             trace!(
                 "no old damage available, re-render everything. age: {} old_damage len: {}",
@@ -818,46 +782,47 @@ impl OutputDamageTracker {
         let mut new_elements_state = std::mem::take(&mut self.last_state.elements);
         new_elements_state.clear();
         new_elements_state.reserve(render_elements.len());
-        let new_elements_state = render_elements.iter().enumerate().fold(
-            new_elements_state,
-            |mut map, (z_index, elem)| {
-                let id = elem.id();
-                let elem_src = elem.src();
-                let elem_alpha = elem.alpha();
-                let elem_geometry = elem.geometry(output_scale);
-                let elem_transform = elem.transform();
-                let element_is_framebuffer_effect = elem.is_framebuffer_effect();
+        let new_elements_state =
+            render_elements
+                .iter()
+                .enumerate()
+                .fold(new_elements_state, |mut map, (z_index, elem)| {
+                    let id = elem.id();
+                    let elem_src = elem.src();
+                    let elem_alpha = elem.alpha();
+                    let elem_geometry = elem.geometry(output_scale);
+                    let elem_transform = elem.transform();
+                    let element_is_framebuffer_effect = elem.is_framebuffer_effect();
 
-                if let Some(state) = map.get_mut(id) {
-                    state.last_instances.push(ElementInstanceState {
-                        last_src: elem_src,
-                        last_geometry: elem_geometry,
-                        last_transform: elem_transform,
-                        last_alpha: elem_alpha,
-                        last_z_index: z_index,
-                        last_is_framebuffer_effect: element_is_framebuffer_effect,
-                    });
-                } else {
-                    let current_commit = elem.current_commit();
-                    map.insert(
-                        id.clone(),
-                        ElementState {
-                            last_commit: current_commit,
-                            last_instances: smallvec![ElementInstanceState {
-                                last_src: elem_src,
-                                last_geometry: elem_geometry,
-                                last_transform: elem_transform,
-                                last_alpha: elem_alpha,
-                                last_z_index: z_index,
-                                last_is_framebuffer_effect: element_is_framebuffer_effect,
-                            }],
-                        },
-                    );
-                }
+                    if let Some(state) = map.get_mut(id) {
+                        state.last_instances.push(ElementInstanceState {
+                            last_src: elem_src,
+                            last_geometry: elem_geometry,
+                            last_transform: elem_transform,
+                            last_alpha: elem_alpha,
+                            last_z_index: z_index,
+                            last_is_framebuffer_effect: element_is_framebuffer_effect,
+                        });
+                    } else {
+                        let current_commit = elem.current_commit();
+                        map.insert(
+                            id.clone(),
+                            ElementState {
+                                last_commit: current_commit,
+                                last_instances: smallvec![ElementInstanceState {
+                                    last_src: elem_src,
+                                    last_geometry: elem_geometry,
+                                    last_transform: elem_transform,
+                                    last_alpha: elem_alpha,
+                                    last_z_index: z_index,
+                                    last_is_framebuffer_effect: element_is_framebuffer_effect,
+                                }],
+                            },
+                        );
+                    }
 
-                map
-            },
-        );
+                    map
+                });
 
         self.last_state
             .effects_cache
@@ -892,9 +857,7 @@ impl OutputDamageTracker {
         R::TextureId: Texture,
     {
         let (output_size, output_scale, output_transform) =
-            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(
-                &self.mode,
-            )?;
+            std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(&self.mode)?;
         // Output transform is specified in surface-rotation, so inversion gives us the
         // render transform for the output itself.
         let output_transform = output_transform.invert();
@@ -912,10 +875,8 @@ impl OutputDamageTracker {
 
             element_damage.clear();
             element_damage.extend_from_slice(&self.damage);
-            element_damage = Rectangle::subtract_rects_many_in_place(
-                element_damage,
-                self.opaque_regions.iter().copied(),
-            );
+            element_damage =
+                Rectangle::subtract_rects_many_in_place(element_damage, self.opaque_regions.iter().copied());
 
             trace!("clearing damage {:?}", element_damage);
             frame.clear(clear_color, &element_damage)?;
@@ -953,8 +914,7 @@ impl OutputDamageTracker {
 
                 element_opaque_regions.clear();
                 element_opaque_regions.extend(
-                    self.opaque_regions
-                        [element_opaque_regions_range.start..element_opaque_regions_range.end]
+                    self.opaque_regions[element_opaque_regions_range.start..element_opaque_regions_range.end]
                         .iter()
                         .copied()
                         .map(|mut rect| {
@@ -978,12 +938,7 @@ impl OutputDamageTracker {
                         .effects_cache
                         .entry(element_id.clone())
                         .or_default();
-                    element.capture_framebuffer(
-                        &mut frame,
-                        element_src,
-                        element_geometry,
-                        cache,
-                    )?;
+                    element.capture_framebuffer(&mut frame, element_src, element_geometry, cache)?;
                 }
 
                 element.draw(
@@ -998,10 +953,7 @@ impl OutputDamageTracker {
 
             // return the element damage so that we can re-use the allocation
             std::mem::swap(&mut self.element_damage, &mut element_damage);
-            std::mem::swap(
-                &mut self.element_opaque_regions,
-                &mut element_opaque_regions,
-            );
+            std::mem::swap(&mut self.element_opaque_regions, &mut element_opaque_regions);
             frame.finish()
         })();
 
@@ -1012,9 +964,8 @@ impl OutputDamageTracker {
                 states,
             }),
             Err(err) => {
-                // if the rendering errors on us, we need to be prepared, that this whole buffer was
-                // partially updated and thus now unusable. thus clean our old
-                // states before returning
+                // if the rendering errors on us, we need to be prepared, that this whole buffer was partially updated and thus now unusable.
+                // thus clean our old states before returning
                 self.last_state = Default::default();
                 Err(Error::Rendering(err))
             }

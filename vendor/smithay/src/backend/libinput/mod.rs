@@ -1,21 +1,24 @@
 //! Implementation of input backend trait for types provided by `libinput`
 
-use std::io;
-use std::os::unix::io::{AsFd, BorrowedFd};
-use std::path::PathBuf;
-#[cfg(feature = "backend_session")]
-use std::{os::unix::io::OwnedFd, path::Path};
-
-use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
-use input as libinput;
-use input::{AsRaw, event};
-use tracing::{debug_span, info, trace};
-
 use crate::backend::input::{
     self as backend, Axis, AxisRelativeDirection, AxisSource, InputBackend, InputEvent, InputTime,
 };
 #[cfg(feature = "backend_session")]
 use crate::backend::session::{AsErrno, Session};
+use input as libinput;
+use input::{AsRaw, event};
+
+use std::{
+    io,
+    os::unix::io::{AsFd, BorrowedFd},
+    path::PathBuf,
+};
+#[cfg(feature = "backend_session")]
+use std::{os::unix::io::OwnedFd, path::Path};
+
+use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+
+use tracing::{debug_span, info, trace};
 
 mod tablet;
 
@@ -301,9 +304,7 @@ impl backend::PointerMotionAbsoluteEvent<LibinputInputBackend>
 {
 }
 
-impl backend::AbsolutePositionEvent<LibinputInputBackend>
-    for event::pointer::PointerMotionAbsoluteEvent
-{
+impl backend::AbsolutePositionEvent<LibinputInputBackend> for event::pointer::PointerMotionAbsoluteEvent {
     fn x(&self) -> f64 {
         self.absolute_x()
     }
@@ -349,10 +350,7 @@ impl backend::Event<LibinputInputBackend> for event::gesture::GestureSwipeBeginE
     }
 }
 
-impl backend::GestureSwipeBeginEvent<LibinputInputBackend>
-    for event::gesture::GestureSwipeBeginEvent
-{
-}
+impl backend::GestureSwipeBeginEvent<LibinputInputBackend> for event::gesture::GestureSwipeBeginEvent {}
 
 impl backend::Event<LibinputInputBackend> for event::gesture::GestureSwipeUpdateEvent {
     fn time(&self) -> InputTime {
@@ -364,9 +362,7 @@ impl backend::Event<LibinputInputBackend> for event::gesture::GestureSwipeUpdate
     }
 }
 
-impl backend::GestureSwipeUpdateEvent<LibinputInputBackend>
-    for event::gesture::GestureSwipeUpdateEvent
-{
+impl backend::GestureSwipeUpdateEvent<LibinputInputBackend> for event::gesture::GestureSwipeUpdateEvent {
     fn delta_x(&self) -> f64 {
         event::gesture::GestureEventCoordinates::dx(self)
     }
@@ -398,10 +394,7 @@ impl backend::Event<LibinputInputBackend> for event::gesture::GesturePinchBeginE
     }
 }
 
-impl backend::GesturePinchBeginEvent<LibinputInputBackend>
-    for event::gesture::GesturePinchBeginEvent
-{
-}
+impl backend::GesturePinchBeginEvent<LibinputInputBackend> for event::gesture::GesturePinchBeginEvent {}
 
 impl backend::Event<LibinputInputBackend> for event::gesture::GesturePinchUpdateEvent {
     fn time(&self) -> InputTime {
@@ -413,9 +406,7 @@ impl backend::Event<LibinputInputBackend> for event::gesture::GesturePinchUpdate
     }
 }
 
-impl backend::GesturePinchUpdateEvent<LibinputInputBackend>
-    for event::gesture::GesturePinchUpdateEvent
-{
+impl backend::GesturePinchUpdateEvent<LibinputInputBackend> for event::gesture::GesturePinchUpdateEvent {
     fn delta_x(&self) -> f64 {
         event::gesture::GestureEventCoordinates::dx(self)
     }
@@ -455,10 +446,7 @@ impl backend::Event<LibinputInputBackend> for event::gesture::GestureHoldBeginEv
     }
 }
 
-impl backend::GestureHoldBeginEvent<LibinputInputBackend>
-    for event::gesture::GestureHoldBeginEvent
-{
-}
+impl backend::GestureHoldBeginEvent<LibinputInputBackend> for event::gesture::GestureHoldBeginEvent {}
 
 impl backend::Event<LibinputInputBackend> for event::gesture::GestureHoldEndEvent {
     fn time(&self) -> InputTime {
@@ -704,7 +692,7 @@ impl<S: Session> libinput::LibinputInterface for LibinputSessionInterface<S> {
         use rustix::fs::OFlags;
         self.0
             .open(path, OFlags::from_bits_truncate(flags as u32))
-            .map_err(|err| err.as_errno().unwrap_or(1 /* Use EPERM by default */))
+            .map_err(|err| err.as_errno().unwrap_or(1 /*Use EPERM by default*/))
     }
 
     fn close_restricted(&mut self, fd: OwnedFd) {
@@ -737,12 +725,7 @@ impl EventSource for LibinputInputBackend {
     }
 
     #[profiling::function]
-    fn process_events<F>(
-        &mut self,
-        _: Readiness,
-        token: Token,
-        mut callback: F,
-    ) -> io::Result<PostAction>
+    fn process_events<F>(&mut self, _: Readiness, token: Token, mut callback: F) -> io::Result<PostAction>
     where
         F: FnMut(Self::Event, &mut ()) -> Self::Ret,
     {
@@ -776,23 +759,13 @@ impl EventSource for LibinputInputBackend {
                             callback(InputEvent::TouchDown { event: down_event }, &mut ());
                         }
                         event::TouchEvent::Motion(motion_event) => {
-                            callback(
-                                InputEvent::TouchMotion {
-                                    event: motion_event,
-                                },
-                                &mut (),
-                            );
+                            callback(InputEvent::TouchMotion { event: motion_event }, &mut ());
                         }
                         event::TouchEvent::Up(up_event) => {
                             callback(InputEvent::TouchUp { event: up_event }, &mut ());
                         }
                         event::TouchEvent::Cancel(cancel_event) => {
-                            callback(
-                                InputEvent::TouchCancel {
-                                    event: cancel_event,
-                                },
-                                &mut (),
-                            );
+                            callback(InputEvent::TouchCancel { event: cancel_event }, &mut ());
                         }
                         event::TouchEvent::Frame(frame_event) => {
                             callback(InputEvent::TouchFrame { event: frame_event }, &mut ());
@@ -811,12 +784,7 @@ impl EventSource for LibinputInputBackend {
                     },
                     libinput::Event::Pointer(pointer_event) => match pointer_event {
                         event::PointerEvent::Motion(motion_event) => {
-                            callback(
-                                InputEvent::PointerMotion {
-                                    event: motion_event,
-                                },
-                                &mut (),
-                            );
+                            callback(InputEvent::PointerMotion { event: motion_event }, &mut ());
                         }
                         event::PointerEvent::MotionAbsolute(motion_abs_event) => {
                             callback(
@@ -851,51 +819,32 @@ impl EventSource for LibinputInputBackend {
                             );
                         }
                         event::PointerEvent::Button(button_event) => {
-                            callback(
-                                InputEvent::PointerButton {
-                                    event: button_event,
-                                },
-                                &mut (),
-                            );
+                            callback(InputEvent::PointerButton { event: button_event }, &mut ());
                         }
                         _ => {
                             trace!("Unknown libinput pointer event");
                         }
                     },
                     libinput::Event::Gesture(gesture_event) => match gesture_event {
-                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::Begin(
-                            event,
-                        )) => {
+                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::Begin(event)) => {
                             callback(InputEvent::GestureSwipeBegin { event }, &mut ());
                         }
-                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::Update(
-                            event,
-                        )) => {
+                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::Update(event)) => {
                             callback(InputEvent::GestureSwipeUpdate { event }, &mut ());
                         }
-                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::End(
-                            event,
-                        )) => {
+                        event::GestureEvent::Swipe(event::gesture::GestureSwipeEvent::End(event)) => {
                             callback(InputEvent::GestureSwipeEnd { event }, &mut ());
                         }
-                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::Begin(
-                            event,
-                        )) => {
+                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::Begin(event)) => {
                             callback(InputEvent::GesturePinchBegin { event }, &mut ());
                         }
-                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::Update(
-                            event,
-                        )) => {
+                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::Update(event)) => {
                             callback(InputEvent::GesturePinchUpdate { event }, &mut ());
                         }
-                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::End(
-                            event,
-                        )) => {
+                        event::GestureEvent::Pinch(event::gesture::GesturePinchEvent::End(event)) => {
                             callback(InputEvent::GesturePinchEnd { event }, &mut ());
                         }
-                        event::GestureEvent::Hold(event::gesture::GestureHoldEvent::Begin(
-                            event,
-                        )) => {
+                        event::GestureEvent::Hold(event::gesture::GestureHoldEvent::Begin(event)) => {
                             callback(InputEvent::GestureHoldBegin { event }, &mut ());
                         }
                         event::GestureEvent::Hold(event::gesture::GestureHoldEvent::End(event)) => {
@@ -953,26 +902,13 @@ impl EventSource for LibinputInputBackend {
 
     fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.token = Some(factory.token());
-        // Safety: the FD cannot be closed without removing the LibinputInputBackend from the event
-        // loop
-        unsafe {
-            poll.register(
-                self.as_fd(),
-                Interest::READ,
-                Mode::Level,
-                self.token.unwrap(),
-            )
-        }
+        // Safety: the FD cannot be closed without removing the LibinputInputBackend from the event loop
+        unsafe { poll.register(self.as_fd(), Interest::READ, Mode::Level, self.token.unwrap()) }
     }
 
     fn reregister(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
         self.token = Some(factory.token());
-        poll.reregister(
-            self.as_fd(),
-            Interest::READ,
-            Mode::Level,
-            self.token.unwrap(),
-        )
+        poll.reregister(self.as_fd(), Interest::READ, Mode::Level, self.token.unwrap())
     }
 
     fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {

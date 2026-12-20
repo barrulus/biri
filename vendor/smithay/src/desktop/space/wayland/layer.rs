@@ -1,10 +1,14 @@
-use crate::backend::renderer::element::surface::{
-    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+use crate::{
+    backend::renderer::{
+        ImportAll, Renderer,
+        element::{
+            AsRenderElements, Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
+    },
+    desktop::{LayerSurface, PopupManager},
+    utils::{Physical, Point, Scale},
 };
-use crate::backend::renderer::element::{AsRenderElements, Kind};
-use crate::backend::renderer::{ImportAll, Renderer};
-use crate::desktop::{LayerSurface, PopupManager};
-use crate::utils::{Physical, Point, Scale};
 
 impl<R> AsRenderElements<R> for LayerSurface
 where

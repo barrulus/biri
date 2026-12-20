@@ -1,17 +1,19 @@
-use wayland_protocols::ext::background_effect::v1::server::ext_background_effect_manager_v1::{
-    Error as ManagerError, ExtBackgroundEffectManagerV1, Request as ManagerRequest,
+use crate::wayland::background_effect::{BackgroundEffectSurfaceData, ExtBackgroundEffectHandler};
+use crate::wayland::compositor;
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2,
+    background_effect::{BackgroundEffectSurfaceCachedState, BackgroundEffectSurfaceUserData},
+    compositor::with_states,
 };
-use wayland_protocols::ext::background_effect::v1::server::ext_background_effect_surface_v1::{
-    Error as SurfaceError, ExtBackgroundEffectSurfaceV1, Request as SurfaceRequest,
+use wayland_protocols::ext::background_effect::v1::server::{
+    ext_background_effect_manager_v1::{
+        Error as ManagerError, ExtBackgroundEffectManagerV1, Request as ManagerRequest,
+    },
+    ext_background_effect_surface_v1::{
+        Error as SurfaceError, ExtBackgroundEffectSurfaceV1, Request as SurfaceRequest,
+    },
 };
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
-
-use crate::wayland::background_effect::{
-    BackgroundEffectSurfaceCachedState, BackgroundEffectSurfaceData,
-    BackgroundEffectSurfaceUserData, ExtBackgroundEffectHandler,
-};
-use crate::wayland::compositor::with_states;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
 
 impl<D: ExtBackgroundEffectHandler> GlobalDispatch2<ExtBackgroundEffectManagerV1, D> for GlobalData
 where
@@ -93,9 +95,7 @@ impl<D: ExtBackgroundEffectHandler> Dispatch2<ExtBackgroundEffectSurfaceV1, D>
                 let region = region.as_ref().map(compositor::get_region_attributes);
 
                 with_states(&surface, |states| {
-                    let mut cached = states
-                        .cached_state
-                        .get::<BackgroundEffectSurfaceCachedState>();
+                    let mut cached = states.cached_state.get::<BackgroundEffectSurfaceCachedState>();
                     let pending = cached.pending();
                     pending.blur_region = region.clone();
                 });
@@ -118,9 +118,7 @@ impl<D: ExtBackgroundEffectHandler> Dispatch2<ExtBackgroundEffectSurfaceV1, D>
                         .get::<BackgroundEffectSurfaceData>()
                         .unwrap()
                         .set_is_resource_attached(false);
-                    let mut cached = states
-                        .cached_state
-                        .get::<BackgroundEffectSurfaceCachedState>();
+                    let mut cached = states.cached_state.get::<BackgroundEffectSurfaceCachedState>();
                     cached.pending().blur_region = None;
                 });
 

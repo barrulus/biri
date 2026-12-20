@@ -1,17 +1,20 @@
+use drm::control::{Device as ControlDevice, Mode, PageFlipFlags, connector, crtc, encoder, framebuffer};
+
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-
-use drm::control::{
-    Device as ControlDevice, Mode, PageFlipFlags, connector, crtc, encoder, framebuffer,
+use std::sync::{
+    Arc, Mutex, RwLock,
+    atomic::{AtomicBool, Ordering},
 };
-use tracing::{debug, info, info_span, instrument, trace};
 
-use crate::backend::drm::DrmDeviceFd;
-use crate::backend::drm::device::DrmDeviceInternal;
-use crate::backend::drm::device::legacy::set_connector_state;
-use crate::backend::drm::error::{AccessError, Error};
-use crate::utils::DevPath;
+use crate::backend::drm::error::AccessError;
+use crate::{
+    backend::drm::{
+        DrmDeviceFd, device::DrmDeviceInternal, device::legacy::set_connector_state, error::Error,
+    },
+    utils::DevPath,
+};
+
+use tracing::{debug, info, info_span, instrument, trace};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct State {
@@ -20,10 +23,7 @@ pub struct State {
 }
 
 impl State {
-    fn current_state<A: DevPath + ControlDevice>(
-        fd: &A,
-        crtc: crtc::Handle,
-    ) -> Result<Self, Error> {
+    fn current_state<A: DevPath + ControlDevice>(fd: &A, crtc: crtc::Handle) -> Result<Self, Error> {
         // Try to enumerate the current state to set the initial state variable correctly.
         // We need an accurate state to handle `commit_pending`.
         let crtc_info = fd.get_crtc(crtc).map_err(|source| {
@@ -68,11 +68,10 @@ impl State {
             }
         }
 
-        // If we have no current mode, we create a fake one, which will not match (and thus gets
-        // overridden on the commit below). A better fix would probably be making mode an
-        // `Option`, but that would mean we need to be sure, we require a mode to always be
-        // set without relying on the compiler. So we cheat, because it works and is easier
-        // to handle later.
+        // If we have no current mode, we create a fake one, which will not match (and thus gets overridden on the commit below).
+        // A better fix would probably be making mode an `Option`, but that would mean
+        // we need to be sure, we require a mode to always be set without relying on the compiler.
+        // So we cheat, because it works and is easier to handle later.
         Ok(State {
             mode: current_mode.unwrap_or_else(|| unsafe { std::mem::zeroed() }),
             connectors: current_connectors,
@@ -262,8 +261,7 @@ impl LegacyDrmSurface {
             set_connector_state(&*self.fd, removed.copied(), false)?;
 
             if conn_removed {
-                // null commit (necessary to trigger removal on the kernel side with the legacy
-                // api.)
+                // null commit (necessary to trigger removal on the kernel side with the legacy api.)
                 self.fd
                     .set_crtc(self.crtc, None, (0, 0), &[], None)
                     .map_err(|source| {
@@ -319,20 +317,15 @@ impl LegacyDrmSurface {
             // this will result in wasting a frame, because this flip will need to wait
             // for `set_crtc`, but is necessary to drive the event loop and thus provide
             // a more consistent api.
-            ControlDevice::page_flip(
-                &*self.fd,
-                self.crtc,
-                framebuffer,
-                PageFlipFlags::EVENT,
-                None,
-            )
-            .map_err(|source| {
-                Error::Access(AccessError {
-                    errmsg: "Failed to queue page flip",
-                    dev: self.fd.dev_path(),
-                    source,
-                })
-            })?;
+            ControlDevice::page_flip(&*self.fd, self.crtc, framebuffer, PageFlipFlags::EVENT, None).map_err(
+                |source| {
+                    Error::Access(AccessError {
+                        errmsg: "Failed to queue page flip",
+                        dev: self.fd.dev_path(),
+                        source,
+                    })
+                },
+            )?;
         }
 
         Ok(())
@@ -449,11 +442,7 @@ impl LegacyDrmSurface {
             if !encoders
                 .iter()
                 .map(|encoder| encoder.possible_crtcs())
-                .all(|crtc_list| {
-                    resource_handles
-                        .filter_crtcs(crtc_list)
-                        .contains(&self.crtc)
-                })
+                .all(|crtc_list| resource_handles.filter_crtcs(crtc_list).contains(&self.crtc))
             {
                 Ok(false)
             } else {

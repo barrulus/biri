@@ -18,38 +18,37 @@
 // - Each surface has an implicit "pending" transaction, into which its newly committed state is
 //   recorded
 // - Furthermore, on commit, the pending transaction of all synchronized child subsurfaces is merged
-//   into the current surface's pending transaction, and a new implicit transaction is started for
-//   those children (logic is implemented in `handlers.rs`, in `PrivateSurfaceData::commit`).
-// - Then, still on commit, if the surface is not a synchronized subsurface, its pending transaction
-//   is directly applied
+//   into the current surface's pending transaction, and a new implicit transaction is started for those
+//   children (logic is implemented in `handlers.rs`, in `PrivateSurfaceData::commit`).
+// - Then, still on commit, if the surface is not a synchronized subsurface, its pending transaction is
+//   directly applied
 //
-// This last step will change once we have support for explicit synchronization (and further in the
-// future, of the wp_transaction protocol). Explicit synchronization introduces a notion of
-// blockers: the transaction cannot be applied before all blockers are released, and thus must wait
-// for it to be the case.
+// This last step will change once we have support for explicit synchronization (and further in the future,
+// of the wp_transaction protocol). Explicit synchronization introduces a notion of blockers: the transaction
+// cannot be applied before all blockers are released, and thus must wait for it to be the case.
 //
-// For those situations, the (currently unused) `TransactionQueue` will come into play. It is a
-// per-client queue of transactions, that stores and applies them by both respecting their
-// topological order (ensuring that for each surface, states are applied in the correct order) and
-// that all transactions wait before all their blockers are resolved to be merged. If a blocker is
-// cancelled, the whole transaction it blocks is cancelled as well, and simply dropped. Thanks to
-// the logic of `Cache::apply_state`, the associated state will be applied automatically when the
-// next valid transaction is applied, ensuring global coherence.
+// For those situations, the (currently unused) `TransactionQueue` will come into play. It is a per-client
+// queue of transactions, that stores and applies them by both respecting their topological order
+// (ensuring that for each surface, states are applied in the correct order) and that all transactions
+// wait before all their blockers are resolved to be merged. If a blocker is cancelled, the whole transaction
+// it blocks is cancelled as well, and simply dropped. Thanks to the logic of `Cache::apply_state`, the
+// associated state will be applied automatically when the next valid transaction is applied, ensuring
+// global coherence.
 
 // A significant part of the logic of this module is not yet used,
 // but will be once proper transaction & blockers support is
 // added to smithay
-use std::collections::HashSet;
-use std::fmt;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+};
 
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, Resource, Weak};
+use wayland_server::{DisplayHandle, Resource, Weak, protocol::wl_surface::WlSurface};
 
-use super::CompositorHandler;
-use super::tree::PrivateSurfaceData;
 use crate::utils::Serial;
+
+use super::{CompositorHandler, tree::PrivateSurfaceData};
 
 /// Types potentially blocking state changes
 pub trait Blocker {
@@ -210,9 +209,7 @@ impl PendingTransaction {
         loop {
             let inner = match Arc::try_unwrap(self.inner) {
                 Ok(mutex) => mutex.into_inner().unwrap(),
-                Err(_) => {
-                    panic!("Attempting to finalize a transaction but handle is not the last.")
-                }
+                Err(_) => panic!("Attempting to finalize a transaction but handle is not the last."),
             };
             match inner {
                 TransactionInner::Data(TransactionState {
@@ -232,9 +229,7 @@ pub(crate) struct Transaction {
 
 impl fmt::Debug for Box<dyn Blocker + Send> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Blocker")
-            .field("state", &self.state())
-            .finish()
+        f.debug_struct("Blocker").field("state", &self.state()).finish()
     }
 }
 

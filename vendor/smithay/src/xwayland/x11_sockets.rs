@@ -1,9 +1,11 @@
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::{
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+};
 
-use rustix::io::Errno;
-use rustix::net::SocketAddrUnix;
 use tracing::{debug, info, warn};
+
+use rustix::{io::Errno, net::SocketAddrUnix};
 
 /// Find a free X11 display slot and setup
 pub(crate) fn prepare_x11_sockets(
@@ -50,10 +52,7 @@ pub(crate) struct X11Lock {
 impl X11Lock {
     /// Try to grab a lockfile for given X display number
     fn grab(number: u32) -> Result<X11Lock, ()> {
-        debug!(
-            display = number,
-            "Attempting to acquire an X11 display lock"
-        );
+        debug!(display = number, "Attempting to acquire an X11 display lock");
         let filename = format!("/tmp/.X{number}-lock");
         let lockfile = ::std::fs::OpenOptions::new()
             .write(true)

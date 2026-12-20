@@ -39,17 +39,13 @@
 use std::sync::{Arc, Mutex};
 
 use tracing::debug;
-use wayland_protocols_wlr::virtual_pointer::v1::server::zwlr_virtual_pointer_manager_v1::{
-    self, ZwlrVirtualPointerManagerV1,
+use wayland_protocols_wlr::virtual_pointer::v1::server::{
+    zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
+    zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
 };
-use wayland_protocols_wlr::virtual_pointer::v1::server::zwlr_virtual_pointer_v1::{
-    self, ZwlrVirtualPointerV1,
-};
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_pointer;
-use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum, backend::ClientId,
+    backend::GlobalId, protocol::wl_pointer, protocol::wl_seat::WlSeat,
 };
 
 use crate::backend::input::{Axis, AxisSource, ButtonState, InputEvent, InputTime};
@@ -62,8 +58,8 @@ mod input;
 
 use input::{PendingFrame, axis_index};
 pub use input::{
-    VirtualPointerAxisEvent, VirtualPointerBackend, VirtualPointerButtonEvent,
-    VirtualPointerDevice, VirtualPointerMotionAbsoluteEvent, VirtualPointerMotionEvent,
+    VirtualPointerAxisEvent, VirtualPointerBackend, VirtualPointerButtonEvent, VirtualPointerDevice,
+    VirtualPointerMotionAbsoluteEvent, VirtualPointerMotionEvent,
 };
 
 /// Handler for virtual pointer input events.
@@ -101,8 +97,7 @@ impl VirtualPointerManagerState {
         let data = VirtualPointerManagerGlobalData {
             filter: Box::new(filter),
         };
-        let global =
-            display.create_global::<D, ZwlrVirtualPointerManagerV1, _>(MANAGER_VERSION, data);
+        let global = display.create_global::<D, ZwlrVirtualPointerManagerV1, _>(MANAGER_VERSION, data);
 
         Self { global }
     }
@@ -152,20 +147,12 @@ where
         data_init: &mut DataInit<'_, D>,
     ) {
         let (id, seat, output) = match request {
-            zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointer { seat, id } => {
-                (id, seat, None)
-            }
-            zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointerWithOutput {
-                seat,
-                output,
-                id,
-            } => {
+            zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointer { seat, id } => (id, seat, None),
+            zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointerWithOutput { seat, output, id } => {
                 let output = output.as_ref().and_then(|output| {
                     let resolved = Output::from_resource(output).map(|output| output.downgrade());
                     if resolved.is_none() {
-                        debug!(
-                            "Virtual pointer requested an unknown output, using the whole layout"
-                        );
+                        debug!("Virtual pointer requested an unknown output, using the whole layout");
                     }
                     resolved
                 });
@@ -212,10 +199,7 @@ impl VirtualPointerUserData {
     }
 }
 
-fn parse_axis(
-    virtual_pointer: &ZwlrVirtualPointerV1,
-    axis: WEnum<wl_pointer::Axis>,
-) -> Option<Axis> {
+fn parse_axis(virtual_pointer: &ZwlrVirtualPointerV1, axis: WEnum<wl_pointer::Axis>) -> Option<Axis> {
     match axis {
         WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Some(Axis::Horizontal),
         WEnum::Value(wl_pointer::Axis::VerticalScroll) => Some(Axis::Vertical),

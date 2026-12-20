@@ -17,11 +17,13 @@
 //! These will however take effect after the current signal is completely delivered.
 //! Ordering of sent signals and callback registration is preserved.
 
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::fmt;
-use std::rc::{Rc, Weak};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::VecDeque,
+    fmt,
+    rc::{Rc, Weak},
+};
 
 /// A signaler, main type for signaling
 #[derive(Debug)]
@@ -114,10 +116,7 @@ impl<S: fmt::Debug> fmt::Debug for SignalInner<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SignalInner")
             .field("callbacks::len()", &self.callbacks.borrow().len())
-            .field(
-                "pending_callbacks::len()",
-                &self.pending_callbacks.borrow().len(),
-            )
+            .field("pending_callbacks::len()", &self.pending_callbacks.borrow().len())
             .field("pending_events", &self.pending_events)
             .finish()
     }
@@ -195,10 +194,9 @@ pub trait Linkable<S> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
     use super::*;
+
+    use std::{cell::Cell, rc::Rc};
 
     #[test]
     fn basic_signal() {
@@ -261,9 +259,7 @@ mod tests {
             signaled2.set(signaled2.get() + 1);
             if original {
                 let signaled3 = signaled2.clone();
-                sign2
-                    .register(move |_| signaled3.set(signaled3.get() + 1))
-                    .leak();
+                sign2.register(move |_| signaled3.set(signaled3.get() + 1)).leak();
                 sign2.signal(false);
             }
         });

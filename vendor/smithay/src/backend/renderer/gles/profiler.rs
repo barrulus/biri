@@ -10,9 +10,7 @@ use super::ffi;
 /// When disabled, this is a zero-sized no-op type.
 #[derive(Clone, Copy)]
 #[allow(missing_debug_implementations)] // Tracy SpanLocation doesn't impl Debug.
-pub struct SpanLocation(
-    #[cfg(feature = "tracy_gpu_profiling")] pub &'static tracy_client::SpanLocation,
-);
+pub struct SpanLocation(#[cfg(feature = "tracy_gpu_profiling")] pub &'static tracy_client::SpanLocation);
 
 /// Creates a GPU span location for profiling.
 ///
@@ -179,10 +177,7 @@ mod imp {
 
             if let Some(gl) = gl {
                 unsafe {
-                    gl.DeleteQueriesEXT(
-                        self.pool.len() as ffi::types::GLsizei,
-                        self.pool.as_ptr().cast(),
-                    );
+                    gl.DeleteQueriesEXT(self.pool.len() as ffi::types::GLsizei, self.pool.as_ptr().cast());
                 }
             }
 
@@ -192,25 +187,19 @@ mod imp {
 
     impl Drop for QueryPool {
         fn drop(&mut self) {
-            debug_assert!(
-                self.pool.is_empty(),
-                "QueryPool must be cleaned up before drop"
-            );
+            debug_assert!(self.pool.is_empty(), "QueryPool must be cleaned up before drop");
         }
     }
 
     impl GpuProfiler {
         pub fn new(gl: &ffi::Gles2, extensions: &[String]) -> Self {
-            let has_timer_query = extensions
-                .iter()
-                .any(|ext| ext == "GL_EXT_disjoint_timer_query");
+            let has_timer_query = extensions.iter().any(|ext| ext == "GL_EXT_disjoint_timer_query");
             if !has_timer_query {
                 warn!("GPU profiling enabled but GL_EXT_disjoint_timer_query is not supported");
                 return Self { pool: None };
             }
 
-            let gpu_name =
-                unsafe { CStr::from_ptr(gl.GetString(ffi::RENDERER) as *const c_char).to_str() };
+            let gpu_name = unsafe { CStr::from_ptr(gl.GetString(ffi::RENDERER) as *const c_char).to_str() };
             let gpu_name = gpu_name.unwrap_or("GlesRenderer");
 
             let client = tracy_client::Client::start();
@@ -327,11 +316,7 @@ mod imp {
 pub(crate) use imp::*;
 
 impl GpuProfiler {
-    pub fn scope<'a, 'b>(
-        &'a self,
-        span_location: SpanLocation,
-        gl: &'b ffi::Gles2,
-    ) -> ScopedGpuSpan<'a, 'b> {
+    pub fn scope<'a, 'b>(&'a self, span_location: SpanLocation, gl: &'b ffi::Gles2) -> ScopedGpuSpan<'a, 'b> {
         let span = self.enter(span_location, gl);
 
         ScopedGpuSpan {

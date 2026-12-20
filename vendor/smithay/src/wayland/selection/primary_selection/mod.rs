@@ -4,27 +4,24 @@
 //! and additional selection (copy/paste), a concept taken from the X11 Server.
 //! This primary selection is a shortcut to the common clipboard selection,
 //! where text just needs to be selected in order to allow copying it elsewhere
-//! The de facto way to perform this action is the middle mouse button, although it is not limited
-//! to this one.
+//! The de facto way to perform this action is the middle mouse button, although it is not limited to this one.
 //!
 //! This module provides the freestanding [`set_primary_focus`] function:
 //!   This function sets the data device focus for a given seat; you'd typically call it
-//!   whenever the keyboard focus changes, to follow it (for example in the focus hook of your
-//! keyboards).
+//!   whenever the keyboard focus changes, to follow it (for example in the focus hook of your keyboards).
 //!
-//! The module also provides an additional mechanism allowing your compositor to see and interact
-//! with the contents of the primary selection:
+//! The module also provides an additional mechanism allowing your compositor to see and interact with
+//! the contents of the primary selection:
 //!
-//! - the freestanding function [`set_primary_selection`] allows you to set the contents of the
-//!   selection for your clients
-//! - the `PrimarySelectionHandle` gives you the option to inspect new selections by overriding
-//!   [`SelectionHandler::new_selection`].
+//! - the freestanding function [`set_primary_selection`]
+//!   allows you to set the contents of the selection for your clients
+//! - the `PrimarySelectionHandle` gives you the option to inspect new selections
+//!   by overriding [`SelectionHandler::new_selection`].
 //!
 //! ## Initialization
 //!
-//! To initialize this implementation, create the [`PrimarySelectionState`], store it inside your
-//! `State` struct and implement the [`PrimarySelectionHandler`] and [`SelectionHandler`], as shown
-//! in this example:
+//! To initialize this implementation, create the [`PrimarySelectionState`], store it inside your `State` struct
+//! and implement the [`PrimarySelectionHandler`] and [`SelectionHandler`], as shown in this example:
 //!
 //! ```
 //! # extern crate wayland_server;
@@ -100,9 +97,8 @@ pub use device::PrimaryDeviceUserData;
 pub use source::{PrimarySourceUserData, SourceMetadata};
 
 use super::SelectionHandler;
-use super::offer::OfferReplySource;
-use super::seat_data::SeatData;
 use super::source::CompositorSelectionProvider;
+use super::{offer::OfferReplySource, seat_data::SeatData};
 
 /// Access the primary selection state.
 pub trait PrimarySelectionHandler: Sized + SeatHandler + SelectionHandler {
@@ -175,8 +171,7 @@ pub struct PrimaryDeviceManagerGlobalData {
 
 /// Set the primary selection focus to a certain client for a given seat
 ///
-/// If the focus is different from the existing focus, the current selection will be offered to the
-/// client.
+/// If the focus is different from the existing focus, the current selection will be offered to the client.
 #[instrument(name = "wayland_primary_selection", level = "debug", skip(dh, seat, client), fields(seat = seat.name(), client = ?client.as_ref().map(|c| c.id())))]
 pub fn set_primary_focus<D>(dh: &DisplayHandle, seat: &Seat<D>, client: Option<Client>)
 where
@@ -276,9 +271,7 @@ where
 
 /// Gets the user_data for the currently active selection, if set by the compositor
 #[instrument(name = "wayland_primary_selection", level = "debug", skip_all, fields(seat = seat.name()))]
-pub fn current_primary_selection_userdata<D>(
-    seat: &Seat<D>,
-) -> Option<Ref<'_, D::SelectionUserData>>
+pub fn current_primary_selection_userdata<D>(seat: &Seat<D>) -> Option<Ref<'_, D::SelectionUserData>>
 where
     D: SeatHandler + PrimarySelectionHandler + 'static,
 {
@@ -288,13 +281,9 @@ where
         .user_data()
         .get::<RefCell<SeatData<D::SelectionUserData>>>()
         .unwrap();
-    Ref::filter_map(seat_data.borrow(), |data| {
-        match data.get_primary_selection() {
-            Some(OfferReplySource::Compositor(CompositorSelectionProvider {
-                user_data, ..
-            })) => Some(user_data),
-            _ => None,
-        }
+    Ref::filter_map(seat_data.borrow(), |data| match data.get_primary_selection() {
+        Some(OfferReplySource::Compositor(CompositorSelectionProvider { user_data, .. })) => Some(user_data),
+        _ => None,
     })
     .ok()
 }
@@ -388,9 +377,8 @@ mod handlers {
                 primary_device_manager::Request::GetDevice { id, seat: wl_seat } => {
                     match Seat::<D>::from_resource(&wl_seat) {
                         Some(seat) => {
-                            seat.user_data().insert_if_missing(|| {
-                                RefCell::new(SeatData::<D::SelectionUserData>::new())
-                            });
+                            seat.user_data()
+                                .insert_if_missing(|| RefCell::new(SeatData::<D::SelectionUserData>::new()));
 
                             let device = SelectionDevice::Primary(
                                 data_init.init(id, PrimaryDeviceUserData { wl_seat }),

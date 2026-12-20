@@ -3,10 +3,14 @@
 use thiserror::Error;
 
 use super::{ExportBuffer, ExportFramebuffer};
-use crate::backend::allocator::dumb::DumbBuffer;
-use crate::backend::drm::DrmDeviceFd;
-use crate::backend::drm::dumb::{DumbFramebuffer, framebuffer_from_dumb_buffer};
-use crate::backend::drm::error::AccessError;
+use crate::backend::{
+    allocator::dumb::DumbBuffer,
+    drm::{
+        DrmDeviceFd,
+        dumb::{DumbFramebuffer, framebuffer_from_dumb_buffer},
+        error::AccessError,
+    },
+};
 
 /// Possible errors for attaching a [`framebuffer::Handle`](::drm::control::framebuffer::Handle)
 #[derive(Error, Debug)]
@@ -33,11 +37,9 @@ impl ExportFramebuffer<DumbBuffer> for DrmDeviceFd {
         match buffer {
             #[cfg(feature = "wayland_frontend")]
             ExportBuffer::Wayland(_) => return Err(Error::Unsupported),
-            ExportBuffer::Allocator(buffer) => {
-                framebuffer_from_dumb_buffer(self, buffer, use_opaque)
-                    .map_err(Error::Drm)
-                    .map(Some)
-            }
+            ExportBuffer::Allocator(buffer) => framebuffer_from_dumb_buffer(self, buffer, use_opaque)
+                .map_err(Error::Drm)
+                .map(Some),
         }
     }
 

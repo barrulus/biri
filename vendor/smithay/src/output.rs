@@ -50,24 +50,25 @@
 //! output.add_mode(Mode { size: (1024, 768).into(), refresh: 60000 });
 //! ```
 
-#[cfg(feature = "wayland_frontend")]
-use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, Weak};
-
-#[cfg(feature = "backend_drm")]
-use drm::control::{Mode as DrmMode, ModeFlags, connector::SubPixel as DrmSubPixel};
-use tracing::{info, instrument};
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::{
-    Weak as WlWeak, backend::WeakHandle, protocol::wl_output::WlOutput,
-    protocol::wl_surface::WlSurface,
+use std::{
+    hash::{Hash, Hasher},
+    sync::{Arc, Mutex, Weak},
 };
 
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{self, Logical, Physical, Point, Raw, Size, Transform};
+use tracing::{info, instrument};
+
 #[cfg(feature = "wayland_frontend")]
 use crate::wayland::output::xdg::XdgOutput;
+#[cfg(feature = "backend_drm")]
+use drm::control::{Mode as DrmMode, ModeFlags, connector::SubPixel as DrmSubPixel};
+#[cfg(feature = "wayland_frontend")]
+use std::collections::HashSet;
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::{
+    Weak as WlWeak, backend::WeakHandle, protocol::wl_output::WlOutput, protocol::wl_surface::WlSurface,
+};
+
+use crate::utils::{self, Logical, Physical, Point, Raw, Size, Transform, user_data::UserDataMap};
 
 /// An output mode
 ///
@@ -368,8 +369,8 @@ impl Output {
 
     /// Change the current state of this output
     ///
-    /// You can changed the current mode, transform status, location or scale of this output.
-    /// Providing `None` to any of these field means that the value does not change.
+    /// You can changed the current mode, transform status, location or scale of this output. Providing
+    /// `None` to any of these field means that the value does not change.
     ///
     /// If the provided mode was not previously known to this output, it is added to its
     /// internal list.
@@ -403,12 +404,7 @@ impl Output {
         }
 
         #[cfg(feature = "wayland_frontend")]
-        self.wl_change_current_state(
-            new_mode,
-            new_transform.map(Into::into),
-            new_scale,
-            new_location,
-        )
+        self.wl_change_current_state(new_mode, new_transform.map(Into::into), new_scale, new_location)
     }
 
     /// Returns the user data of this output

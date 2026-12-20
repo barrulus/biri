@@ -37,19 +37,19 @@
 use std::sync::{Arc, Mutex};
 
 use rand::distr::{Alphanumeric, SampleString};
-use wayland_protocols::ext::foreign_toplevel_list::v1::server::ext_foreign_toplevel_handle_v1::{
-    self, ExtForeignToplevelHandleV1,
+use wayland_protocols::ext::foreign_toplevel_list::v1::server::{
+    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
+    ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
 };
-use wayland_protocols::ext::foreign_toplevel_list::v1::server::ext_foreign_toplevel_list_v1::{
-    self, ExtForeignToplevelListV1,
-};
-use wayland_server::backend::{ClientId, GlobalId};
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak,
+    backend::{ClientId, GlobalId},
 };
 
-use crate::utils::user_data::UserDataMap;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::{
+    utils::user_data::UserDataMap,
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 /// Handler for foreign toplevel list protocol
 pub trait ForeignToplevelListHandler: 'static {
@@ -273,12 +273,7 @@ impl ForeignToplevelHandle {
         toplevel.app_id(self.app_id());
         toplevel.done();
 
-        self.inner
-            .0
-            .lock()
-            .unwrap()
-            .instances
-            .push(toplevel.downgrade());
+        self.inner.0.lock().unwrap().instances.push(toplevel.downgrade());
     }
 
     fn remove_instance(&self, instance: &ExtForeignToplevelHandleV1) {
@@ -415,10 +410,8 @@ impl ForeignToplevelListState {
 
         // Compare on the unfiltered list: the index of a filtered iterator would point at a
         // different entry if a handle in front of this one was already dropped.
-        self.toplevels.retain(|h| {
-            h.upgrade()
-                .is_some_and(|h| !Arc::ptr_eq(&h.inner, &handle.inner))
-        });
+        self.toplevels
+            .retain(|h| h.upgrade().is_some_and(|h| !Arc::ptr_eq(&h.inner, &handle.inner)));
     }
 
     /// Auto cleanup closed handles
@@ -523,9 +516,7 @@ impl<D: ForeignToplevelListHandler> Dispatch2<ExtForeignToplevelListV1, D> for G
     }
 }
 
-impl<D: ForeignToplevelListHandler> Dispatch2<ExtForeignToplevelHandleV1, D>
-    for ForeignToplevelHandle
-{
+impl<D: ForeignToplevelListHandler> Dispatch2<ExtForeignToplevelHandleV1, D> for ForeignToplevelHandle {
     fn request(
         &self,
         _state: &mut D,

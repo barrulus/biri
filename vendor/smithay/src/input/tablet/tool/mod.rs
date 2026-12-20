@@ -1,14 +1,18 @@
 //! Tablet Tool related types for smithay's input abstraction
 
 use core::fmt;
-use std::hash::Hash;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
+use std::{hash::Hash, sync::Weak};
 
-use crate::backend::input::{ButtonState, InputTime, TabletToolDescriptor};
-use crate::input::pointer::Focus;
-use crate::input::tablet::{Tablet, TabletSeat, TabletSeatHandler};
-use crate::input::{Grab, GrabOp, Seat, SeatHandler};
-use crate::utils::{IsAlive, Logical, Point, Serial};
+use crate::{
+    backend::input::{ButtonState, InputTime, TabletToolDescriptor},
+    input::{
+        Grab, GrabOp, Seat, SeatHandler,
+        pointer::Focus,
+        tablet::{Tablet, TabletSeat, TabletSeatHandler},
+    },
+    utils::{IsAlive, Logical, Point, Serial},
+};
 
 pub(crate) mod grab;
 pub use grab::{DefaultGrab, DownGrab, GrabStartData, GrabTrigger, TabletToolGrab};
@@ -279,9 +283,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolHandle<D> {
     pub fn proximity_out(&self, data: &mut D, event: &ProximityOutEvent) {
         self.run_grab_with_inner_handle(data, &self.arc.descriptor, |data, handle, grab| {
             if !handle.inner.lock().unwrap().in_proximity() {
-                tracing::warn!(
-                    "proximity_out was called, but the tool hasn't entered tablet proximity."
-                );
+                tracing::warn!("proximity_out was called, but the tool hasn't entered tablet proximity.");
                 return;
             }
 
@@ -499,21 +501,9 @@ where
     fn proximity_out(&self, seat: &Seat<D>, data: &mut D, tool_descriptor: &TabletToolDescriptor);
 
     /// The tool is in contact with the surface of the tablet.
-    fn down(
-        &self,
-        seat: &Seat<D>,
-        data: &mut D,
-        tool_descriptor: &TabletToolDescriptor,
-        event: &DownEvent,
-    );
+    fn down(&self, seat: &Seat<D>, data: &mut D, tool_descriptor: &TabletToolDescriptor, event: &DownEvent);
     /// The tool is no longer in contact with the surface of the tablet.
-    fn up(
-        &self,
-        seat: &Seat<D>,
-        data: &mut D,
-        tool_descriptor: &TabletToolDescriptor,
-        event: &UpEvent,
-    );
+    fn up(&self, seat: &Seat<D>, data: &mut D, tool_descriptor: &TabletToolDescriptor, event: &UpEvent);
 
     /// A tool has moved over this target.
     fn motion(
@@ -525,13 +515,7 @@ where
     );
 
     /// One or more of the tool axis has changed.
-    fn axis(
-        &self,
-        seat: &Seat<D>,
-        data: &mut D,
-        tool_descriptor: &TabletToolDescriptor,
-        frame: AxisFrame,
-    );
+    fn axis(&self, seat: &Seat<D>, data: &mut D, tool_descriptor: &TabletToolDescriptor, frame: AxisFrame);
 
     /// One of the tool button has changed state.
     fn button(
@@ -543,13 +527,7 @@ where
     );
 
     /// End of a tablet tool frame.
-    fn frame(
-        &self,
-        seat: &Seat<D>,
-        data: &mut D,
-        tool_descriptor: &TabletToolDescriptor,
-        time: InputTime,
-    );
+    fn frame(&self, seat: &Seat<D>, data: &mut D, tool_descriptor: &TabletToolDescriptor, time: InputTime);
 }
 
 /// This inner handle is accessed from inside a tablet tool grab logic, and directly sends event to
@@ -621,9 +599,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInnerHandle<'_, D> {
     }
 
     /// Access the current focus of this pointer
-    pub fn current_focus(
-        &self,
-    ) -> Option<(<D as TabletSeatHandler>::ToolFocus, Point<f64, Logical>)> {
+    pub fn current_focus(&self) -> Option<(<D as TabletSeatHandler>::ToolFocus, Point<f64, Logical>)> {
         self.inner.lock().unwrap().focus.clone()
     }
 
@@ -897,13 +873,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
             let serial = event.serial;
             let time = event.time;
 
-            focused.proximity_in(
-                seat,
-                data,
-                descriptor,
-                self.tablet.as_ref().unwrap(),
-                serial,
-            );
+            focused.proximity_in(seat, data, descriptor, self.tablet.as_ref().unwrap(), serial);
 
             if let Some(axis) = event.axis.clone() {
                 focused.axis(seat, data, descriptor, axis);
@@ -1074,13 +1044,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
         self.frame_pending = true;
     }
 
-    fn down(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        descriptor: &TabletToolDescriptor,
-        event: &DownEvent,
-    ) {
+    fn down(&mut self, data: &mut D, seat: &Seat<D>, descriptor: &TabletToolDescriptor, event: &DownEvent) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.down(seat, data, descriptor, event);
         }
@@ -1089,13 +1053,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
         self.frame_pending = true;
     }
 
-    fn up(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        descriptor: &TabletToolDescriptor,
-        event: &UpEvent,
-    ) {
+    fn up(&mut self, data: &mut D, seat: &Seat<D>, descriptor: &TabletToolDescriptor, event: &UpEvent) {
         if self.tip_down {
             if let Some((focused, _)) = self.focus.as_mut() {
                 // Compat with other compositors, more on this in https://github.com/Smithay/smithay/pull/1851
@@ -1137,13 +1095,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
         self.frame_pending = true;
     }
 
-    fn axis(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        descriptor: &TabletToolDescriptor,
-        frame: AxisFrame,
-    ) {
+    fn axis(&mut self, data: &mut D, seat: &Seat<D>, descriptor: &TabletToolDescriptor, frame: AxisFrame) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.axis(seat, data, descriptor, frame);
         }
@@ -1151,13 +1103,7 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
         self.frame_pending = true;
     }
 
-    fn frame(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        descriptor: &TabletToolDescriptor,
-        time: InputTime,
-    ) {
+    fn frame(&mut self, data: &mut D, seat: &Seat<D>, descriptor: &TabletToolDescriptor, time: InputTime) {
         if self.frame_pending {
             if let Some((focused, _)) = self.focus.as_mut() {
                 focused.frame(seat, data, descriptor, time);

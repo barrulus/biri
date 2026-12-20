@@ -61,25 +61,24 @@ impl<const MIN_TILE_SIDE: i32> DamageShaper<MIN_TILE_SIDE> {
 
         // Compute the effective damage bounding box and the maximum damaged area rectangle.
 
-        let (x_min, y_min, x_max, y_max, max_damage_area) = in_damage.iter().fold(
-            (i32::MAX, i32::MAX, i32::MIN, i32::MIN, i32::MIN),
-            |acc, rect| {
-                let area = rect.size.w.saturating_mul(rect.size.h);
-                (
-                    acc.0.min(rect.loc.x),
-                    acc.1.min(rect.loc.y),
-                    acc.2.max(rect.loc.x + rect.size.w),
-                    acc.3.max(rect.loc.y + rect.size.h),
-                    acc.4.max(area),
-                )
-            },
-        );
+        let (x_min, y_min, x_max, y_max, max_damage_area) =
+            in_damage
+                .iter()
+                .fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN, i32::MIN), |acc, rect| {
+                    let area = rect.size.w.saturating_mul(rect.size.h);
+                    (
+                        acc.0.min(rect.loc.x),
+                        acc.1.min(rect.loc.y),
+                        acc.2.max(rect.loc.x + rect.size.w),
+                        acc.3.max(rect.loc.y + rect.size.h),
+                        acc.4.max(area),
+                    )
+                });
 
         let bbox_w = x_max - x_min;
         let bbox_h = y_max - y_min;
 
-        let damage_bbox =
-            Rectangle::<i32, Physical>::new((x_min, y_min).into(), (bbox_w, bbox_h).into());
+        let damage_bbox = Rectangle::<i32, Physical>::new((x_min, y_min).into(), (bbox_w, bbox_h).into());
 
         // Damage the current bounding box when there's a damage rect covering near all the area.
         if max_damage_area as f32 / (damage_bbox.size.w.saturating_mul(damage_bbox.size.h)) as f32
@@ -150,11 +149,7 @@ impl<const MIN_TILE_SIDE: i32> DamageShaper<MIN_TILE_SIDE> {
 
             // NOTE the renderer excludes the boundary, otherwise we need `>`.
             if rect_start >= overlap_end {
-                self.shape_damage_impl(
-                    &mut in_damage[overlap_start_idx..idx],
-                    Some(direction),
-                    false,
-                );
+                self.shape_damage_impl(&mut in_damage[overlap_start_idx..idx], Some(direction), false);
 
                 // Advance the overlap.
                 overlap_start_idx = idx;
@@ -231,13 +226,11 @@ impl<const MIN_TILE_SIDE: i32> DamageShaper<MIN_TILE_SIDE> {
             // Try to reduce amount of damage by merging adjacent tiles.
             let num_tiles = self.tiles_cache.len();
             for idx in num_tiles - tiles_in_column..num_tiles - 1 {
-                let (damage, adjacent_damage) = match (
-                    self.tiles_cache[idx].damage,
-                    self.tiles_cache[idx + 1].damage,
-                ) {
-                    (Some(damage), Some(adjacent_damage)) => (damage, adjacent_damage),
-                    _ => continue,
-                };
+                let (damage, adjacent_damage) =
+                    match (self.tiles_cache[idx].damage, self.tiles_cache[idx + 1].damage) {
+                        (Some(damage), Some(adjacent_damage)) => (damage, adjacent_damage),
+                        _ => continue,
+                    };
 
                 if damage.loc.y + damage.size.h + tile_gap.h >= adjacent_damage.loc.y
                     && (damage.size.w - adjacent_damage.size.w).abs() < tile_gap.w
@@ -246,8 +239,7 @@ impl<const MIN_TILE_SIDE: i32> DamageShaper<MIN_TILE_SIDE> {
                     self.tiles_cache[idx + 1].damage = Some(damage.merge(adjacent_damage));
                     #[cfg(test)]
                     {
-                        self.tiles_cache[idx + 1].merged_tiles =
-                            self.tiles_cache[idx].merged_tiles + 1;
+                        self.tiles_cache[idx + 1].merged_tiles = self.tiles_cache[idx].merged_tiles + 1;
                     }
                 }
             }

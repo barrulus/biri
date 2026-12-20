@@ -60,35 +60,47 @@
 //!
 //! You can add these capabilities via methods of the [`Seat`] struct:
 //! [`Seat::add_keyboard`], [`Seat::add_pointer`] and [`Seat::add_touch`].
-//! These methods return handles that can be cloned and sent across thread, so you can keep one
-//! around in your event-handling code to forward inputs to your clients.
+//! These methods return handles that can be cloned and sent across thread, so you can keep one around
+//! in your event-handling code to forward inputs to your clients.
 //!
-//! This module further defines the `"cursor_image"` role, that is assigned to surfaces used by
-//! clients to change the cursor icon.
+//! This module further defines the `"cursor_image"` role, that is assigned to surfaces used by clients
+//! to change the cursor icon.
 
 pub(crate) mod keyboard;
 pub(crate) mod pointer;
 mod touch;
 
-use std::borrow::Cow;
-use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Weak};
+use std::{
+    borrow::Cow,
+    fmt,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
-use wayland_server::backend::{ClientId, GlobalId, ObjectId};
-use wayland_server::protocol::wl_keyboard::WlKeyboard;
-use wayland_server::protocol::wl_pointer::WlPointer;
-use wayland_server::protocol::wl_seat::{self, WlSeat};
-use wayland_server::protocol::wl_surface;
-use wayland_server::protocol::wl_touch::WlTouch;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
-
-pub use self::keyboard::KeyboardUserData;
-pub use self::pointer::{CURSOR_IMAGE_ROLE, PointerUserData};
-pub use self::touch::TouchUserData;
-use super::compositor::CompositorHandler;
 use crate::input::{Inner, Seat, SeatHandler, SeatRc, SeatState};
 use crate::wayland::{Dispatch2, GlobalDispatch2};
+
+pub use self::{
+    keyboard::KeyboardUserData,
+    pointer::{CURSOR_IMAGE_ROLE, PointerUserData},
+    touch::TouchUserData,
+};
+
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId, ObjectId},
+    protocol::{
+        wl_keyboard::WlKeyboard,
+        wl_pointer::WlPointer,
+        wl_seat::{self, WlSeat},
+        wl_surface,
+        wl_touch::WlTouch,
+    },
+};
+
+use super::compositor::CompositorHandler;
 
 /// Focused objects that *might* have an underlying wl_surface.
 pub trait WaylandFocus {
@@ -151,9 +163,7 @@ pub struct SeatGlobalData<D: SeatHandler> {
 
 impl<D: SeatHandler> fmt::Debug for SeatGlobalData<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SeatGlobalData")
-            .field("arc", &self.arc)
-            .finish()
+        f.debug_struct("SeatGlobalData").field("arc", &self.arc).finish()
     }
 }
 
@@ -228,9 +238,7 @@ pub struct SeatUserData<D: SeatHandler> {
 
 impl<D: SeatHandler> fmt::Debug for SeatUserData<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SeatUserData")
-            .field("arc", &self.arc)
-            .finish()
+        f.debug_struct("SeatUserData").field("arc", &self.arc).finish()
     }
 }
 
@@ -261,10 +269,7 @@ where
         match request {
             wl_seat::Request::GetPointer { id } => {
                 if !sent_capabilities.contains(wl_seat::Capability::Pointer) {
-                    seat.post_error(
-                        wl_seat::Error::MissingCapability,
-                        "missing pointer capability",
-                    );
+                    seat.post_error(wl_seat::Error::MissingCapability, "missing pointer capability");
                     return;
                 }
 
@@ -293,10 +298,7 @@ where
             }
             wl_seat::Request::GetKeyboard { id } => {
                 if !sent_capabilities.contains(wl_seat::Capability::Keyboard) {
-                    seat.post_error(
-                        wl_seat::Error::MissingCapability,
-                        "missing keyboard capability",
-                    );
+                    seat.post_error(wl_seat::Error::MissingCapability, "missing keyboard capability");
                     return;
                 }
 
@@ -328,10 +330,7 @@ where
             }
             wl_seat::Request::GetTouch { id } => {
                 if !sent_capabilities.contains(wl_seat::Capability::Touch) {
-                    seat.post_error(
-                        wl_seat::Error::MissingCapability,
-                        "missing touch capability",
-                    );
+                    seat.post_error(wl_seat::Error::MissingCapability, "missing touch capability");
                     return;
                 }
 

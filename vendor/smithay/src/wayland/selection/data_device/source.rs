@@ -1,23 +1,31 @@
-use std::any::Any;
-use std::cell::RefCell;
-use std::os::fd::{AsFd, OwnedFd};
-use std::sync::Mutex;
-
+use std::{
+    any::Any,
+    cell::RefCell,
+    os::fd::{AsFd, OwnedFd},
+    sync::Mutex,
+};
 use tracing::{debug, error};
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_data_source::{self, WlDataSource};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, Resource};
 
-use super::DataDeviceHandler;
-use crate::input::Seat;
-use crate::input::dnd::{DndAction, Source, SourceMetadata};
-use crate::utils::IsAlive;
-use crate::utils::alive_tracker::AliveTracker;
+use wayland_server::{
+    DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::{
+        wl_data_source::{self, WlDataSource},
+        wl_surface::WlSurface,
+    },
+};
+
+use crate::input::{
+    Seat,
+    dnd::{DndAction, Source, SourceMetadata},
+};
+use crate::utils::{IsAlive, alive_tracker::AliveTracker};
 use crate::wayland::Dispatch2;
 use crate::wayland::selection::offer::OfferReplySource;
 use crate::wayland::selection::seat_data::SeatData;
 use crate::wayland::selection::source::SelectionSourceProvider;
+
+use super::DataDeviceHandler;
 
 #[doc(hidden)]
 #[derive(Debug)]

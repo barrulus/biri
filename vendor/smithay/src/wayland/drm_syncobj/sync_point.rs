@@ -1,11 +1,15 @@
-use std::io;
-use std::os::unix::io::{AsFd, BorrowedFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-
 use calloop::generic::Generic;
 use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
 use drm::control::Device;
+use std::sync::{Mutex, Weak};
+use std::{
+    io,
+    os::unix::io::{AsFd, BorrowedFd, OwnedFd},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use crate::backend::drm::{DrmDeviceFd, WeakDrmDeviceFd};
 use crate::backend::renderer::sync::{Fence, Interrupted};
@@ -61,11 +65,7 @@ impl DrmTimelineDeviceSpecific {
         }
         self.device = WeakDrmDeviceFd::new();
         // trigger event fds
-        for eventfd in self
-            .event_fds
-            .drain(..)
-            .filter_map(|(_, x)| Weak::upgrade(&x))
-        {
+        for eventfd in self.event_fds.drain(..).filter_map(|(_, x)| Weak::upgrade(&x)) {
             let _ = rustix::io::write(&eventfd, &[1]);
         }
     }
@@ -175,14 +175,7 @@ impl DrmSyncPoint {
         ctx.device
             .upgrade()
             .ok_or::<io::Error>(io::ErrorKind::InvalidInput.into())?
-            .syncobj_timeline_wait(
-                &[ctx.syncobj],
-                &[self.point],
-                timeout_nsec,
-                false,
-                false,
-                false,
-            )?;
+            .syncobj_timeline_wait(&[ctx.syncobj], &[self.point], timeout_nsec, false, false, false)?;
         Ok(())
     }
 
@@ -224,10 +217,8 @@ impl DrmSyncPoint {
     /// inject the resulting sync-file fence into the client's
     /// release point.
     pub fn import_sync_file(&self, fd: BorrowedFd<'_>) -> io::Result<()> {
+        use rustix::ioctl::{Updater, ioctl, opcode::read_write};
         use std::os::fd::AsRawFd;
-
-        use rustix::ioctl::opcode::read_write;
-        use rustix::ioctl::{Updater, ioctl};
 
         let ctx = self.timeline.0.dev_ctx.lock().unwrap();
         let Some(device) = ctx.device.upgrade() else {
@@ -333,20 +324,12 @@ impl EventSource for DrmSyncPointSource {
         Ok(PostAction::Remove)
     }
 
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn register(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.source.register(poll, token_factory)?;
         Ok(())
     }
 
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn reregister(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.source.reregister(poll, token_factory)?;
         Ok(())
     }

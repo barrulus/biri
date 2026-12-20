@@ -2,8 +2,8 @@
 //!
 //! These types describe the wide-gamut / HDR signalling state of a DRM connector, i.e. the
 //! values of the optional `Colorspace`, `HDR_OUTPUT_METADATA` and `max bpc` connector
-//! properties. They are used with
-//! [`DrmSurface::use_color_state`](super::DrmSurface::use_color_state) (and the corresponding
+//! properties. They are used with [`DrmSurface::use_color_state`](super::DrmSurface::use_color_state)
+//! (and the corresponding
 //! [`DrmCompositor::use_color_state`](super::compositor::DrmCompositor::use_color_state)),
 //! which stages the state so that it is applied as part of the *same* atomic commit as the
 //! mode and plane state. Some drivers (notably nvidia) treat a `Colorspace` change as a full
@@ -352,14 +352,8 @@ mod tests {
 
     #[test]
     fn cta_coordinate_from_xy() {
-        assert_eq!(
-            CtaCoordinate::from_xy(0.708, 0.292),
-            CtaCoordinate::BT2020_RED
-        );
-        assert_eq!(
-            CtaCoordinate::from_xy(0.3127, 0.3290),
-            CtaCoordinate::D65_WHITE
-        );
+        assert_eq!(CtaCoordinate::from_xy(0.708, 0.292), CtaCoordinate::BT2020_RED);
+        assert_eq!(CtaCoordinate::from_xy(0.3127, 0.3290), CtaCoordinate::D65_WHITE);
     }
 
     #[test]
@@ -370,10 +364,7 @@ mod tests {
             Colorspace::Bt2020Ycc,
             Colorspace::DciP3RgbD65,
         ] {
-            assert_eq!(
-                Colorspace::from_kernel_name(cs.kernel_name().unwrap()),
-                Some(cs)
-            );
+            assert_eq!(Colorspace::from_kernel_name(cs.kernel_name().unwrap()), Some(cs));
         }
         assert_eq!(Colorspace::Unknown.kernel_name(), None);
     }

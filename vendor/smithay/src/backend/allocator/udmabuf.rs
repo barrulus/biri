@@ -2,18 +2,24 @@
 
 #![cfg(target_os = "linux")]
 
-use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::LazyLock;
+use std::{
+    io,
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
+    sync::LazyLock,
+};
 
-use rustix::fs::{MemfdFlags, Mode, OFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
-use rustix::ioctl::{Ioctl, Opcode, ioctl, opcode};
-use rustix::param::page_size;
-
-use super::dmabuf::{Dmabuf, DmabufFlags};
-use super::format::get_bpp;
-use super::{Allocator, Fourcc, Modifier};
+use super::{
+    Allocator, Fourcc, Modifier,
+    dmabuf::{Dmabuf, DmabufFlags},
+    format::get_bpp,
+};
 use crate::utils::Size;
+
+use rustix::{
+    fs::{MemfdFlags, Mode, OFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create},
+    ioctl::{Ioctl, Opcode, ioctl, opcode},
+    param::page_size,
+};
 
 static PAGE_SIZE: LazyLock<usize> = LazyLock::new(page_size);
 
@@ -27,18 +33,13 @@ pub struct UdmabufAllocator {
     dev: OwnedFd,
 }
 
-/// Minimum alignment requirement for the stride for `radv` (which seems to be the highest among
-/// drivers).
+/// Minimum alignment requirement for the stride for `radv` (which seems to be the highest among drivers).
 pub const STRIDE_ALIGN: usize = 256;
 
 impl UdmabufAllocator {
     /// Tries to open `/dev/udmabuf` and create a [`UdmabufAllocator`].
     pub fn new() -> io::Result<UdmabufAllocator> {
-        let fd = rustix::fs::open(
-            "/dev/udmabuf",
-            OFlags::RDONLY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
+        let fd = rustix::fs::open("/dev/udmabuf", OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())?;
         Ok(UdmabufAllocator { dev: fd })
     }
 
@@ -72,8 +73,7 @@ impl UdmabufAllocator {
             return Err(io::ErrorKind::InvalidData.into());
         }
 
-        let dma_fd =
-            udmabuf_from_memfd(self.dev.as_fd(), mem_fd.as_fd(), offset as u64, size as u64)?;
+        let dma_fd = udmabuf_from_memfd(self.dev.as_fd(), mem_fd.as_fd(), offset as u64, size as u64)?;
         let mut dmabuf = Dmabuf::builder(
             Size::new(width as i32, height as i32),
             format,
@@ -81,9 +81,7 @@ impl UdmabufAllocator {
             DmabufFlags::empty(),
         );
         dmabuf.add_plane(dma_fd, 0, stride);
-        dmabuf
-            .build()
-            .ok_or_else(|| io::ErrorKind::Unsupported.into())
+        dmabuf.build().ok_or_else(|| io::ErrorKind::Unsupported.into())
     }
 }
 

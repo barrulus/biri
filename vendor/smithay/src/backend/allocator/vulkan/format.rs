@@ -2,8 +2,8 @@
 
 /// Macro to generate format conversions between Vulkan and FourCC format codes.
 ///
-/// Any entry in this table may have attributes associated with a conversion. This is needed for
-/// `PACK` Vulkan formats which may only have an alternative given a specific host endian.
+/// Any entry in this table may have attributes associated with a conversion. This is needed for `PACK` Vulkan
+/// formats which may only have an alternative given a specific host endian.
 ///
 /// See the module documentation for usage details.
 macro_rules! vk_format_table {
@@ -50,11 +50,11 @@ macro_rules! vk_format_table {
 
 // FIXME: SRGB format is not always correct.
 //
-// Vulkan classifies formats by both channel sizes and colorspace. FourCC format codes do not
-// classify formats based on colorspace.
+// Vulkan classifies formats by both channel sizes and colorspace. FourCC format codes do not classify formats
+// based on colorspace.
 //
-// To implement this correctly, it is likely that parsing vulkan.xml and classifying families of
-// colorspaces would be needed since there are a lot of formats.
+// To implement this correctly, it is likely that parsing vulkan.xml and classifying families of colorspaces
+// would be needed since there are a lot of formats.
 //
 // Many of these conversions come from wsi_common_wayland.c in Mesa
 vk_format_table! {

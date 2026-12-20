@@ -1,14 +1,15 @@
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource, Weak};
+use crate::wayland::compositor;
+use crate::wayland::{Dispatch2, GlobalDispatch2};
 
 use super::{
-    ColorRepresentationHandler, ColorRepresentationSurfaceCachedState,
-    ColorRepresentationSurfaceData, wp_color_representation_manager_v1, wp_color_representation_v1,
+    ColorRepresentationHandler, ColorRepresentationSurfaceCachedState, ColorRepresentationSurfaceData,
+    wp_color_representation_manager_v1, wp_color_representation_v1,
 };
-use crate::wayland::{Dispatch2, GlobalDispatch2, compositor};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, New, Resource, Weak, protocol::wl_surface::WlSurface,
+};
 
-impl<D> GlobalDispatch2<wp_color_representation_manager_v1::WpColorRepresentationManagerV1, D>
-    for ()
+impl<D> GlobalDispatch2<wp_color_representation_manager_v1::WpColorRepresentationManagerV1, D> for ()
 where
     D: Dispatch<wp_color_representation_manager_v1::WpColorRepresentationManagerV1, ()>
         + ColorRepresentationHandler
@@ -69,8 +70,7 @@ where
                     return;
                 }
 
-                // TODO: add pre_commit_hook to verify chroma_location / coefficient are valid for
-                // buffer pixel format
+                // TODO: add pre_commit_hook to verify chroma_location / coefficient are valid for buffer pixel format
 
                 let instance = data_init.init(color_representation, surface.downgrade());
                 *data.instance.lock().unwrap() = Some(instance);

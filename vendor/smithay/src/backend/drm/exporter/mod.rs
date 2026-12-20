@@ -1,15 +1,17 @@
 //! Trait and data structures to describe types, that can be exported to a drm framebuffer
 
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::protocol::wl_buffer::WlBuffer;
 
+use crate::backend::{allocator::Buffer, renderer::element::UnderlyingStorage};
+
 use super::{DrmDeviceFd, Framebuffer};
-use crate::backend::allocator::Buffer;
-use crate::backend::renderer::element::UnderlyingStorage;
 
 #[cfg(feature = "backend_drm")]
 pub mod dumb;

@@ -151,10 +151,7 @@ pub struct DmabufConstraints {
 /// Validate that a buffer meets the capture constraints.
 ///
 /// Returns `Ok(())` if the buffer is valid, or a `FailureReason` if not.
-fn validate_buffer(
-    buffer: &WlBuffer,
-    constraints: &BufferConstraints,
-) -> Result<(), FailureReason> {
+fn validate_buffer(buffer: &WlBuffer, constraints: &BufferConstraints) -> Result<(), FailureReason> {
     match buffer_type(buffer) {
         Some(BufferType::Shm) => validate_shm_buffer(buffer, constraints),
         #[cfg(feature = "backend_drm")]
@@ -164,10 +161,7 @@ fn validate_buffer(
 }
 
 /// Validate an SHM buffer against constraints.
-fn validate_shm_buffer(
-    buffer: &WlBuffer,
-    constraints: &BufferConstraints,
-) -> Result<(), FailureReason> {
+fn validate_shm_buffer(buffer: &WlBuffer, constraints: &BufferConstraints) -> Result<(), FailureReason> {
     with_buffer_contents(buffer, |_, _, data| {
         if data.width < constraints.size.w || data.height < constraints.size.h {
             return Err(FailureReason::BufferConstraints);
@@ -184,16 +178,10 @@ fn validate_shm_buffer(
 
 /// Validate a DMA-BUF against constraints.
 #[cfg(feature = "backend_drm")]
-fn validate_dmabuf(
-    buffer: &WlBuffer,
-    constraints: &BufferConstraints,
-) -> Result<(), FailureReason> {
+fn validate_dmabuf(buffer: &WlBuffer, constraints: &BufferConstraints) -> Result<(), FailureReason> {
     let dmabuf = get_dmabuf(buffer).map_err(|_| FailureReason::BufferConstraints)?;
 
-    let dma_constraints = constraints
-        .dma
-        .as_ref()
-        .ok_or(FailureReason::BufferConstraints)?;
+    let dma_constraints = constraints.dma.as_ref().ok_or(FailureReason::BufferConstraints)?;
 
     let size = dmabuf.size();
     if size.w < constraints.size.w || size.h < constraints.size.h {
@@ -622,10 +610,7 @@ struct FrameInner {
 }
 
 impl FrameInner {
-    fn new(
-        session_obj: ExtImageCopyCaptureSessionV1,
-        constraints: Option<BufferConstraints>,
-    ) -> Self {
+    fn new(session_obj: ExtImageCopyCaptureSessionV1, constraints: Option<BufferConstraints>) -> Self {
         Self {
             constraints,
             buffer: None,
@@ -747,9 +732,7 @@ impl Frame {
         let tv_sec_hi = (time.as_secs() >> 32) as u32;
         let tv_sec_lo = (time.as_secs() & 0xFFFFFFFF) as u32;
         let tv_nsec = time.subsec_nanos();
-        self.frame
-            .obj
-            .presentation_time(tv_sec_hi, tv_sec_lo, tv_nsec);
+        self.frame.obj.presentation_time(tv_sec_hi, tv_sec_lo, tv_nsec);
 
         self.frame.inner.lock().unwrap().ready = true;
         self.frame.obj.ready();
@@ -760,11 +743,7 @@ impl Frame {
 
     /// Signal failed capture.
     pub fn fail(mut self, reason: FailureReason) {
-        self.frame
-            .inner
-            .lock()
-            .unwrap()
-            .fail(&self.frame.obj, reason);
+        self.frame.inner.lock().unwrap().fail(&self.frame.obj, reason);
         // Prevent drop from sending fail again
         self.completed = true;
     }
@@ -1111,9 +1090,7 @@ where
                     user_data,
                 };
 
-                if let Some(constraints) =
-                    state.cursor_capture_constraints(&capture_source, &pointer)
-                {
+                if let Some(constraints) = state.cursor_capture_constraints(&capture_source, &pointer) {
                     session_ref.update_constraints(constraints);
                     state
                         .image_copy_capture_state()
@@ -1154,12 +1131,7 @@ where
                 }
                 let constraints = self.inner.lock().unwrap().constraints.clone();
                 let inner = Arc::new(Mutex::new(FrameInner::new(resource.clone(), constraints)));
-                let obj = data_init.init(
-                    frame,
-                    FrameData {
-                        inner: inner.clone(),
-                    },
-                );
+                let obj = data_init.init(frame, FrameData { inner: inner.clone() });
                 self.inner.lock().unwrap().active_frame = Some(FrameRef { obj, inner });
             }
             ext_image_copy_capture_session_v1::Request::Destroy => {}
@@ -1207,12 +1179,7 @@ where
                 }
                 let constraints = self.inner.lock().unwrap().constraints.clone();
                 let inner = Arc::new(Mutex::new(FrameInner::new(resource.clone(), constraints)));
-                let obj = data_init.init(
-                    frame,
-                    FrameData {
-                        inner: inner.clone(),
-                    },
-                );
+                let obj = data_init.init(frame, FrameData { inner: inner.clone() });
                 self.inner.lock().unwrap().active_frame = Some(FrameRef { obj, inner });
             }
             ext_image_copy_capture_session_v1::Request::Destroy => {}
@@ -1317,12 +1284,7 @@ where
                 }
                 inner.buffer = Some(buffer);
             }
-            ext_image_copy_capture_frame_v1::Request::DamageBuffer {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            ext_image_copy_capture_frame_v1::Request::DamageBuffer { x, y, width, height } => {
                 let mut inner = self.inner.lock().unwrap();
                 if inner.capture_requested {
                     return;
@@ -1406,10 +1368,7 @@ where
                 }
 
                 // Frame not found in any session
-                self.inner
-                    .lock()
-                    .unwrap()
-                    .fail(resource, FailureReason::Unknown);
+                self.inner.lock().unwrap().fail(resource, FailureReason::Unknown);
             }
             ext_image_copy_capture_frame_v1::Request::Destroy => {}
             _ => unreachable!(),

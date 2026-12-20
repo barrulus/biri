@@ -1,9 +1,10 @@
 //! GL color format conversion helpers
 
-use super::ffi::types::GLenum;
-use super::ffi::{self};
-use crate::backend::allocator::Fourcc;
-use crate::backend::allocator::format::{get_transparent, has_alpha};
+use super::ffi::{self, types::GLenum};
+use crate::backend::allocator::{
+    Fourcc,
+    format::{get_transparent, has_alpha},
+};
 
 /// Returns (internal_format, read_format, type)
 pub const fn fourcc_to_gl_formats(value: Fourcc) -> Option<(GLenum, GLenum, GLenum)> {

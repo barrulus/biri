@@ -97,38 +97,36 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
-use wayland_protocols::wp::pointer_gestures::zv1::server::zwp_pointer_gesture_hold_v1::{
-    self, ZwpPointerGestureHoldV1,
+use wayland_protocols::wp::pointer_gestures::zv1::server::{
+    zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
+    zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
+    zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
+    zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
 };
-use wayland_protocols::wp::pointer_gestures::zv1::server::zwp_pointer_gesture_pinch_v1::{
-    self, ZwpPointerGesturePinchV1,
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId},
+    protocol::wl_surface::WlSurface,
 };
-use wayland_protocols::wp::pointer_gestures::zv1::server::zwp_pointer_gesture_swipe_v1::{
-    self, ZwpPointerGestureSwipeV1,
-};
-use wayland_protocols::wp::pointer_gestures::zv1::server::zwp_pointer_gestures_v1::{
-    self, ZwpPointerGesturesV1,
-};
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::backend::input::InputTime;
-use crate::input::SeatHandler;
 #[cfg(doc)]
 use crate::input::pointer::PointerHandle;
-use crate::input::pointer::{
-    GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
-    GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
-    PointerRc,
+use crate::{
+    backend::input::InputTime,
+    input::{
+        SeatHandler,
+        pointer::{
+            GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent,
+            GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent,
+            PointerRc,
+        },
+    },
+    utils::{SERIAL_COUNTER, Serial},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, seat::PointerUserData},
 };
-use crate::utils::{SERIAL_COUNTER, Serial};
-use crate::wayland::seat::PointerUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 const MANAGER_VERSION: u32 = 3;
 
@@ -196,12 +194,7 @@ impl WpPointerGesturePointerHandle {
                 // Cancel an ongoing gesture for a different surface.
                 gesture.end(event.serial.into(), event.time.millis(), 1);
             }
-            gesture.begin(
-                event.serial.into(),
-                event.time.millis(),
-                surface,
-                event.fingers,
-            );
+            gesture.begin(event.serial.into(), event.time.millis(), surface, event.fingers);
         });
     }
 
@@ -258,12 +251,7 @@ impl WpPointerGesturePointerHandle {
                 // Cancel an ongoing gesture for a different surface.
                 gesture.end(event.serial.into(), event.time.millis(), 1);
             }
-            gesture.begin(
-                event.serial.into(),
-                event.time.millis(),
-                surface,
-                event.fingers,
-            );
+            gesture.begin(event.serial.into(), event.time.millis(), surface, event.fingers);
         });
     }
 
@@ -279,13 +267,7 @@ impl WpPointerGesturePointerHandle {
             if ongoing.as_ref() == Some(surface) {
                 let client_scale = data.client_scale.load(Ordering::Acquire);
                 let delta = event.delta.to_client(client_scale);
-                gesture.update(
-                    event.time.millis(),
-                    delta.x,
-                    delta.y,
-                    event.scale,
-                    event.rotation,
-                );
+                gesture.update(event.time.millis(), delta.x, delta.y, event.scale, event.rotation);
             } else if ongoing.take().is_some() {
                 // If it was for a different surface, cancel it.
                 gesture.end(SERIAL_COUNTER.next_serial().into(), event.time.millis(), 1);
@@ -326,12 +308,7 @@ impl WpPointerGesturePointerHandle {
                 // Cancel an ongoing gesture for a different surface.
                 gesture.end(event.serial.into(), event.time.millis(), 1);
             }
-            gesture.begin(
-                event.serial.into(),
-                event.time.millis(),
-                surface,
-                event.fingers,
-            );
+            gesture.begin(event.serial.into(), event.time.millis(), surface, event.fingers);
         });
     }
 
@@ -382,11 +359,7 @@ impl WpPointerGesturePointerHandle {
         }
     }
 
-    fn for_each_focused_hold_gesture(
-        &self,
-        surface: &WlSurface,
-        mut f: impl FnMut(ZwpPointerGestureHoldV1),
-    ) {
+    fn for_each_focused_hold_gesture(&self, surface: &WlSurface, mut f: impl FnMut(ZwpPointerGestureHoldV1)) {
         let inner = self.known_hold_gestures.lock().unwrap();
         for ptr in &*inner {
             if ptr.id().same_client_as(&surface.id()) {
@@ -423,8 +396,7 @@ impl PointerGesturesState {
         D: SeatHandler,
         D: 'static,
     {
-        let global =
-            display.create_global::<D, ZwpPointerGesturesV1, _>(MANAGER_VERSION, GlobalData);
+        let global = display.create_global::<D, ZwpPointerGesturesV1, _>(MANAGER_VERSION, GlobalData);
 
         Self { global }
     }

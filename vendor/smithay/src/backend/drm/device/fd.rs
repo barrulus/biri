@@ -1,8 +1,8 @@
-use std::os::unix::io::{AsFd, AsRawFd, BorrowedFd, RawFd};
-use std::sync::{Arc, Weak};
-
-use drm::Device as BasicDevice;
-use drm::control::Device as ControlDevice;
+use drm::{Device as BasicDevice, control::Device as ControlDevice};
+use std::{
+    os::unix::io::{AsFd, AsRawFd, BorrowedFd, RawFd},
+    sync::{Arc, Weak},
+};
 use tracing::{error, info, warn};
 
 use crate::backend::drm::{DrmNode, NodeType};
@@ -73,8 +73,7 @@ impl DrmDeviceFd {
         };
 
         // Render nodes have no master; the kernel refuses SET_MASTER on them.
-        let is_render_node =
-            DrmNode::from_file(&dev.fd).is_ok_and(|node| node.ty() == NodeType::Render);
+        let is_render_node = DrmNode::from_file(&dev.fd).is_ok_and(|node| node.ty() == NodeType::Render);
 
         // We want to modeset, so we better be the master, if we run via a tty session.
         // This is only needed on older kernels. Newer kernels grant this permission,

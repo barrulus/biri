@@ -3,16 +3,18 @@
 //! This protocol is meant for describing outputs in a way
 //! which is more in line with the concept of an output on desktop oriented systems.
 
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use tracing::trace;
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
-use wayland_server::protocol::wl_output::{self, WlOutput};
-use wayland_server::{Resource, Weak};
+use wayland_server::{
+    Resource, Weak,
+    protocol::wl_output::{self, WlOutput},
+};
+
+use crate::utils::{Logical, Physical, Point, Size, Transform};
 
 use super::{Mode, OutputUserData, Scale, XdgOutputUserData};
-use crate::utils::{Logical, Physical, Point, Size, Transform};
 
 #[derive(Debug)]
 pub(crate) struct Inner {
@@ -122,11 +124,9 @@ impl XdgOutput {
 
             let data = instance.data::<XdgOutputUserData>().unwrap();
             let client_scale = data.client_scale.load(Ordering::Acquire);
-            let scale_changed =
-                client_scale != data.last_client_scale.swap(client_scale, Ordering::AcqRel);
+            let scale_changed = client_scale != data.last_client_scale.swap(client_scale, Ordering::AcqRel);
 
-            if new_mode.is_some() || new_scale.is_some() || new_transform.is_some() || scale_changed
-            {
+            if new_mode.is_some() || new_scale.is_some() || new_transform.is_some() || scale_changed {
                 if let Some(size) = output.physical_size {
                     let logical_size = size
                         .to_f64()
@@ -139,9 +139,7 @@ impl XdgOutput {
             }
 
             if new_location.is_some() || scale_changed {
-                let logical_position = output
-                    .logical_position
-                    .to_client_precise_round(client_scale);
+                let logical_position = output.logical_position.to_client_precise_round(client_scale);
                 instance.logical_position(logical_position.x, logical_position.y);
             }
 
@@ -150,8 +148,7 @@ impl XdgOutput {
                 instance.done();
             }
 
-            // No need for wl_output.done() here, it will be called by caller
-            // (super::Output::change_current_state)
+            // No need for wl_output.done() here, it will be called by caller (super::Output::change_current_state)
         }
     }
 }

@@ -7,8 +7,7 @@ pub use generated::{wp_color_representation_manager_v1, wp_color_representation_
 
 #[allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 mod generated {
-    use wayland_server::protocol::*;
-    use wayland_server::{self};
+    use wayland_server::{self, protocol::*};
 
     pub mod __interfaces {
         use wayland_backend;

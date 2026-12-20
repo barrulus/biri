@@ -1,15 +1,15 @@
 //! Input backend implementation for the X11 backend.
 
-use std::sync::Weak;
-
-use super::window_inner::WindowInner;
-use super::{Window, WindowTemporary};
-use crate::backend::input::{
-    self, AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
-    DeviceCapability, InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode,
-    PointerAxisEvent, PointerButtonEvent, PointerMotionAbsoluteEvent, UnusedEvent,
+use super::{Window, WindowTemporary, window_inner::WindowInner};
+use crate::{
+    backend::input::{
+        self, AbsolutePositionEvent, Axis, AxisRelativeDirection, AxisSource, ButtonState, Device,
+        DeviceCapability, InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent,
+        PointerButtonEvent, PointerMotionAbsoluteEvent, UnusedEvent,
+    },
+    utils::{Logical, Size},
 };
-use crate::utils::{Logical, Size};
+use std::sync::Weak;
 
 /// Marker used to define the `InputBackend` types for the X11 backend.
 #[derive(Debug)]

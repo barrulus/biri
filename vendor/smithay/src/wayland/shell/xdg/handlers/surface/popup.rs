@@ -1,16 +1,19 @@
 use std::sync::atomic::Ordering;
 
+use crate::{
+    utils::Serial,
+    wayland::{
+        Dispatch2,
+        compositor::{self, with_states},
+        shell::xdg::{PopupCachedState, SurfaceCachedState, XdgPopupSurfaceData, XdgPositionerUserData},
+    },
+};
+
 use wayland_protocols::xdg::shell::server::xdg_popup::{self, XdgPopup};
-use wayland_server::backend::ClientId;
-use wayland_server::{DataInit, DisplayHandle, Resource};
+
+use wayland_server::{DataInit, DisplayHandle, Resource, backend::ClientId};
 
 use super::{PopupConfigure, XdgShellHandler, XdgShellSurfaceUserData, XdgSurfaceUserData};
-use crate::utils::Serial;
-use crate::wayland::Dispatch2;
-use crate::wayland::compositor::{self, with_states};
-use crate::wayland::shell::xdg::{
-    PopupCachedState, SurfaceCachedState, XdgPopupSurfaceData, XdgPositionerUserData,
-};
 
 impl<D> Dispatch2<XdgPopup, D> for XdgShellSurfaceUserData
 where
@@ -114,12 +117,7 @@ pub fn send_popup_configure(resource: &XdgPopup, configure: PopupConfigure) {
     }
 
     // Send the popup configure
-    resource.configure(
-        geometry.loc.x,
-        geometry.loc.y,
-        geometry.size.w,
-        geometry.size.h,
-    );
+    resource.configure(geometry.loc.x, geometry.loc.y, geometry.size.w, geometry.size.h);
 
     // Send the base xdg_surface configure event to mark
     // the configure as finished

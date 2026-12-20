@@ -128,18 +128,21 @@
 use std::collections::HashMap;
 
 use tracing::{debug, warn};
-use wayland_protocols::xwayland::shell::v1::server::xwayland_shell_v1::{self, XwaylandShellV1};
-use wayland_protocols::xwayland::shell::v1::server::xwayland_surface_v1::{
-    self, XwaylandSurfaceV1,
+use wayland_protocols::xwayland::shell::v1::server::{
+    xwayland_shell_v1::{self, XwaylandShellV1},
+    xwayland_surface_v1::{self, XwaylandSurfaceV1},
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::{self, WlSurface};
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::GlobalId,
+    protocol::wl_surface::{self, WlSurface},
+};
 
-use crate::input::SeatHandler;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
-use crate::xwayland::xwm::XwmId;
-use crate::xwayland::{X11Surface, XWaylandClientData, XwmHandler};
+use crate::{
+    input::SeatHandler,
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor},
+    xwayland::{X11Surface, XWaylandClientData, XwmHandler, xwm::XwmId},
+};
 
 /// The role for an xwayland-associated surface.
 pub const XWAYLAND_SHELL_ROLE: &str = "xwayland_shell";
@@ -194,12 +197,7 @@ pub trait XWaylandShellHandler {
 
     /// An X11 window has been associated with a wayland surface. This doesn't
     /// take effect until the wl_surface is committed.
-    fn surface_associated(
-        &mut self,
-        xwm: XwmId,
-        wl_surface: wl_surface::WlSurface,
-        surface: X11Surface,
-    ) {
+    fn surface_associated(&mut self, xwm: XwmId, wl_surface: wl_surface::WlSurface, surface: X11Surface) {
         let _ = (xwm, wl_surface, surface);
     }
 }
@@ -261,21 +259,13 @@ where
         match request {
             xwayland_shell_v1::Request::GetXwaylandSurface { id, surface } => {
                 if compositor::give_role(&surface, XWAYLAND_SHELL_ROLE).is_err() {
-                    resource.post_error(
-                        xwayland_shell_v1::Error::Role,
-                        "Surface already has a role.",
-                    );
+                    resource.post_error(xwayland_shell_v1::Error::Role, "Surface already has a role.");
                     return;
                 }
 
                 compositor::add_pre_commit_hook::<D, _>(&surface, serial_commit_hook);
 
-                data_init.init(
-                    id,
-                    XWaylandSurfaceUserData {
-                        wl_surface: surface,
-                    },
-                );
+                data_init.init(id, XWaylandSurfaceUserData { wl_surface: surface });
                 // We call the handler callback once the serial is set.
             }
             xwayland_shell_v1::Request::Destroy => {
@@ -302,13 +292,9 @@ where
         _data_init: &mut DataInit<'_, D>,
     ) {
         match request {
-            // In order to match a WlSurface to an X11 window, we need to match a Serial sent both
-            // to the X11 window and the WlSurface. This can happen in any order so we
-            // need to store the Serial until we have both.
-            xwayland_surface_v1::Request::SetSerial {
-                serial_lo,
-                serial_hi,
-            } => {
+            // In order to match a WlSurface to an X11 window, we need to match a Serial sent both to the X11 window and the WlSurface.
+            // This can happen in any order so we need to store the Serial until we have both.
+            xwayland_surface_v1::Request::SetSerial { serial_lo, serial_hi } => {
                 let serial = u64::from(serial_lo) | (u64::from(serial_hi) << 32);
 
                 // Set the serial on the pending state of surface
@@ -366,12 +352,7 @@ fn serial_commit_hook<D: XWaylandShellHandler + XwmHandler + SeatHandler + 'stat
 
                         xsurface.set_wl_surface(state, Some(surface.clone()));
 
-                        XWaylandShellHandler::surface_associated(
-                            state,
-                            *xwm_id,
-                            surface.clone(),
-                            xsurface,
-                        );
+                        XWaylandShellHandler::surface_associated(state, *xwm_id, surface.clone(), xsurface);
                     } else {
                         warn!(
                             window,

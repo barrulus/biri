@@ -1,10 +1,11 @@
 use std::marker::PhantomData;
 
+use crate::{
+    backend::renderer::{ImportDma, ImportMem, Renderer, Texture, gles::GlesRenderer},
+    utils::{Buffer, Physical, Point, Rectangle, Scale, user_data::UserDataMap},
+};
+
 use super::{CommitCounter, Element, Id, RenderElement, Wrap};
-use crate::backend::renderer::gles::GlesRenderer;
-use crate::backend::renderer::{ImportDma, ImportMem, Renderer, Texture};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Physical, Point, Rectangle, Scale};
 
 render_elements! {
     ImportMemTest<R> where R: ImportMem;

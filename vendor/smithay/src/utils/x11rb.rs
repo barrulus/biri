@@ -3,18 +3,25 @@
 //! The primary use for this module is XWayland integration but is also widely useful for an X11
 //! backend in a compositor.
 
-use std::sync::Arc;
-use std::thread::{JoinHandle, spawn};
-
-use calloop::channel::{Channel, ChannelError, Event as ChannelEvent, Sender, channel};
-use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
-use tracing::{error, warn};
-use x11rb::connection::Connection as _;
-use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{
-    Atom, CLIENT_MESSAGE_EVENT, ClientMessageEvent, ConnectionExt as _, EventMask, Window,
+use std::{
+    sync::Arc,
+    thread::{JoinHandle, spawn},
 };
-use x11rb::rust_connection::RustConnection;
+
+use tracing::{error, warn};
+use x11rb::{
+    connection::Connection as _,
+    protocol::{
+        Event,
+        xproto::{Atom, CLIENT_MESSAGE_EVENT, ClientMessageEvent, ConnectionExt as _, EventMask, Window},
+    },
+    rust_connection::RustConnection,
+};
+
+use calloop::{
+    EventSource, Poll, PostAction, Readiness, Token, TokenFactory,
+    channel::{Channel, ChannelError, Event as ChannelEvent, Sender, channel},
+};
 
 /// Integration of an x11rb X11 connection with calloop.
 ///

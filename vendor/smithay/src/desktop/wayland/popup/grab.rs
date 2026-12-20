@@ -1,25 +1,32 @@
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
+
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
+
+use crate::{
+    backend::input::{ButtonState, InputTime, KeyState, Keycode},
+    input::{
+        SeatHandler,
+        keyboard::{
+            GrabStartData as KeyboardGrabStartData, KeyboardGrab, KeyboardHandle, KeyboardInnerHandle,
+            ModifiersState,
+        },
+        pointer::{
+            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+            GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
+            PointerInnerHandle, RelativeMotionEvent,
+        },
+    },
+    utils::{DeadResource, IsAlive, Logical, Point, SERIAL_COUNTER, Serial},
+    wayland::seat::WaylandFocus,
+};
 
 use thiserror::Error;
-use wayland_server::Resource;
-use wayland_server::protocol::wl_surface::WlSurface;
 
 use super::{PopupKind, PopupManager};
-use crate::backend::input::{ButtonState, InputTime, KeyState, Keycode};
-use crate::input::SeatHandler;
-use crate::input::keyboard::{
-    GrabStartData as KeyboardGrabStartData, KeyboardGrab, KeyboardHandle, KeyboardInnerHandle,
-    ModifiersState,
-};
-use crate::input::pointer::{
-    AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
-    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-    GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
-    PointerInnerHandle, RelativeMotionEvent,
-};
-use crate::utils::{DeadResource, IsAlive, Logical, Point, SERIAL_COUNTER, Serial};
-use crate::wayland::seat::WaylandFocus;
 
 /// Defines the possible errors that
 /// can be returned from [`PopupManager::grab_popup`]
@@ -74,9 +81,7 @@ impl PopupGrabInternal {
     }
 
     fn is_dismissed(&self, surface: &WlSurface) -> bool {
-        self.dismissed_grabs
-            .iter()
-            .any(|p| p.wl_surface() == surface)
+        self.dismissed_grabs.iter().any(|p| p.wl_surface() == surface)
     }
 
     fn append_grab(&mut self, popup: &PopupKind) {
@@ -124,11 +129,7 @@ impl PopupGrabInner {
         guard.cleanup();
     }
 
-    pub(super) fn grab(
-        &self,
-        popup: &PopupKind,
-        serial: Serial,
-    ) -> Result<Option<Serial>, PopupGrabError> {
+    pub(super) fn grab(&self, popup: &PopupKind, serial: Serial) -> Result<Option<Serial>, PopupGrabError> {
         let parent = popup.parent().ok_or(DeadResource)?;
 
         self.cleanup();
@@ -137,14 +138,12 @@ impl PopupGrabInner {
 
         if let Some(grab) = guard.current_grab() {
             if grab != &parent {
-                // If the parent is a grabbing popup which has already been dismissed, this popup
-                // will be immediately dismissed.
+                // If the parent is a grabbing popup which has already been dismissed, this popup will be immediately dismissed.
                 if guard.is_dismissed(&parent) {
                     return Err(PopupGrabError::ParentDismissed);
                 }
 
-                // If the parent is a popup that did not take an explicit grab, an error will be
-                // raised.
+                // If the parent is a popup that did not take an explicit grab, an error will be raised.
                 return Err(PopupGrabError::NotTheTopmostPopup);
             }
         }
@@ -439,12 +438,7 @@ where
     <D as SeatHandler>::KeyboardFocus: WaylandFocus + From<PopupKind>,
     <D as SeatHandler>::PointerFocus: From<<D as SeatHandler>::KeyboardFocus> + WaylandFocus,
 {
-    fn update_grab(
-        &mut self,
-        data: &mut D,
-        handle: &mut KeyboardInnerHandle<'_, D>,
-        serial: Serial,
-    ) {
+    fn update_grab(&mut self, data: &mut D, handle: &mut KeyboardInnerHandle<'_, D>, serial: Serial) {
         // Check if the grab changed and update the focus
         // If the grab has ended this will return the root
         // surface to restore the client expected focus.
@@ -615,12 +609,7 @@ where
         handle.relative_motion(data, focus, event);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut PointerInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent) {
         let serial = event.serial;
         let time = event.time;
         let state = event.state;

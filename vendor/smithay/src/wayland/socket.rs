@@ -1,12 +1,10 @@
 //! Wayland listening socket.
 //!
-//! This module provides an [`EventSource`] that invokes a callback when a new client has connected
-//! to the socket. This is one of the ways a Wayland compositor allows clients to discover the
-//! compositor.
+//! This module provides an [`EventSource`] that invokes a callback when a new client has connected to the
+//! socket. This is one of the ways a Wayland compositor allows clients to discover the compositor.
 //!
-//! The callback provides a [`UnixStream`] that represents the client connection. You need to create
-//! the client using this stream by calling
-//! [`DisplayHandle::insert_client`](wayland_server::DisplayHandle::insert_client).
+//! The callback provides a [`UnixStream`] that represents the client connection. You need to create the
+//! client using this stream by calling [`DisplayHandle::insert_client`](wayland_server::DisplayHandle::insert_client).
 //!
 //! # Example usage
 //!
@@ -46,12 +44,11 @@
 //! # }
 //! ```
 
-use std::ffi::OsStr;
-use std::io;
-use std::os::unix::net::UnixStream;
+use std::{ffi::OsStr, io, os::unix::net::UnixStream};
 
-use calloop::generic::Generic;
-use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+use calloop::{
+    EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory, generic::Generic,
+};
 use tracing::{debug, info};
 use wayland_server::{BindError, ListeningSocket};
 
@@ -64,14 +61,12 @@ pub struct ListeningSocketSource {
 }
 
 impl ListeningSocketSource {
-    /// Creates a new listening socket, automatically choosing the next available `wayland` socket
-    /// name.
+    /// Creates a new listening socket, automatically choosing the next available `wayland` socket name.
     pub fn new_auto() -> Result<ListeningSocketSource, BindError> {
         // Try socket numbers 1-32. Remember the upper bound of Range is exclusive.
         //
-        // We don't try wayland-0 due since clients may connect to the wrong compositor. Clients
-        // these days should be connecting based off the WAYLAND_DISPLAY or WAYLAND_SOCKET
-        // environment variables.
+        // We don't try wayland-0 due since clients may connect to the wrong compositor. Clients these days
+        // should be connecting based off the WAYLAND_DISPLAY or WAYLAND_SOCKET environment variables.
         let socket = ListeningSocket::bind_auto("wayland", 1..33)?;
 
         info!(name = ?socket.socket_name(), "Created new socket");
@@ -126,19 +121,11 @@ impl EventSource for ListeningSocketSource {
         })
     }
 
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn register(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.socket.register(poll, token_factory)
     }
 
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn reregister(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.socket.reregister(poll, token_factory)
     }
 

@@ -1,11 +1,8 @@
 #![allow(clippy::disallowed_macros)]
 #[cfg(any(feature = "backend_egl", feature = "renderer_gl"))]
 fn gl_generate() {
-    use std::env;
-    use std::fs::File;
-    use std::path::PathBuf;
-
     use gl_generator::{Api, Fallbacks, Profile, Registry};
+    use std::{env, fs::File, path::PathBuf};
 
     let dest = PathBuf::from(&env::var("OUT_DIR").unwrap());
 
@@ -83,9 +80,7 @@ fn test_gbm_bo_fd_for_plane() {
     let gbm = match pkg_config::probe_library("gbm") {
         Ok(lib) => lib,
         Err(_) => {
-            println!(
-                "cargo:warning=failed to find gbm, assuming gbm_bo_get_fd_for_plane is unavailable"
-            );
+            println!("cargo:warning=failed to find gbm, assuming gbm_bo_get_fd_for_plane is unavailable");
             return;
         }
     };

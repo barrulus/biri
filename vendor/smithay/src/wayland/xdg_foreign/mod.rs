@@ -29,21 +29,23 @@
 //! };
 //! ```
 
-use std::collections::{HashMap, HashSet};
-use std::ops::Deref;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Deref,
+    sync::{Arc, Mutex},
+};
 
 use rand::distr::{Alphanumeric, SampleString};
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_exporter_v2::ZxdgExporterV2;
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_imported_v2::ZxdgImportedV2;
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_importer_v2::ZxdgImporterV2;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, GlobalDispatch};
+use wayland_protocols::xdg::foreign::zv2::server::{
+    zxdg_exporter_v2::ZxdgExporterV2, zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
+};
+use wayland_server::{DisplayHandle, GlobalDispatch, backend::GlobalId, protocol::wl_surface::WlSurface};
 
-use crate::wayland::shell::xdg::{ToplevelSurface, XdgShellHandler};
-use crate::wayland::xdg_foreign::handlers::invalidate_relationship_for;
-use crate::wayland::{GlobalData, compositor};
+use crate::wayland::{
+    GlobalData, compositor,
+    shell::xdg::{ToplevelSurface, XdgShellHandler},
+    xdg_foreign::handlers::invalidate_relationship_for,
+};
 
 mod handlers;
 
@@ -54,8 +56,8 @@ pub trait XdgForeignHandler: 'static {
 }
 
 /// The handle contains the unique handle of exported surface.
-/// It may be shared with any client, which then can use it to import the surface by calling
-/// xdg_importer.import_toplevel. A handle may be used to import the surface multiple times.
+/// It may be shared with any client, which then can use it to import the surface by calling xdg_importer.import_toplevel.
+/// A handle may be used to import the surface multiple times.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct XdgForeignHandle(String);
 

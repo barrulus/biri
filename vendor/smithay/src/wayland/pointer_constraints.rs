@@ -2,33 +2,35 @@
 //!
 //! This provides a way for the client to request that the pointer is confined to a region or
 //! locked in place.
-use std::collections::{HashMap, hash_map};
-use std::ops;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, Weak};
+use std::{
+    collections::{HashMap, hash_map},
+    ops,
+    sync::{
+        Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use wayland_protocols::wp::pointer_constraints::zv1::server::zwp_confined_pointer_v1::{
-    self, ZwpConfinedPointerV1,
+use wayland_protocols::wp::pointer_constraints::zv1::server::{
+    zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
+    zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+    zwp_pointer_constraints_v1::{self, Lifetime, ZwpPointerConstraintsV1},
 };
-use wayland_protocols::wp::pointer_constraints::zv1::server::zwp_locked_pointer_v1::{
-    self, ZwpLockedPointerV1,
-};
-use wayland_protocols::wp::pointer_constraints::zv1::server::zwp_pointer_constraints_v1::{
-    self, Lifetime, ZwpPointerConstraintsV1,
-};
-use wayland_server::backend::{GlobalId, ObjectId};
-use wayland_server::protocol::wl_region::WlRegion;
-use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
+    backend::{GlobalId, ObjectId},
+    protocol::{wl_region::WlRegion, wl_surface::WlSurface},
 };
 
 use super::compositor::{self, RegionAttributes};
-use crate::input::SeatHandler;
-use crate::input::pointer::{PointerHandle, PointerRc};
-use crate::utils::{Logical, Point};
-use crate::wayland::seat::PointerUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::{
+    input::{
+        SeatHandler,
+        pointer::{PointerHandle, PointerRc},
+    },
+    utils::{Logical, Point},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, seat::PointerUserData},
+};
 
 const VERSION: u32 = 1;
 
@@ -253,8 +255,7 @@ impl PointerConstraint {
         }
     }
 
-    /// Commits the pending state of the constraint, and returns the cursor position hint if it has
-    /// changed.
+    /// Commits the pending state of the constraint, and returns the cursor position hint if it has changed.
     fn commit(&mut self) -> Option<Point<f64, Logical>> {
         match self {
             Self::Confined(confined) => {
@@ -345,9 +346,7 @@ fn commit_hook<D: SeatHandler + PointerConstraintsHandler + 'static>(
         let data = data.unwrap();
         data.constraints
             .iter_mut()
-            .filter_map(|(pointer, constraint)| {
-                constraint.commit().map(|hint| (pointer.clone(), hint))
-            })
+            .filter_map(|(pointer, constraint)| constraint.commit().map(|hint| (pointer.clone(), hint)))
             .collect::<Vec<_>>()
     });
 
@@ -386,13 +385,9 @@ fn with_matching_constraint<
     constraint_id: &ObjectId,
     f: F,
 ) -> Option<T> {
-    with_constraint_data::<D, _, _>(surface, |data| {
-        match data?.constraints.entry(pointer.clone()) {
-            hash_map::Entry::Occupied(entry) if entry.get().id() == *constraint_id => {
-                Some(f(entry))
-            }
-            _ => None,
-        }
+    with_constraint_data::<D, _, _>(surface, |data| match data?.constraints.entry(pointer.clone()) {
+        hash_map::Entry::Occupied(entry) if entry.get().id() == *constraint_id => Some(f(entry)),
+        _ => None,
     })
 }
 
@@ -440,10 +435,7 @@ fn add_constraint<D: SeatHandler + PointerConstraintsHandler + 'static>(
                 constraints: HashMap::new(),
             })
         });
-        let data = states
-            .data_map
-            .get::<Mutex<PointerConstraintData<D>>>()
-            .unwrap();
+        let data = states.data_map.get::<Mutex<PointerConstraintData<D>>>().unwrap();
         let mut data = data.lock().unwrap();
 
         if !data.constraints.contains_key(pointer) {
@@ -594,12 +586,7 @@ where
 
         match request {
             zwp_confined_pointer_v1::Request::SetRegion { region } => {
-                set_region(
-                    &self.surface,
-                    pointer,
-                    &confined_pointer.id(),
-                    region.as_ref(),
-                );
+                set_region(&self.surface, pointer, &confined_pointer.id(), region.as_ref());
             }
             zwp_confined_pointer_v1::Request::Destroy => {}
             _ => unreachable!(),
@@ -640,10 +627,7 @@ where
         };
 
         match request {
-            zwp_locked_pointer_v1::Request::SetCursorPositionHint {
-                surface_x,
-                surface_y,
-            } => {
+            zwp_locked_pointer_v1::Request::SetCursorPositionHint { surface_x, surface_y } => {
                 set_cursor_position_hint(
                     &self.surface,
                     pointer,
@@ -652,12 +636,7 @@ where
                 );
             }
             zwp_locked_pointer_v1::Request::SetRegion { region } => {
-                set_region(
-                    &self.surface,
-                    pointer,
-                    &locked_pointer.id(),
-                    region.as_ref(),
-                );
+                set_region(&self.surface, pointer, &locked_pointer.id(), region.as_ref());
             }
             zwp_locked_pointer_v1::Request::Destroy => {}
             _ => unreachable!(),
@@ -680,16 +659,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
-    use std::sync::Arc;
-
-    use DisconnectReason::ProtocolError;
-    use compositor::{CompositorClientState, CompositorHandler, CompositorState, SurfaceUserData};
-    use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
-    use zwp_pointer_constraints_v1::Error::AlreadyConstrained;
-
     use super::*;
     use crate::input::SeatState;
+    use DisconnectReason::ProtocolError;
+    use compositor::{CompositorClientState, CompositorHandler, CompositorState, SurfaceUserData};
+    use std::{os::unix::net::UnixStream, sync::Arc};
+    use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+    use zwp_pointer_constraints_v1::Error::AlreadyConstrained;
 
     #[derive(Default)]
     struct TestClientData {
@@ -710,8 +686,7 @@ mod tests {
                 if unlocked {
                     with_pointer_constraint(&surface, &pointer, |_| ());
                 }
-                let matched =
-                    matches!(reason, ProtocolError(e) if e.code == AlreadyConstrained as u32);
+                let matched = matches!(reason, ProtocolError(e) if e.code == AlreadyConstrained as u32);
                 *self.disconnect_check.lock().unwrap() = Some((unlocked, matched));
             }
         }
@@ -757,12 +732,7 @@ mod tests {
             assert!(with_pointer_constraint(surface, pointer, |c| c.is_some()));
             self.new_constraints += 1;
         }
-        fn remove_constraint(
-            &mut self,
-            _: &WlSurface,
-            _: &PointerHandle<Self>,
-            reason: ConstraintRemove,
-        ) {
+        fn remove_constraint(&mut self, _: &WlSurface, _: &PointerHandle<Self>, reason: ConstraintRemove) {
             if let ConstraintRemove::Destroyed(c) = reason {
                 self.destroyed.push(c.id());
             }
@@ -782,9 +752,7 @@ mod tests {
                 seat: SeatState::new(),
                 new_constraints: 0,
                 destroyed: Vec::new(),
-                manager: client
-                    .create_resource::<_, _, Self>(&dh, 1, GlobalData)
-                    .unwrap(),
+                manager: client.create_resource::<_, _, Self>(&dh, 1, GlobalData).unwrap(),
                 surface: SurfaceUserData::test_surface::<Self>(&client, &dh),
                 pointer: PointerHandle::new(),
             };
@@ -815,8 +783,7 @@ mod tests {
 
     #[test]
     fn defunct_oneshot_leaves_replacement_untouched() {
-        for (old_locked, new_locked) in [(true, true), (false, false), (false, true), (true, false)]
-        {
+        for (old_locked, new_locked) in [(true, true), (false, false), (false, true), (true, false)] {
             TestState::with_client(|state, client, dh, _| {
                 let backend = dh.backend_handle();
                 let (surface, pointer) = (&state.surface.clone(), &state.pointer.clone());
@@ -858,8 +825,7 @@ mod tests {
             let id = state.add(client, dh, true);
             assert_eq!(state.new_constraints, 1);
             let data = client.get_data::<TestClientData>().unwrap();
-            *data.on_disconnect.lock().unwrap() =
-                Some((state.surface.clone(), state.pointer.clone()));
+            *data.on_disconnect.lock().unwrap() = Some((state.surface.clone(), state.pointer.clone()));
             state.add(client, dh, false);
             assert_eq!(state.new_constraints, 1);
             dh.flush_clients().unwrap();

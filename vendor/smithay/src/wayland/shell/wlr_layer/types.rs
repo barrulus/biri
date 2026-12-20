@@ -52,8 +52,8 @@ impl Default for Layer {
 /// Types of keyboard interaction possible for a layer shell surface
 ///
 /// The rationale for this is twofold:
-/// - some applications are not interested in keyboard events and not allowing them to be focused
-///   can improve the desktop experience
+/// - some applications are not interested in keyboard events
+///   and not allowing them to be focused can improve the desktop experience
 /// - some applications will want to take exclusive keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardInteractivity {
@@ -70,12 +70,10 @@ pub enum KeyboardInteractivity {
     /// For the top and overlay layers, the seat will always give exclusive keyboard focus
     /// to the top-most layer which has keyboard interactivity set to exclusive.
     /// If this layer contains multiple surfaces with keyboard interactivity set to exclusive,
-    /// the compositor determines the one receiving keyboard events in an implementation- defined
-    /// manner. In this case, no guarantee is made when this surface will receive keyboard focus
-    /// (if ever).
+    /// the compositor determines the one receiving keyboard events in an implementation- defined manner.
+    /// In this case, no guarantee is made when this surface will receive keyboard focus (if ever).
     ///
-    /// For the bottom and background layers, the compositor is allowed to use normal focus
-    /// semantics.
+    /// For the bottom and background layers, the compositor is allowed to use normal focus semantics.
     ///
     /// This setting is mainly intended for applications that need to
     /// ensure they receive all keyboard events, such as a lock screen or a password prompt.
@@ -90,9 +88,8 @@ pub enum KeyboardInteractivity {
     /// Nevertheless, it is possible for a compositor to require a special interaction
     /// to focus or unfocus layer shell surfaces
     ///
-    /// This setting is mainly intended for desktop shell components that allow keyboard
-    /// interaction. Using this option can allow implementing a desktop shell that can be fully
-    /// usable without the mouse.
+    /// This setting is mainly intended for desktop shell components that allow keyboard interaction.
+    /// Using this option can allow implementing a desktop shell that can be fully usable without the mouse.
     OnDemand,
 }
 
@@ -107,9 +104,7 @@ impl TryFrom<WEnum<zwlr_layer_surface_v1::KeyboardInteractivity>> for KeyboardIn
     type Error = (zwlr_layer_surface_v1::Error, String);
 
     #[inline]
-    fn try_from(
-        ki: WEnum<zwlr_layer_surface_v1::KeyboardInteractivity>,
-    ) -> Result<Self, Self::Error> {
+    fn try_from(ki: WEnum<zwlr_layer_surface_v1::KeyboardInteractivity>) -> Result<Self, Self::Error> {
         use zwlr_layer_surface_v1::KeyboardInteractivity;
 
         match ki {
@@ -186,8 +181,7 @@ impl TryFrom<WEnum<zwlr_layer_surface_v1::Anchor>> for Anchor {
 pub enum ExclusiveZone {
     /// Requests that the compositor avoids occluding an area with other surfaces.
     ///
-    /// A exclusive zone value is the distance from the edge in surface-local coordinates to
-    /// consider exclusive.
+    /// A exclusive zone value is the distance from the edge in surface-local coordinates to consider exclusive.
     ///
     /// A exclusive value is only meaningful if the surface is
     /// anchored to one edge or an edge and both perpendicular edges.
@@ -200,8 +194,7 @@ pub enum ExclusiveZone {
     /// The exclusive value should be treated the same as [`ExclusiveZone::Neutral`].
     Exclusive(u32),
     /// If set to Neutral,
-    /// the surface indicates that it would like to be moved to avoid occluding surfaces with a
-    /// exclusive zone.
+    /// the surface indicates that it would like to be moved to avoid occluding surfaces with a exclusive zone.
     Neutral,
     /// If set to DontCare,
     /// the surface indicates that it would not like to be moved to accommodate for other surfaces,

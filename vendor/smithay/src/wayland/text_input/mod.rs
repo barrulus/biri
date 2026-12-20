@@ -46,20 +46,23 @@
 //! #     fn commit(&mut self, surface: &WlSurface) {}
 //! # }
 //! ```
+//!
 
-pub use text_input_handle::{TextInputHandle, TextInputUserData};
-use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3::{
-    self, ZwpTextInputManagerV3,
+use wayland_protocols::wp::text_input::zv3::server::{
+    zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
+    zwp_text_input_v3::{ContentHint, ContentPurpose, ZwpTextInputV3},
 };
-use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
-    ContentHint, ContentPurpose, ZwpTextInputV3,
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::GlobalId};
+
+use crate::{
+    input::{Seat, SeatHandler},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New};
+
+pub use text_input_handle::TextInputHandle;
+pub use text_input_handle::TextInputUserData;
 
 use super::input_method::InputMethodHandle;
-use crate::input::{Seat, SeatHandler};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 const MANAGER_VERSION: u32 = 1;
 
@@ -103,8 +106,7 @@ impl TextInputManagerState {
         D: Dispatch<ZwpTextInputV3, TextInputUserData>,
         D: 'static,
     {
-        let global =
-            display.create_global::<D, ZwpTextInputManagerV3, _>(MANAGER_VERSION, GlobalData);
+        let global = display.create_global::<D, ZwpTextInputManagerV3, _>(MANAGER_VERSION, GlobalData);
 
         Self { global }
     }

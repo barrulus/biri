@@ -1,10 +1,11 @@
-use std::ffi::{CStr, CString};
-use std::fmt;
+use std::{
+    ffi::{CStr, CString},
+    fmt,
+};
 
 use ash::{ext, vk};
 
-use super::version::Version;
-use super::{LIBRARY, LoadError};
+use super::{LIBRARY, LoadError, version::Version};
 
 pub struct InstanceInner {
     pub instance: ash::Instance,
@@ -48,12 +49,10 @@ impl Drop for InstanceInner {
             None
         };
 
-        // Users of `Instance` are responsible for compliance with
-        // `VUID-vkDestroyInstance-instance-00629`.
+        // Users of `Instance` are responsible for compliance with `VUID-vkDestroyInstance-instance-00629`.
 
-        // SAFETY (Host Synchronization): InstanceInner is always stored in an Arc, therefore
-        // destruction is synchronized (since the inner value of an Arc is always dropped on
-        // a single thread).
+        // SAFETY (Host Synchronization): InstanceInner is always stored in an Arc, therefore destruction is
+        // synchronized (since the inner value of an Arc is always dropped on a single thread).
         unsafe { self.instance.destroy_instance(None) };
 
         // Now that the instance has been destroyed, we can destroy the span.

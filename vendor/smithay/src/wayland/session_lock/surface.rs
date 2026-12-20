@@ -3,22 +3,20 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use _session_lock::ext_session_lock_surface_v1::{Error, ExtSessionLockSurfaceV1, Request};
-use tracing::trace_span;
-use wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
-use wayland_protocols::ext::session_lock::v1::server::{
-    self as _session_lock, ext_session_lock_surface_v1,
-};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, DisplayHandle, Resource, Weak};
-
 use crate::backend::renderer::buffer_dimensions;
 use crate::output::WeakOutput;
 use crate::utils::{IsAlive, Logical, SERIAL_COUNTER, Serial, Size};
-use crate::wayland::Dispatch2;
 use crate::wayland::compositor::{self, BufferAssignment, Cacheable, SurfaceAttributes};
-use crate::wayland::session_lock::SessionLockHandler;
 use crate::wayland::viewporter::{ViewportCachedState, ViewporterSurfaceState};
+use _session_lock::ext_session_lock_surface_v1::{Error, ExtSessionLockSurfaceV1, Request};
+use tracing::trace_span;
+use wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
+use wayland_protocols::ext::session_lock::v1::server::{self as _session_lock, ext_session_lock_surface_v1};
+use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::{Client, DataInit, DisplayHandle, Resource, Weak};
+
+use crate::wayland::Dispatch2;
+use crate::wayland::session_lock::SessionLockHandler;
 
 /// User data for ext-session-lock surfaces.
 #[derive(Debug)]
@@ -216,10 +214,7 @@ impl LockSurface {
     }
 
     /// Get the current pending configure state.
-    pub fn get_pending_state(
-        &self,
-        attributes: &mut LockSurfaceAttributes,
-    ) -> Option<LockSurfaceState> {
+    pub fn get_pending_state(&self, attributes: &mut LockSurfaceAttributes) -> Option<LockSurfaceState> {
         let server_pending = attributes.server_pending.take()?;
 
         // Check if last state matches pending state.
@@ -275,12 +270,8 @@ impl LockSurface {
 
             // Ensure pending state is initialized.
             if attributes.server_pending.is_none() {
-                attributes.server_pending = Some(
-                    attributes
-                        .current_server_state()
-                        .cloned()
-                        .unwrap_or_default(),
-                );
+                attributes.server_pending =
+                    Some(attributes.current_server_state().cloned().unwrap_or_default());
             }
 
             let server_pending = attributes.server_pending.as_mut().unwrap();
@@ -313,21 +304,11 @@ impl LockSurface {
     ///
     /// This should be called when the underlying WlSurface
     /// handles a wl_surface.commit request.
-    pub(crate) fn pre_commit_hook<D: 'static>(
-        _state: &mut D,
-        _dh: &DisplayHandle,
-        surface: &WlSurface,
-    ) {
-        let _span =
-            trace_span!("session-lock-surface pre-commit", surface = %surface.id()).entered();
+    pub(crate) fn pre_commit_hook<D: 'static>(_state: &mut D, _dh: &DisplayHandle, surface: &WlSurface) {
+        let _span = trace_span!("session-lock-surface pre-commit", surface = %surface.id()).entered();
 
         compositor::with_states(surface, |states| {
-            let role = states
-                .data_map
-                .get::<LockSurfaceData>()
-                .unwrap()
-                .lock()
-                .unwrap();
+            let role = states.data_map.get::<LockSurfaceData>().unwrap().lock().unwrap();
 
             if !role.surface.is_alive() {
                 return;

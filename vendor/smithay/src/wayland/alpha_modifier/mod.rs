@@ -49,16 +49,21 @@
 //! };
 //! ```
 
-use std::sync::Mutex;
-use std::sync::atomic::{self, AtomicBool};
+use std::sync::{
+    Mutex,
+    atomic::{self, AtomicBool},
+};
 
-use wayland_protocols::wp::alpha_modifier::v1::server::wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1;
-use wayland_protocols::wp::alpha_modifier::v1::server::wp_alpha_modifier_v1::WpAlphaModifierV1;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_protocols::wp::alpha_modifier::v1::server::{
+    wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, wp_alpha_modifier_v1::WpAlphaModifierV1,
+};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
+};
 
 use super::compositor::Cacheable;
+
 use crate::wayland::GlobalData;
 
 mod dispatch;

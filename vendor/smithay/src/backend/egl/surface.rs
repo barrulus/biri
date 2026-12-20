@@ -1,15 +1,20 @@
 //! EGL surface related structs
 
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicPtr, Ordering},
+};
+
+use crate::backend::egl::{
+    EGLError, SwapBuffersError,
+    display::{DamageSupport, EGLDisplay, EGLDisplayHandle, PixelFormat},
+    ffi,
+    native::EGLNativeSurface,
+};
+use crate::utils::{Physical, Rectangle, Size};
 
 use tracing::{debug, info_span, instrument};
-
-use crate::backend::egl::display::{DamageSupport, EGLDisplay, EGLDisplayHandle, PixelFormat};
-use crate::backend::egl::native::EGLNativeSurface;
-use crate::backend::egl::{EGLError, SwapBuffersError, ffi};
-use crate::utils::{Physical, Rectangle, Size};
 
 /// EGL surface of a given EGL context for rendering
 pub struct EGLSurface {
@@ -181,8 +186,7 @@ impl EGLSurface {
                     unsafe {
                         self.native
                             .create(&self.display, self.config_id)
-                            .map_err(SwapBuffersError::EGLCreateSurface)?
-                            as *mut _
+                            .map_err(SwapBuffersError::EGLCreateSurface)? as *mut _
                     },
                     Ordering::SeqCst,
                     Ordering::SeqCst,

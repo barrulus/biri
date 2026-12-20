@@ -7,7 +7,6 @@ use wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_device_v1
 use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::{Client, DisplayHandle, Resource};
 
-use super::DataControlHandler;
 use crate::input::Seat;
 use crate::wayland::Dispatch2;
 use crate::wayland::selection::device::SelectionDevice;
@@ -15,6 +14,8 @@ use crate::wayland::selection::offer::OfferReplySource;
 use crate::wayland::selection::seat_data::SeatData;
 use crate::wayland::selection::source::SelectionSourceProvider;
 use crate::wayland::selection::{SelectionSource, SelectionTarget};
+
+use super::DataControlHandler;
 
 #[allow(missing_debug_implementations)]
 #[doc(hidden)]
@@ -137,10 +138,7 @@ where
         resource: &ZwlrDataControlDeviceV1,
     ) {
         if let Some(seat) = Seat::<D>::from_resource(&self.wl_seat) {
-            if let Some(seat_data) = seat
-                .user_data()
-                .get::<RefCell<SeatData<D::SelectionUserData>>>()
-            {
+            if let Some(seat_data) = seat.user_data().get::<RefCell<SeatData<D::SelectionUserData>>>() {
                 seat_data.borrow_mut().retain_devices(|ndd| match ndd {
                     SelectionDevice::WlrDataControl(ndd) => ndd != resource,
                     _ => true,

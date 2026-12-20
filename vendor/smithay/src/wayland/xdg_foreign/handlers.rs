@@ -1,18 +1,22 @@
 use std::collections::HashSet;
 
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_exported_v2::{self, ZxdgExportedV2};
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_exporter_v2::{self, ZxdgExporterV2};
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_imported_v2::{self, ZxdgImportedV2};
-use wayland_protocols::xdg::foreign::zv2::server::zxdg_importer_v2::{self, ZxdgImporterV2};
-use wayland_server::backend::ClientId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
-
-use super::{
-    ExportedState, XdgExportedUserData, XdgForeignHandle, XdgForeignHandler, XdgImportedUserData,
+use wayland_protocols::xdg::foreign::zv2::server::{
+    zxdg_exported_v2::{self, ZxdgExportedV2},
+    zxdg_exporter_v2::{self, ZxdgExporterV2},
+    zxdg_imported_v2::{self, ZxdgImportedV2},
+    zxdg_importer_v2::{self, ZxdgImporterV2},
 };
-use crate::wayland::shell::is_valid_parent;
-use crate::wayland::shell::xdg::{XDG_TOPLEVEL_ROLE, XdgShellHandler, XdgToplevelSurfaceData};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource, backend::ClientId};
+
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2, compositor,
+    shell::{
+        is_valid_parent,
+        xdg::{XDG_TOPLEVEL_ROLE, XdgShellHandler, XdgToplevelSurfaceData},
+    },
+};
+
+use super::{ExportedState, XdgExportedUserData, XdgForeignHandle, XdgForeignHandler, XdgImportedUserData};
 
 //
 // Export
@@ -99,8 +103,7 @@ where
 
     fn destroyed(&self, state: &mut D, _client: ClientId, _resource: &ZxdgExportedV2) {
         // Revoke the previously exported surface.
-        // This invalidates any relationship the importer may have set up using the xdg_imported
-        // created given the handle sent via xdg_exported.handle.
+        // This invalidates any relationship the importer may have set up using the xdg_imported created given the handle sent via xdg_exported.handle.
         invalidate_all_relationships(state, &self.handle);
         state.xdg_foreign_state().exported.remove(&self.handle);
     }

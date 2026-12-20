@@ -2,20 +2,21 @@
 
 mod grab;
 
-use std::any::Any;
-use std::os::fd::OwnedFd;
-use std::sync::Arc;
+use std::{any::Any, os::fd::OwnedFd, sync::Arc};
 
 use smallvec::SmallVec;
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::DisplayHandle;
 
-pub use self::grab::*;
-use crate::backend::input::InputTime;
-use crate::input::{Seat, SeatHandler};
-use crate::utils::{IsAlive, Logical, Point, Serial};
 #[cfg(feature = "xwayland")]
 use crate::wayland::seat::WaylandFocus;
+use crate::{
+    backend::input::InputTime,
+    input::{Seat, SeatHandler},
+    utils::{IsAlive, Logical, Point, Serial},
+};
+
+pub use self::grab::*;
 
 /// Enumeration of valid actions of a Drag'n'Drop operation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -74,8 +75,7 @@ pub trait Source: IsAlive + Send + Sync + 'static {
     }
     /// An action was selected by the target
     fn choose_action(&self, action: DndAction);
-    /// The target requests data to be transferred to the given file descriptor for the given
-    /// mime-type
+    /// The target requests data to be transferred to the given file descriptor for the given mime-type
     fn send(&self, mime_type: &str, fd: OwnedFd);
     /// A drop was performed
     fn drop_performed(&self);
@@ -129,12 +129,7 @@ pub trait DndFocus<D: SeatHandler>: WaylandFocus + IsAlive + PartialEq {
 
     /// An active Drag'n'Drop operation, which has previously
     /// entered the client, left again.
-    fn leave<S: Source>(
-        &self,
-        data: &mut D,
-        offer: Option<&mut Self::OfferData<S>>,
-        seat: &Seat<D>,
-    );
+    fn leave<S: Source>(&self, data: &mut D, offer: Option<&mut Self::OfferData<S>>, seat: &Seat<D>);
 
     /// An active Drag'n'Drop operation, which has previously
     /// entered the client, has been dropped.
@@ -172,12 +167,7 @@ pub trait DndFocus<D: SeatHandler>: IsAlive + PartialEq {
 
     /// An active Drag'n'Drop operation, which has previously
     /// entered the client, left again.
-    fn leave<S: Source>(
-        &self,
-        data: &mut D,
-        offer: Option<&mut Self::OfferData<S>>,
-        seat: &Seat<D>,
-    );
+    fn leave<S: Source>(&self, data: &mut D, offer: Option<&mut Self::OfferData<S>>, seat: &Seat<D>);
 
     /// An active Drag'n'Drop operation, which has previously
     /// entered the client, has been dropped.

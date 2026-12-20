@@ -1,8 +1,7 @@
-use std::sync::Arc;
-
 use ffi::Gles2;
 
 use super::*;
+use std::sync::Arc;
 
 /// A handle to a GLES texture
 ///
@@ -16,8 +15,7 @@ impl GlesTexture {
     ///
     /// It is expected to not be external or y_inverted.
     ///
-    /// Ownership over the texture is taken by the renderer, you should not free the texture
-    /// yourself.
+    /// Ownership over the texture is taken by the renderer, you should not free the texture yourself.
     ///
     /// # Safety
     ///
@@ -44,8 +42,7 @@ impl GlesTexture {
 
     /// OpenGL texture id of this texture
     ///
-    /// This id will become invalid, when the GlesTexture is dropped and does not transfer
-    /// ownership.
+    /// This id will become invalid, when the GlesTexture is dropped and does not transfer ownership.
     pub fn tex_id(&self) -> ffi::types::GLuint {
         self.0.texture
     }
@@ -226,11 +223,9 @@ impl TextureMapping for GlesMapping {
 
 impl Drop for GlesMapping {
     fn drop(&mut self) {
-        let _ = self
-            .destruction_callback_sender
-            .send(CleanupResource::Mapping(
-                self.pbo,
-                self.mapping.load(Ordering::SeqCst),
-            ));
+        let _ = self.destruction_callback_sender.send(CleanupResource::Mapping(
+            self.pbo,
+            self.mapping.load(Ordering::SeqCst),
+        ));
     }
 }

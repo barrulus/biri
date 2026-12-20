@@ -1,7 +1,6 @@
 //! XDG Toplevel Icon
 //!
-//! This protocol allows clients to set icons for their toplevel surfaces either via the XDG icon
-//! stock (using an icon name), or from pixel data.
+//! This protocol allows clients to set icons for their toplevel surfaces either via the XDG icon stock (using an icon name), or from pixel data.
 //!
 //! In order to advertise toplevel icon global call [XdgToplevelIconManager::new].
 //! Currently attached icon is available in double-buffered [ToplevelIconCachedState]
@@ -27,26 +26,34 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
-
-use wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel;
-use wayland_protocols::xdg::toplevel_icon::v1::server::xdg_toplevel_icon_manager_v1::{
-    self, XdgToplevelIconManagerV1,
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, OnceLock},
 };
-use wayland_protocols::xdg::toplevel_icon::v1::server::xdg_toplevel_icon_v1::{
-    self, XdgToplevelIconV1,
-};
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::utils::HookId;
-use crate::wayland::compositor::{self, Cacheable};
-use crate::wayland::shell::xdg::XdgShellSurfaceUserData;
-use crate::wayland::shm::ShmBufferUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use wayland_protocols::xdg::{
+    shell::server::xdg_toplevel::XdgToplevel,
+    toplevel_icon::v1::server::{
+        xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
+        xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
+    },
+};
+
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId},
+    protocol::{wl_buffer::WlBuffer, wl_surface::WlSurface},
+};
+
+use crate::{
+    utils::HookId,
+    wayland::{
+        Dispatch2, GlobalData, GlobalDispatch2,
+        compositor::{self, Cacheable},
+        shell::xdg::XdgShellSurfaceUserData,
+        shm::ShmBufferUserData,
+    },
+};
 
 /// Handler trait for xdg toplevel icon events.
 pub trait XdgToplevelIconHandler: 'static {
@@ -193,9 +200,8 @@ impl XdgToplevelIconUserData {
             let same_height = existing_data.height == shm.data.height;
             let same_scale = *existing_scale == scale;
 
-            // If this icon instance already has a buffer of the same size and scale from a previous
-            // 'add_buffer' request, data from the last request overrides the
-            // preexisting pixel data.
+            // If this icon instance already has a buffer of the same size and scale from a previous 'add_buffer' request,
+            // data from the last request overrides the preexisting pixel data.
             if same_width && same_height && same_scale {
                 // The existing buffer will not be used, so let's assume we don't care about it's
                 // destruction
@@ -229,14 +235,11 @@ impl XdgToplevelIconManager {
     /// Creates a new delegate type for handling xdg toplevel icon events.
     pub fn new<D>(display: &DisplayHandle) -> Self
     where
-        D: XdgToplevelIconHandler
-            + GlobalDispatch<XdgToplevelIconManagerV1, XdgToplevelIconManagerUserData>,
+        D: XdgToplevelIconHandler + GlobalDispatch<XdgToplevelIconManagerV1, XdgToplevelIconManagerUserData>,
     {
         let data = Arc::new(Mutex::new(ManagerGlobalData::default()));
-        let global = display.create_global::<D, XdgToplevelIconManagerV1, _>(
-            1,
-            XdgToplevelIconManagerUserData(data.clone()),
-        );
+        let global = display
+            .create_global::<D, XdgToplevelIconManagerV1, _>(1, XdgToplevelIconManagerUserData(data.clone()));
         XdgToplevelIconManager { global, data }
     }
 

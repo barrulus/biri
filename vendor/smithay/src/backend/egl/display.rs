@@ -1,41 +1,51 @@
 //! Type safe native types for safe egl initialisation
 
-use std::collections::HashSet;
-use std::ffi::{CStr, c_int};
-use std::hash::{Hash, Hasher};
-use std::mem::MaybeUninit;
-use std::ops::Deref;
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::{
+    collections::HashSet,
+    ffi::{CStr, c_int},
+    hash::{Hash, Hasher},
+    mem::MaybeUninit,
+    ops::Deref,
+    os::unix::io::{AsRawFd, FromRawFd, OwnedFd},
+    sync::{Arc, LazyLock, Mutex, Weak},
+};
 
 use indexmap::IndexSet;
 use libc::c_void;
-use tracing::{debug, error, info, info_span, instrument, trace, warn};
 #[cfg(all(feature = "use_system_lib", feature = "wayland_frontend"))]
 use wayland_server::{DisplayHandle, Resource, protocol::wl_buffer::WlBuffer};
 #[cfg(all(feature = "use_system_lib", feature = "wayland_frontend"))]
 use wayland_sys::server::wl_display;
 
-use crate::backend::allocator::dmabuf::Dmabuf;
 use crate::backend::allocator::format::FormatSet;
-use crate::backend::allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier};
 #[cfg(feature = "backend_drm")]
 use crate::backend::egl::EGLDevice;
-use crate::backend::egl::context::{GlAttributes, PixelFormatRequirements};
-use crate::backend::egl::ffi::egl::types::EGLImage;
-use crate::backend::egl::native::EGLNativeDisplay;
 #[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
 use crate::backend::egl::{BufferAccessError, EGLBuffer, Format};
-use crate::backend::egl::{EGLError, Error, ffi, wrap_egl_call_bool, wrap_egl_call_ptr};
-use crate::utils::{Buffer as BufferCoords, Size};
+use crate::{
+    backend::{
+        allocator::{Buffer as _, Format as DrmFormat, Fourcc, Modifier, dmabuf::Dmabuf},
+        egl::{
+            EGLError, Error,
+            context::{GlAttributes, PixelFormatRequirements},
+            ffi,
+            ffi::egl::types::EGLImage,
+            native::EGLNativeDisplay,
+            wrap_egl_call_bool, wrap_egl_call_ptr,
+        },
+    },
+    utils::{Buffer as BufferCoords, Size},
+};
+
+use tracing::{debug, error, info, info_span, instrument, trace, warn};
 
 #[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
 pub(crate) static BUFFER_READER: Mutex<Option<WeakBufferReader>> = Mutex::new(None);
 static DISPLAYS: LazyLock<Mutex<HashSet<WeakEGLDisplayHandle>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Wrapper around [`ffi::EGLDisplay`](ffi::egl::types::EGLDisplay) to ensure display is only
-/// destroyed once all resources bound to it have been dropped.
+/// Wrapper around [`ffi::EGLDisplay`](ffi::egl::types::EGLDisplay) to ensure display is only destroyed
+/// once all resources bound to it have been dropped.
 #[derive(Debug)]
 pub struct EGLDisplayHandle {
     /// ffi EGLDisplay ptr
@@ -120,20 +130,13 @@ impl EGLExtensions {
         let extensions = EGLDisplay::get_extensions(egl_version, display)?;
 
         let has_fences = extensions.iter().any(|s| s == "EGL_KHR_fence_sync");
-        let has_native_fences = has_fences
-            && extensions
-                .iter()
-                .any(|s| s == "EGL_ANDROID_native_fence_sync");
+        let has_native_fences = has_fences && extensions.iter().any(|s| s == "EGL_ANDROID_native_fence_sync");
         let has_image_base = extensions.iter().any(|s| s == "EGL_KHR_image_base");
-        let has_import_dmabuf = extensions
-            .iter()
-            .any(|s| s == "EGL_EXT_image_dma_buf_import");
+        let has_import_dmabuf = extensions.iter().any(|s| s == "EGL_EXT_image_dma_buf_import");
         let has_import_dmabuf_modifiers = extensions
             .iter()
             .any(|s| s == "EGL_EXT_image_dma_buf_import_modifiers");
-        let has_export_dmabuf = extensions
-            .iter()
-            .any(|s| s == "EGL_MESA_image_dma_buf_export");
+        let has_export_dmabuf = extensions.iter().any(|s| s == "EGL_MESA_image_dma_buf_export");
 
         Ok(Self {
             extensions,
@@ -212,10 +215,7 @@ unsafe fn select_platform_display<N: EGLNativeDisplay + 'static>(
             }
         };
 
-        info!(
-            "Successfully selected EGL platform: {}",
-            platform.platform_name
-        );
+        info!("Successfully selected EGL platform: {}", platform.platform_name);
         return Ok((display, platform.platform_name));
     }
 
@@ -306,8 +306,7 @@ impl EGLDisplay {
         info!("Supported EGL display extensions: {:?}", extensions);
 
         let (dmabuf_import_formats, dmabuf_render_formats) =
-            get_dmabuf_formats(&display.handle, &extensions)
-                .map_err(Error::DisplayCreationError)?;
+            get_dmabuf_formats(&display.handle, &extensions).map_err(Error::DisplayCreationError)?;
 
         // egl <= 1.2 does not support OpenGL ES (maybe we want to support OpenGL in the future?)
         if egl_version <= (1, 2) {
@@ -332,21 +331,11 @@ impl EGLDisplay {
     /// # Safety
     ///
     /// - The display must be created from the system default EGL library (`dlopen("libEGL.so")`)
-    /// - The `display` and `config` must be valid for the lifetime of the returned display and any
-    ///   handles created by this display (using [`EGLDisplay::get_display_handle`])
-    /// - smithay can't track the parameters used to create this display, which may cause two
-    ///   Displays to point to the same underlying instance. For this reason displays created using
-    ///   this method will not call `eglTerminate` on destruction. You will have to cleanup
-    ///   manually.
-    pub unsafe fn from_raw(
-        display: *const c_void,
-        config_id: *const c_void,
-    ) -> Result<EGLDisplay, Error> {
-        let span = info_span!(
-            "egl",
-            platform = "unknown/raw",
-            version = tracing::field::Empty
-        );
+    /// - The `display` and `config` must be valid for the lifetime of the returned display and any handles created by this display (using [`EGLDisplay::get_display_handle`])
+    /// - smithay can't track the parameters used to create this display, which may cause two Displays to point to the same underlying instance. For this reason displays created
+    ///   using this method will not call `eglTerminate` on destruction. You will have to cleanup manually.
+    pub unsafe fn from_raw(display: *const c_void, config_id: *const c_void) -> Result<EGLDisplay, Error> {
+        let span = info_span!("egl", platform = "unknown/raw", version = tracing::field::Empty);
 
         assert!(!display.is_null(), "EGLDisplay pointer is null");
         assert!(!config_id.is_null(), "EGL configuration id pointer is null");
@@ -362,8 +351,7 @@ impl EGLDisplay {
                 )
             };
 
-            let version_string =
-                String::from_utf8(p.to_bytes().to_vec()).unwrap_or_else(|_| String::new());
+            let version_string = String::from_utf8(p.to_bytes().to_vec()).unwrap_or_else(|_| String::new());
             let mut version_iterator = version_string
                 .split(' ')
                 .next()
@@ -426,17 +414,12 @@ impl EGLDisplay {
         })
     }
 
-    fn get_extensions(
-        egl_version: (i32, i32),
-        display: *const c_void,
-    ) -> Result<Vec<String>, Error> {
+    fn get_extensions(egl_version: (i32, i32), display: *const c_void) -> Result<Vec<String>, Error> {
         if egl_version >= (1, 2) {
             let p = unsafe {
                 CStr::from_ptr(
-                    wrap_egl_call_ptr(|| {
-                        ffi::egl::QueryString(display, ffi::egl::EXTENSIONS as i32)
-                    })
-                    .map_err(Error::InitFailed)?,
+                    wrap_egl_call_ptr(|| ffi::egl::QueryString(display, ffi::egl::EXTENSIONS as i32))
+                        .map_err(Error::InitFailed)?,
                 )
             };
             let list = String::from_utf8(p.to_bytes().to_vec()).unwrap_or_else(|_| String::new());
@@ -517,8 +500,7 @@ impl EGLDisplay {
             return Err(Error::NoAvailablePixelFormat);
         }
 
-        let mut config_ids: Vec<ffi::egl::types::EGLConfig> =
-            Vec::with_capacity(num_configs as usize);
+        let mut config_ids: Vec<ffi::egl::types::EGLConfig> = Vec::with_capacity(num_configs as usize);
         wrap_egl_call_bool(|| unsafe {
             ffi::egl::ChooseConfig(
                 **self.display,
@@ -539,8 +521,7 @@ impl EGLDisplay {
 
         let desired_swap_interval = i32::from(attributes.vsync);
         // try to select a config with the desired_swap_interval
-        // (but don't fail, as the margin might be very small on some cards and most configs are
-        // fine)
+        // (but don't fail, as the margin might be very small on some cards and most configs are fine)
         let config_id = config_ids
             .iter()
             .copied()
@@ -590,10 +571,7 @@ impl EGLDisplay {
     }
 
     /// Gets a PixelFormat from a configured EGLConfig
-    pub(super) unsafe fn get_pixel_format(
-        &self,
-        config_id: *const c_void,
-    ) -> Result<PixelFormat, Error> {
+    pub(super) unsafe fn get_pixel_format(&self, config_id: *const c_void) -> Result<PixelFormat, Error> {
         // analyzing each config
         macro_rules! attrib {
             ($display:expr, $config:expr, $attr:expr) => {{
@@ -665,15 +643,9 @@ impl EGLDisplay {
             return DamageSupport::No;
         };
 
-        if self
-            .extensions
-            .has_extension("EGL_KHR_swap_buffers_with_damage")
-        {
+        if self.extensions.has_extension("EGL_KHR_swap_buffers_with_damage") {
             DamageSupport::KHR
-        } else if self
-            .extensions
-            .has_extension("EGL_EXT_swap_buffers_with_damage")
-        {
+        } else if self.extensions.has_extension("EGL_EXT_swap_buffers_with_damage") {
             DamageSupport::EXT
         } else {
             DamageSupport::No
@@ -703,9 +675,8 @@ impl EGLDisplay {
         let mut num_planes: c_int = 0;
         let mut modifier: ffi::egl::types::EGLuint64KHR = 0;
         wrap_egl_call_bool(|| unsafe {
-            // TODO: clippy warns us here that we might dereference a raw pointer in a non unsafe
-            // public function For now we add a allow rule, but this should be addressed
-            // in the future
+            // TODO: clippy warns us here that we might dereference a raw pointer in a non unsafe public function
+            // For now we add a allow rule, but this should be addressed in the future
             ffi::egl::ExportDMABUFImageQueryMESA(
                 **self.display,
                 image,
@@ -720,9 +691,8 @@ impl EGLDisplay {
         let mut strides: Vec<ffi::egl::types::EGLint> = Vec::with_capacity(num_planes as usize);
         let mut offsets: Vec<ffi::egl::types::EGLint> = Vec::with_capacity(num_planes as usize);
         unsafe {
-            // TODO: clippy warns us here that we might dereference a raw pointer in a non unsafe
-            // public function For now we add a allow rule, but this should be addressed
-            // in the future
+            // TODO: clippy warns us here that we might dereference a raw pointer in a non unsafe public function
+            // For now we add a allow rule, but this should be addressed in the future
             wrap_egl_call_bool(|| {
                 ffi::egl::ExportDMABUFImageMESA(
                     **self.display,
@@ -767,8 +737,7 @@ impl EGLDisplay {
             dma.set_node(node);
         }
 
-        dma.build()
-            .ok_or(Error::DmabufExportFailed(EGLError::BadAlloc))
+        dma.build().ok_or(Error::DmabufExportFailed(EGLError::BadAlloc))
     }
 
     /// Imports a [`Dmabuf`] as an [`EGLImage`]
@@ -885,15 +854,12 @@ impl EGLDisplay {
     /// if binding is not supported by the EGL implementation.
     ///
     /// This might return [`OtherEGLDisplayAlreadyBound`](Error::OtherEGLDisplayAlreadyBound)
-    /// if called for the same [`DisplayHandle`] multiple times, as only one egl display may be
-    /// bound at any given time.
+    /// if called for the same [`DisplayHandle`] multiple times, as only one egl display may be bound at any given time.
     #[cfg(all(feature = "use_system_lib", feature = "wayland_frontend"))]
     pub fn bind_wl_display(&self, display: &DisplayHandle) -> Result<EGLBufferReader, Error> {
         let display_ptr = display.backend_handle().display_ptr();
         if !self.extensions.has_extension("EGL_WL_bind_wayland_display") {
-            return Err(Error::EglExtensionNotSupported(&[
-                "EGL_WL_bind_wayland_display",
-            ]));
+            return Err(Error::EglExtensionNotSupported(&["EGL_WL_bind_wayland_display"]));
         }
         wrap_egl_call_bool(|| unsafe {
             ffi::egl::BindWaylandDisplayWL(**self.display, display_ptr as *mut _)
@@ -931,12 +897,7 @@ fn get_dmabuf_formats(
         } else {
             let mut num = 0i32;
             wrap_egl_call_bool(|| unsafe {
-                ffi::egl::QueryDmaBufFormatsEXT(
-                    *display,
-                    0,
-                    std::ptr::null_mut(),
-                    &mut num as *mut _,
-                )
+                ffi::egl::QueryDmaBufFormatsEXT(*display, 0, std::ptr::null_mut(), &mut num as *mut _)
             })?;
             if num == 0 {
                 return Ok((FormatSet::default(), FormatSet::default()));
@@ -1089,8 +1050,8 @@ impl EGLBufferReader {
 
     /// Try to receive [`EGLBuffer`] from a given [`WlBuffer`].
     ///
-    /// In case the buffer is not managed by EGL (but e.g. the [`wayland::shm`
-    /// module](crate::wayland::shm)) a [`BufferAccessError::NotManaged`] is returned.
+    /// In case the buffer is not managed by EGL (but e.g. the [`wayland::shm` module](crate::wayland::shm))
+    /// a [`BufferAccessError::NotManaged`] is returned.
     #[profiling::function]
     pub fn egl_buffer_contents(
         &self,
@@ -1119,19 +1080,13 @@ impl EGLBufferReader {
             x if x == ffi::egl::TEXTURE_RGBA as i32 => Format::RGBA,
             ffi::egl::TEXTURE_EXTERNAL_WL => Format::External,
             ffi::egl::TEXTURE_Y_UV_WL => {
-                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(
-                    Format::Y_UV,
-                ));
+                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(Format::Y_UV));
             }
             ffi::egl::TEXTURE_Y_U_V_WL => {
-                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(
-                    Format::Y_U_V,
-                ));
+                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(Format::Y_U_V));
             }
             ffi::egl::TEXTURE_Y_XUXV_WL => {
-                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(
-                    Format::Y_XUXV,
-                ));
+                return Err(BufferAccessError::UnsupportedMultiPlanarFormat(Format::Y_XUXV));
             }
             x => panic!("EGL returned invalid texture type: {x}"),
         };
@@ -1189,11 +1144,7 @@ impl EGLBufferReader {
 
         let mut images = Vec::with_capacity(format.num_planes());
         for i in 0..format.num_planes() {
-            let out = [
-                ffi::egl::WAYLAND_PLANE_WL as i32,
-                i as i32,
-                ffi::egl::NONE as i32,
-            ];
+            let out = [ffi::egl::WAYLAND_PLANE_WL as i32, i as i32, ffi::egl::NONE as i32];
 
             images.push({
                 wrap_egl_call_ptr(|| unsafe {
@@ -1222,8 +1173,8 @@ impl EGLBufferReader {
 
     /// Try to receive the dimensions of a given [`WlBuffer`].
     ///
-    /// In case the buffer is not managed by EGL (but e.g. the [`wayland::shm`
-    /// module](crate::wayland::shm)) or the context has been lost, `None` is returned.
+    /// In case the buffer is not managed by EGL (but e.g. the [`wayland::shm` module](crate::wayland::shm)) or the
+    /// context has been lost, `None` is returned.
     #[profiling::function]
     pub fn egl_buffer_dimensions(
         &self,

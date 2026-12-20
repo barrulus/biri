@@ -6,16 +6,15 @@
 
 use wayland_server::protocol::wl_buffer;
 
-/// Handler trait for associating data with a
-/// [`WlBuffer`](wayland_server::protocol::wl_buffer::WlBuffer).
+/// Handler trait for associating data with a [`WlBuffer`](wayland_server::protocol::wl_buffer::WlBuffer).
 ///
 /// This trait primarily allows compositors to be told when a buffer is destroyed.
 ///
 /// # For buffer abstractions
 ///
 /// Buffer abstractions (such as [`shm`](crate::wayland::shm)) should require this trait in their
-/// [`delegate_dispatch`](wayland_server::delegate_dispatch) implementations to notify the
-/// compositor when a buffer is destroyed.
+/// [`delegate_dispatch`](wayland_server::delegate_dispatch) implementations to notify the compositor when a
+/// buffer is destroyed.
 pub trait BufferHandler {
     /// Called when the client has destroyed the buffer.
     ///

@@ -93,28 +93,36 @@
 //! This handler makes itself safe regarding the client providing a wrong size for the memory pool
 //! by using a SIGBUS handler.
 //!
-//! If you are already using an handler for this signal, you probably don't want to use this
-//! handler.
+//! If you are already using an handler for this signal, you probably don't want to use this handler.
 
-use std::any::Any;
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::{
+    any::Any,
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_buffer;
-use wayland_server::protocol::wl_shm::{self, WlShm};
-use wayland_server::protocol::wl_shm_pool::WlShmPool;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, WEnum};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, WEnum,
+    backend::GlobalId,
+    protocol::{
+        wl_buffer,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::WlShmPool,
+    },
+};
 
 mod handlers;
 mod pool;
 
+use crate::{
+    backend::allocator::format::get_bpp,
+    utils::{HookId, UnmanagedResource, hook::Hook},
+    wayland::GlobalData,
+};
+
 use self::pool::Pool;
+
 use super::buffer::BufferHandler;
-use crate::backend::allocator::format::get_bpp;
-use crate::utils::hook::Hook;
-use crate::utils::{HookId, UnmanagedResource};
-use crate::wayland::GlobalData;
 
 /// State of SHM module
 #[derive(Debug)]
@@ -126,16 +134,13 @@ pub struct ShmState {
 impl ShmState {
     /// Create a new SHM global advertizing the given formats.
     ///
-    /// This global will always advertize `ARGB8888` and `XRGB8888` since these formats are required
-    /// by the protocol. Formats given as an argument are also advertized.
+    /// This global will always advertize `ARGB8888` and `XRGB8888` since these formats are required by the
+    /// protocol. Formats given as an argument are also advertized.
     ///
     /// The global is directly created on the provided [`Display`](wayland_server::Display),
-    /// and this function returns the a delegate type. The id provided by [`ShmState::global`] may
-    /// be used to remove this global in the future.
-    pub fn new<D>(
-        display: &DisplayHandle,
-        formats: impl IntoIterator<Item = wl_shm::Format>,
-    ) -> ShmState
+    /// and this function returns the a delegate type. The id provided by [`ShmState::global`] may be used to
+    /// remove this global in the future.
+    pub fn new<D>(display: &DisplayHandle, formats: impl IntoIterator<Item = wl_shm::Format>) -> ShmState
     where
         D: GlobalDispatch<WlShm, GlobalData>
             + Dispatch<WlShm, GlobalData>
@@ -234,10 +239,7 @@ impl From<UnmanagedResource> for BufferAccessError {
 /// The pointer passed to the callback is only valid while the callback is running. The shared
 /// memory may be mutated by the client at any time. Creating a reference or slice into this memory
 /// is undefined behavior if it is mutated by the client while the reference exists.
-pub fn with_buffer_contents<F, T>(
-    buffer: &wl_buffer::WlBuffer,
-    f: F,
-) -> Result<T, BufferAccessError>
+pub fn with_buffer_contents<F, T>(buffer: &wl_buffer::WlBuffer, f: F) -> Result<T, BufferAccessError>
 where
     F: FnOnce(*const u8, usize, BufferData) -> T,
 {
@@ -275,10 +277,7 @@ where
 /// The pointer passed to the callback is only valid while the callback is running. The shared
 /// memory may be mutated by the client at any time. Creating a reference or slice into this memory
 /// is undefined behavior if it is mutated by the client while the reference exists.
-pub fn with_buffer_contents_mut<F, T>(
-    buffer: &wl_buffer::WlBuffer,
-    f: F,
-) -> Result<T, BufferAccessError>
+pub fn with_buffer_contents_mut<F, T>(buffer: &wl_buffer::WlBuffer, f: F) -> Result<T, BufferAccessError>
 where
     F: FnOnce(*mut u8, usize, BufferData) -> T,
 {

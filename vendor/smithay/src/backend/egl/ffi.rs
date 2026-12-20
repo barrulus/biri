@@ -1,10 +1,9 @@
 #![allow(missing_docs)]
 
-use std::ffi::{c_long, c_uint, c_void};
-
 use tracing::{error, info, warn};
 
 use super::Error;
+use std::ffi::{c_long, c_uint, c_void};
 
 pub type khronos_utime_nanoseconds_t = khronos_uint64_t;
 pub type khronos_uint64_t = u64;
@@ -73,8 +72,10 @@ extern "system" fn egl_debug_log(
 /// Loads libEGL symbols, if not loaded already.
 /// This normally happens automatically during [`EGLDisplay`](super::EGLDisplay) initialization.
 pub fn make_sure_egl_is_loaded() -> Result<Vec<String>, Error> {
-    use std::ffi::{CStr, CString};
-    use std::ptr;
+    use std::{
+        ffi::{CStr, CString},
+        ptr,
+    };
 
     fn constrain<F>(f: F) -> F
     where
@@ -101,9 +102,8 @@ pub fn make_sure_egl_is_loaded() -> Result<Vec<String>, Error> {
     });
 
     let extensions = unsafe {
-        let p =
-            super::wrap_egl_call_ptr(|| egl::QueryString(egl::NO_DISPLAY, egl::EXTENSIONS as i32))
-                .map_err(Error::InitFailed)?; //TODO EGL_EXT_client_extensions not supported
+        let p = super::wrap_egl_call_ptr(|| egl::QueryString(egl::NO_DISPLAY, egl::EXTENSIONS as i32))
+            .map_err(Error::InitFailed)?; //TODO EGL_EXT_client_extensions not supported
 
         // this possibility is available only with EGL 1.5 or EGL_EXT_platform_base, otherwise
         // `eglQueryString` returns an error
@@ -140,11 +140,9 @@ pub fn make_sure_egl_is_loaded() -> Result<Vec<String>, Error> {
 /// Module containing raw egl function bindings
 #[allow(clippy::all, missing_debug_implementations, unsafe_op_in_unsafe_fn)]
 pub mod egl {
-    use std::sync::{LazyLock, Once};
-
-    use libloading::Library;
-
     use super::*;
+    use libloading::Library;
+    use std::sync::{LazyLock, Once};
 
     const LIB_NAME: &'static str = if cfg!(target_os = "openbsd") {
         "libEGL.so"
@@ -206,10 +204,7 @@ pub mod egl {
     ) -> types::EGLBoolean {
         __gl_imports::mem::transmute::<
             _,
-            extern "system" fn(
-                types::EGLDisplay,
-                *mut __gl_imports::raw::c_void,
-            ) -> types::EGLBoolean,
+            extern "system" fn(types::EGLDisplay, *mut __gl_imports::raw::c_void) -> types::EGLBoolean,
         >(wayland_storage::BindWaylandDisplayWL.f)(dpy, display)
     }
 
@@ -221,10 +216,7 @@ pub mod egl {
     ) -> types::EGLBoolean {
         __gl_imports::mem::transmute::<
             _,
-            extern "system" fn(
-                types::EGLDisplay,
-                *mut __gl_imports::raw::c_void,
-            ) -> types::EGLBoolean,
+            extern "system" fn(types::EGLDisplay, *mut __gl_imports::raw::c_void) -> types::EGLBoolean,
         >(wayland_storage::UnbindWaylandDisplayWL.f)(dpy, display)
     }
 
@@ -248,8 +240,7 @@ pub mod egl {
     }
 
     mod wayland_storage {
-        use super::__gl_imports::raw;
-        use super::FnPtr;
+        use super::{__gl_imports::raw, FnPtr};
         pub static mut BindWaylandDisplayWL: FnPtr = FnPtr {
             f: super::missing_fn_panic as *const raw::c_void,
             is_loaded: false,
@@ -271,7 +262,8 @@ pub mod egl {
     #[allow(non_snake_case)]
     pub mod DebugMessageControlKHR {
         use super::__gl_imports::raw;
-        use super::{FnPtr, metaloadfn, wayland_storage};
+        use super::FnPtr;
+        use super::{metaloadfn, wayland_storage};
 
         #[inline]
         #[allow(dead_code)]
@@ -293,8 +285,7 @@ pub mod egl {
 
     #[allow(non_snake_case)]
     pub mod BindWaylandDisplayWL {
-        use super::__gl_imports::raw;
-        use super::{FnPtr, metaloadfn, wayland_storage};
+        use super::{__gl_imports::raw, FnPtr, metaloadfn, wayland_storage};
 
         #[inline]
         #[allow(dead_code)]
@@ -316,8 +307,7 @@ pub mod egl {
 
     #[allow(non_snake_case)]
     pub mod UnbindWaylandDisplayWL {
-        use super::__gl_imports::raw;
-        use super::{FnPtr, metaloadfn, wayland_storage};
+        use super::{__gl_imports::raw, FnPtr, metaloadfn, wayland_storage};
 
         #[inline]
         #[allow(dead_code)]
@@ -339,8 +329,7 @@ pub mod egl {
 
     #[allow(non_snake_case)]
     pub mod QueryWaylandBufferWL {
-        use super::__gl_imports::raw;
-        use super::{FnPtr, metaloadfn, wayland_storage};
+        use super::{__gl_imports::raw, FnPtr, metaloadfn, wayland_storage};
 
         #[inline]
         #[allow(dead_code)]

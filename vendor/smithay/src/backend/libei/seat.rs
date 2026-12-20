@@ -1,14 +1,14 @@
+use reis::{eis::device::DeviceType, enumflags2::BitFlags, request::DeviceCapability};
 use std::sync::{Arc, Mutex, Weak};
-
-use reis::eis::device::DeviceType;
-use reis::enumflags2::BitFlags;
-use reis::request::DeviceCapability;
 use xkbcommon::xkb;
 
+use crate::{
+    backend::input::InputEvent,
+    input::keyboard::{KeymapFile, XkbConfig},
+    utils::{Logical, Rectangle},
+};
+
 use super::{EiInput, EiInputConnection, EiInputConnectionInner};
-use crate::backend::input::InputEvent;
-use crate::input::keyboard::{KeymapFile, XkbConfig};
-use crate::utils::{Logical, Rectangle};
 
 /// A region advertised on an EI absolute pointer device.
 ///
@@ -275,9 +275,9 @@ impl EiInputSeatInner {
     ///
     /// Device add/remove (and the `ei_device.destroyed` a removal emits) are usually triggered
     /// from *compositor* state changes (an output layout/scale change, a keymap change).
-    /// Without an explicit flush here those messages would sit in the output buffer until the
-    /// client happened to send an unrelated event, so a client that is only listening (not
-    /// injecting) would never learn its devices changed.
+    /// Without an explicit flush here those messages would sit in the output buffer until the client
+    /// happened to send an unrelated event, so a client that is only listening (not injecting)
+    /// would never learn its devices changed.
     fn flush(&self) {
         if let Some(connection) = self.connection.upgrade() {
             let _ = connection.connection.flush();
@@ -286,9 +286,7 @@ impl EiInputSeatInner {
 
     // Add any devices the server provides, for capabilities the client has bound, if no device yet
     fn refresh_devices(&mut self) {
-        if self.device_keyboard.is_none()
-            && self.bound_capabilities.contains(DeviceCapability::Keyboard)
-        {
+        if self.device_keyboard.is_none() && self.bound_capabilities.contains(DeviceCapability::Keyboard) {
             if let Some((name, keymap_file)) = self.keyboard.as_ref() {
                 let device = self.seat.add_device(
                     Some(name),
@@ -309,9 +307,7 @@ impl EiInputSeatInner {
             }
         }
 
-        if self.device_pointer.is_none()
-            && self.bound_capabilities.contains(DeviceCapability::Pointer)
-        {
+        if self.device_pointer.is_none() && self.bound_capabilities.contains(DeviceCapability::Pointer) {
             if let Some(name) = self.pointer.as_ref() {
                 let device = self.seat.add_device(
                     Some(name),
@@ -337,22 +333,18 @@ impl EiInputSeatInner {
                 let device = self.seat.add_device(
                     Some(name),
                     DeviceType::Virtual,
-                    DeviceCapability::PointerAbsolute
-                        | DeviceCapability::Button
-                        | DeviceCapability::Scroll,
+                    DeviceCapability::PointerAbsolute | DeviceCapability::Button | DeviceCapability::Scroll,
                     |device| advertise_regions(device, &regions),
                 );
                 device.resumed();
                 let _ = self.event_sender.send(InputEvent::DeviceAdded {
                     device: device.clone(),
                 });
-                self.device_pointer_absolute =
-                    Some(DeviceDropWrapper::new(device, &self.event_sender));
+                self.device_pointer_absolute = Some(DeviceDropWrapper::new(device, &self.event_sender));
             }
         }
 
-        if self.device_touch.is_none() && self.bound_capabilities.contains(DeviceCapability::Touch)
-        {
+        if self.device_touch.is_none() && self.bound_capabilities.contains(DeviceCapability::Touch) {
             if let Some(name) = self.touch.as_ref() {
                 let regions = self.regions.clone();
                 let device = self.seat.add_device(

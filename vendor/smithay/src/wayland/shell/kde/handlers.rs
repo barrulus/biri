@@ -1,5 +1,6 @@
 //! Handlers for KDE decoration events.
 use tracing::trace;
+
 use wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration::{
     OrgKdeKwinServerDecoration, Request,
 };
@@ -8,9 +9,10 @@ use wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decor
 };
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
 
-use super::decoration::{KdeDecorationManagerGlobalData, KwinServerDecorationData};
 use crate::wayland::shell::kde::decoration::KdeDecorationHandler;
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+
+use super::decoration::{KdeDecorationManagerGlobalData, KwinServerDecorationData};
 
 impl<D> GlobalDispatch2<OrgKdeKwinServerDecorationManager, D> for KdeDecorationManagerGlobalData
 where
@@ -43,9 +45,7 @@ where
 
 impl<D> Dispatch2<OrgKdeKwinServerDecorationManager, D> for GlobalData
 where
-    D: Dispatch<OrgKdeKwinServerDecoration, KwinServerDecorationData>
-        + KdeDecorationHandler
-        + 'static,
+    D: Dispatch<OrgKdeKwinServerDecoration, KwinServerDecorationData> + KdeDecorationHandler + 'static,
 {
     fn request(
         &self,

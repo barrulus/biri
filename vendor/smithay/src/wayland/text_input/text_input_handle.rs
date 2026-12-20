@@ -5,15 +5,12 @@ use tracing::debug;
 use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
     self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3,
 };
-use wayland_server::Resource;
 use wayland_server::backend::{ClientId, ObjectId};
-use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::input::SeatHandler;
 use crate::utils::{Logical, Rectangle};
-use crate::wayland::Dispatch2;
-use crate::wayland::input_method::InputMethodHandle;
-use crate::wayland::text_input::TextInputActivation;
+use crate::wayland::{Dispatch2, input_method::InputMethodHandle, text_input::TextInputActivation};
 
 #[derive(Default, Debug)]
 pub(crate) struct TextInput {
@@ -276,11 +273,7 @@ where
             zwp_text_input_v3::Request::Disable => {
                 pending_state.enable = Some(false);
             }
-            zwp_text_input_v3::Request::SetSurroundingText {
-                text,
-                cursor,
-                anchor,
-            } => {
+            zwp_text_input_v3::Request::SetSurroundingText { text, cursor, anchor } => {
                 pending_state.surrounding_text = Some((text, cursor as u32, anchor as u32));
             }
             zwp_text_input_v3::Request::SetTextChangeCause { cause } => {
@@ -294,16 +287,10 @@ where
                 let purpose = purpose.into_result().unwrap_or(ContentPurpose::Normal);
                 pending_state.content_type = Some((hint, purpose));
             }
-            zwp_text_input_v3::Request::SetCursorRectangle {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            zwp_text_input_v3::Request::SetCursorRectangle { x, y, width, height } => {
                 // A caret can be a line, but a fully empty rectangle has no cursor area.
-                pending_state.cursor_rectangle =
-                    (width >= 0 && height >= 0 && (width > 0 || height > 0))
-                        .then(|| Rectangle::new((x, y).into(), (width, height).into()));
+                pending_state.cursor_rectangle = (width >= 0 && height >= 0 && (width > 0 || height > 0))
+                    .then(|| Rectangle::new((x, y).into(), (width, height).into()));
             }
             zwp_text_input_v3::Request::Commit => {
                 let mut new_state = mem::take(pending_state);
@@ -320,8 +307,7 @@ where
                         *active_text_input_id = Some(resource.id());
                         // Drop the guard before calling to other subsystem.
                         drop(guard);
-                        self.input_method_handle
-                            .activate_input_method(state, &focus);
+                        self.input_method_handle.activate_input_method(state, &focus);
                         state.activated(new_state.content_type);
                     }
                     Some(false) => {
@@ -381,9 +367,7 @@ where
         let destroyed_id = text_input.id();
         let deactivate_im = {
             let mut inner = self.handle.inner.lock().unwrap();
-            inner
-                .instances
-                .retain(|inst| inst.instance.id() != destroyed_id);
+            inner.instances.retain(|inst| inst.instance.id() != destroyed_id);
             let destroyed_focused = inner
                 .focus
                 .as_ref()

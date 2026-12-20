@@ -1,7 +1,9 @@
-use std::ffi::CStr;
-use std::fs::File;
-use std::io::Write;
-use std::os::unix::io::{AsFd, AsRawFd, BorrowedFd, RawFd};
+use std::{
+    ffi::CStr,
+    fs::File,
+    io::Write,
+    os::unix::io::{AsFd, AsRawFd, BorrowedFd, RawFd},
+};
 
 /// A file whose fd cannot be written by other processes
 ///
@@ -26,9 +28,8 @@ impl SealedFile {
     /// Create a `[SealedFile]` with the given binary data.
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "android"))]
     pub fn with_data(name: &CStr, data: &[u8]) -> Result<Self, std::io::Error> {
-        use std::io::Seek;
-
         use rustix::fs::{MemfdFlags, SealFlags};
+        use std::io::Seek;
 
         let fd = rustix::fs::memfd_create(name, MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
 
@@ -52,10 +53,11 @@ impl SealedFile {
     /// Create a `[SealedFile]` with the given binary data.
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "android")))]
     pub fn with_data(name: &CStr, data: &[u8]) -> Result<Self, std::io::Error> {
-        use rand::RngExt;
-        use rand::distr::Alphanumeric;
-        use rustix::io::Errno;
-        use rustix::shm::{self, Mode};
+        use rand::{RngExt, distr::Alphanumeric};
+        use rustix::{
+            io::Errno,
+            shm::{self, Mode},
+        };
 
         let mut rng = rand::rng();
 

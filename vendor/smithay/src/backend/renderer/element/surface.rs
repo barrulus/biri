@@ -3,16 +3,12 @@
 //! # Why use this implementation
 //!
 //! The [`WaylandSurfaceRenderElement`] provides an easy way to
-//! integrate a [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface) in the smithay
-//! rendering pipeline
+//! integrate a [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface) in the smithay rendering pipeline
 //!
 //! # How to use it
 //!
-//! [`WaylandSurfaceRenderElement::from_surface`] allows you to obtain a
-//! [`WaylandSurfaceRenderElement`] for a single
-//! [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface). To retrieve
-//! [`WaylandSurfaceRenderElement`]s for a whole surface tree you can use
-//! [`render_elements_from_surface_tree`].
+//! [`WaylandSurfaceRenderElement::from_surface`] allows you to obtain a [`WaylandSurfaceRenderElement`] for a single [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface).
+//! To retrieve [`WaylandSurfaceRenderElement`]s for a whole surface tree you can use [`render_elements_from_surface_tree`].
 //!
 //! ```no_run
 //! # #[cfg(all(
@@ -71,18 +67,25 @@ use std::fmt;
 use tracing::{instrument, warn};
 use wayland_server::protocol::wl_surface;
 
+use crate::{
+    backend::renderer::{
+        Color32F, Frame, ImportAll, Renderer, Texture,
+        utils::{
+            Buffer, DamageSet, DamageSnapshot, OpaqueRegions, RendererSurfaceState,
+            RendererSurfaceStateUserData, SurfaceView,
+        },
+    },
+    utils::{
+        Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
+        user_data::UserDataMap,
+    },
+    wayland::{
+        alpha_modifier::AlphaModifierSurfaceCachedState,
+        compositor::{self, SurfaceData, TraversalAction},
+    },
+};
+
 use super::{CommitCounter, Element, Id, Kind, RenderElement, UnderlyingStorage};
-use crate::backend::renderer::utils::{
-    Buffer, DamageSet, DamageSnapshot, OpaqueRegions, RendererSurfaceState,
-    RendererSurfaceStateUserData, SurfaceView,
-};
-use crate::backend::renderer::{Color32F, Frame, ImportAll, Renderer, Texture};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{
-    Buffer as BufferCoords, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
-};
-use crate::wayland::alpha_modifier::AlphaModifierSurfaceCachedState;
-use crate::wayland::compositor::{self, SurfaceData, TraversalAction};
 
 /// Ways to evaluation the [`Kind`] of a surface.
 pub enum KindEvaluation {
@@ -90,8 +93,7 @@ pub enum KindEvaluation {
     Static(Kind),
     /// Dynamic evaluation, which will return a [`Kind`] based on the [`SurfaceData`]
     Dynamic(fn(&SurfaceData) -> Kind),
-    /// Dynamic evaluation, which will return a [`Kind`] based on the [`SurfaceData`] and
-    /// potentially additional captured context.
+    /// Dynamic evaluation, which will return a [`Kind`] based on the [`SurfaceData`] and potentially additional captured context.
     Closure(Box<dyn Fn(&SurfaceData) -> Kind>),
 }
 
@@ -268,10 +270,7 @@ impl<R: Renderer + ImportAll> WaylandSurfaceRenderElement<R> {
         crate::backend::renderer::utils::import_surface(renderer, states)?;
 
         let mut alpha_modifier_state = states.cached_state.get::<AlphaModifierSurfaceCachedState>();
-        let alpha_multiplier = alpha_modifier_state
-            .current()
-            .multiplier_f32()
-            .unwrap_or(1.0);
+        let alpha_multiplier = alpha_modifier_state.current().multiplier_f32().unwrap_or(1.0);
 
         let Some(data_ref) = states.data_map.get::<RendererSurfaceStateUserData>() else {
             return Ok(None);
@@ -299,9 +298,7 @@ impl<R: Renderer + ImportAll> WaylandSurfaceRenderElement<R> {
     {
         let buffer = data.buffer()?.clone();
 
-        let texture = if let Ok(spb) =
-            crate::wayland::single_pixel_buffer::get_single_pixel_buffer(&buffer)
-        {
+        let texture = if let Ok(spb) = crate::wayland::single_pixel_buffer::get_single_pixel_buffer(&buffer) {
             WaylandSurfaceTexture::SolidColor(Color32F::from(spb.rgba32f()))
         } else {
             WaylandSurfaceTexture::Texture(data.texture(renderer.context_id())?.clone())
@@ -379,17 +376,11 @@ impl<R: Renderer + ImportAll> Element for WaylandSurfaceRenderElement<R> {
         self.buffer_transform
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         let dst_size = self.size(scale);
         self.damage
             .damage_since(commit)
-            .unwrap_or_else(|| {
-                DamageSet::from_slice(&[Rectangle::from_size(self.buffer_dimensions)])
-            })
+            .unwrap_or_else(|| DamageSet::from_slice(&[Rectangle::from_size(self.buffer_dimensions)]))
             .iter()
             .filter_map(|rect| {
                 rect.to_f64()
@@ -402,8 +393,7 @@ impl<R: Renderer + ImportAll> Element for WaylandSurfaceRenderElement<R> {
                         self.buffer_transform,
                         &self.buffer_dimensions.to_f64(),
                     )
-                    // then crop by the surface view (viewporter for example could define a src
-                    // rect)
+                    // then crop by the surface view (viewporter for example could define a src rect)
                     .intersection(self.view.src)
                     // move and scale the cropped rect (viewporter could define a dst size)
                     .map(|rect| self.view.rect_to_global(rect).to_i32_up::<i32>())
@@ -414,8 +404,7 @@ impl<R: Renderer + ImportAll> Element for WaylandSurfaceRenderElement<R> {
                         // and use it to scale the damage to the rounded
                         // surface size by multiplying the output scale
                         // with the result.
-                        let surface_scale =
-                            dst_size.to_f64() / self.view.dst.to_f64().to_physical(scale);
+                        let surface_scale = dst_size.to_f64() / self.view.dst.to_f64().to_physical(scale);
                         rect.to_physical_precise_up(surface_scale * scale)
                     })
             })
@@ -431,8 +420,7 @@ impl<R: Renderer + ImportAll> Element for WaylandSurfaceRenderElement<R> {
             .iter()
             .map(|r| {
                 let loc = r.loc.to_physical_precise_round(scale);
-                let size = ((r.size.to_f64().to_physical(scale).to_point() + self.location)
-                    .to_i32_round()
+                let size = ((r.size.to_f64().to_physical(scale).to_point() + self.location).to_i32_round()
                     - self.location.to_i32_round())
                 .to_size();
                 Rectangle::new(loc, size)
@@ -480,9 +468,7 @@ where
                 self.buffer_transform,
                 self.alpha,
             ),
-            WaylandSurfaceTexture::SolidColor(color) => {
-                frame.draw_solid(dst, damage, color * self.alpha)
-            }
+            WaylandSurfaceTexture::SolidColor(color) => frame.draw_solid(dst, damage, color * self.alpha),
         }
     }
 }

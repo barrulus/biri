@@ -4,8 +4,8 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation, create [`SinglePixelBufferState`], store it in your `State`
-//! struct and implement the required traits, as shown in this example:
+//! To initialize this implementation, create [`SinglePixelBufferState`], store it in your `State` struct and
+//! implement the required traits, as shown in this example:
 //!
 //! ```
 //! use smithay::wayland::{
@@ -37,8 +37,7 @@
 //!
 //! ### Access the single pixel buffer data
 //!
-//! The buffer data stores the color as RGBA values which can be retrieved by calling
-//! [`get_single_pixel_buffer`].
+//! The buffer data stores the color as RGBA values which can be retrieved by calling [`get_single_pixel_buffer`].
 //!
 //! ```no_run
 //! use smithay::wayland::single_pixel_buffer;
@@ -47,9 +46,9 @@
 //! ```
 
 use wayland_protocols::wp::single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_buffer::WlBuffer;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, backend::GlobalId, protocol::wl_buffer::WlBuffer,
+};
 
 use crate::wayland::GlobalData;
 
@@ -138,9 +137,7 @@ pub enum BufferAccessError {
 }
 
 /// Gets the data of a `SinglePixelBuffer` backed [`WlBuffer`].
-pub fn get_single_pixel_buffer(
-    buffer: &WlBuffer,
-) -> Result<&SinglePixelBufferUserData, BufferAccessError> {
+pub fn get_single_pixel_buffer(buffer: &WlBuffer) -> Result<&SinglePixelBufferUserData, BufferAccessError> {
     buffer
         .data::<SinglePixelBufferUserData>()
         .ok_or(BufferAccessError::NotManaged)

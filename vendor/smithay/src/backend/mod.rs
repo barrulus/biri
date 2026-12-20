@@ -41,12 +41,12 @@
 //! that you will then submit to the hardware for display. The backbone of this infrastructure is
 //! structured around two modules:
 //!
-//! - [`allocator`] contains generic traits representing the capability to allocate and convert
-//!   graphical buffers, as well as an implementation of this capability using GBM (see its
-//!   module-level docs for details).
-//! - [`renderer`] provides traits representing the capability of graphics rendering using those
-//!   buffers, as well as an implementation of this capability using GLes2 (see its module-level
-//!   docs for details).
+//! - [`allocator`] contains generic traits representing the capability to
+//!   allocate and convert graphical buffers, as well as an implementation of this
+//!   capability using GBM (see its module-level docs for details).
+//! - [`renderer`] provides traits representing the capability of graphics
+//!   rendering using those buffers, as well as an implementation of this
+//!   capability using GLes2 (see its module-level docs for details).
 //!
 //! Alongside this backbone capability, Smithay also provides the [`drm`] module, which handles
 //! direct interaction with the graphical physical devices to setup the display pipeline and
@@ -67,9 +67,9 @@
 //! an X11 client. This is generally quite helpful for development and debugging.
 //!
 //! The X11 backend does not concern itself with what renderer is in use, allowing presentation to
-//! the window assuming you can provide it with a
-//! [`Dmabuf`](crate::backend::allocator::dmabuf::Dmabuf). The X11 backend is also an input
-//! provider, and is accessible in the [`x11`] module, gated by the `backend_x11` cargo feature.
+//! the window assuming you can provide it with a [`Dmabuf`](crate::backend::allocator::dmabuf::Dmabuf).
+//! The X11 backend is also an input provider, and is accessible in the [`x11`] module, gated by
+//! the `backend_x11` cargo feature.
 //!
 //! ## Winit backend
 //!
@@ -79,6 +79,7 @@
 //! does not integrate into calloop too well. This backend is generally quite helpful for
 //! development and debugging. That backend is both a renderer and an input provider, and is
 //! accessible in the [`winit`] module, gated by the `backend_winit` cargo feature.
+//!
 
 pub mod allocator;
 pub mod input;
@@ -128,13 +129,13 @@ pub enum SwapBuffersError {
     ContextLost(Box<dyn std::error::Error + Send + Sync>),
     /// A temporary condition caused to rendering to fail.
     ///
-    /// Depending on the underlying error this *might* require fixing internal state of the
-    /// rendering backend, but failures mapped to `TemporaryFailure` are always recoverable
-    /// without re-creating the entire stack, as is represented by `ContextLost`.
+    /// Depending on the underlying error this *might* require fixing internal state of the rendering backend,
+    /// but failures mapped to `TemporaryFailure` are always recoverable without re-creating the entire stack,
+    /// as is represented by `ContextLost`.
     ///
-    /// Proceed after investigating the source to reschedule another full rendering step or just
-    /// this page_flip at a later time. If the root cause cannot be discovered and subsequent
-    /// renderings also fail, it is advised to fallback to recreation.
+    /// Proceed after investigating the source to reschedule another full rendering step or just this page_flip at a later time.
+    /// If the root cause cannot be discovered and subsequent renderings also fail, it is advised to fallback to
+    /// recreation.
     #[error("A temporary condition caused the page flip to fail: {0}")]
     TemporaryFailure(Box<dyn std::error::Error + Send + Sync>),
 }

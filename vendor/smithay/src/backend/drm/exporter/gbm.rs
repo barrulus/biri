@@ -5,20 +5,23 @@ use std::os::unix::io::AsFd;
 use drm::node::DrmNode;
 
 use super::{ExportBuffer, ExportFramebuffer};
-use crate::backend::allocator::dmabuf::AsDmabuf;
-use crate::backend::allocator::gbm::{GbmBuffer, GbmConvertError};
-use crate::backend::drm::DrmDeviceFd;
 #[cfg(feature = "wayland_frontend")]
 use crate::backend::drm::gbm::framebuffer_from_wayland_buffer;
-use crate::backend::drm::gbm::{
-    Error as GbmError, GbmFramebuffer, framebuffer_from_bo, framebuffer_from_dmabuf,
+use crate::backend::{
+    allocator::{
+        dmabuf::AsDmabuf,
+        gbm::{GbmBuffer, GbmConvertError},
+    },
+    drm::{
+        DrmDeviceFd,
+        gbm::{Error as GbmError, GbmFramebuffer, framebuffer_from_bo, framebuffer_from_dmabuf},
+    },
 };
 
 /// Error for [`GbmFramebufferExporter`]
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Exporting the [`GbmBuffer`] as a [`Dmabuf`](crate::backend::allocator::dmabuf::Dmabuf)
-    /// failed
+    /// Exporting the [`GbmBuffer`] as a [`Dmabuf`](crate::backend::allocator::dmabuf::Dmabuf) failed
     #[error(transparent)]
     Dmabuf(#[from] GbmConvertError),
     /// Exporting the [`GbmBuffer`] failed
@@ -104,16 +107,13 @@ impl<A: AsFd + 'static> ExportFramebuffer<GbmBuffer> for GbmFramebufferExporter<
                     let node = crate::wayland::dmabuf::get_dmabuf(buffer).unwrap().node();
                     self.import_node == node
                 }
-                // Arguably we need specialization here. If the renderer (which we have in
-                // `element_config`, which calls this function) has `ImportEGL`, we
-                // can verify that `EGLBufferRender` is some, which means we have the renderer
-                // advertised via wl_drm, which means this is probably fine.
-                // If we don't have `ImportEGL` or `EGLBufferReader` is none, we should reject this,
-                // but we don't want to require `ImportEGL`.
+                // Arguably we need specialization here. If the renderer (which we have in `element_config`, which calls this function)
+                // has `ImportEGL`, we can verify that `EGLBufferRender` is some, which means we have the renderer advertised via wl_drm,
+                // which means this is probably fine.
+                // If we don't have `ImportEGL` or `EGLBufferReader` is none, we should reject this, but we don't want to require `ImportEGL`.
                 //
-                // So for now hope that `gbm_framebuffer_from_wayland_buffer` is smart enough to
-                // deal with this correctly. (And most modern compositor don't use
-                // wl_drm anyway.)
+                // So for now hope that `gbm_framebuffer_from_wayland_buffer` is smart enough to deal with this correctly.
+                // (And most modern compositor don't use wl_drm anyway.)
                 Some(crate::backend::renderer::BufferType::Egl) => true,
                 _ => false,
             },

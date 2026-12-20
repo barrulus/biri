@@ -1,28 +1,25 @@
 //! Implementation of the multi-gpu [`GraphicsApi`] using
 //! user provided GBM devices and OpenGL ES for rendering.
 
-use std::borrow::Borrow;
-#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
-use std::borrow::BorrowMut;
-use std::collections::HashMap;
-use std::fmt;
-use std::os::unix::prelude::AsFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use tracing::warn;
 #[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
 use wayland_server::protocol::wl_buffer;
 
-use crate::backend::SwapBuffersError;
-use crate::backend::allocator::Allocator;
-use crate::backend::allocator::dmabuf::{AnyError, Dmabuf, DmabufAllocator};
-use crate::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use crate::backend::drm::{CreateDrmNodeError, DrmNode};
-use crate::backend::egl::context::ContextPriority;
-use crate::backend::egl::{EGLContext, EGLDisplay, Error as EGLError};
-use crate::backend::renderer::gles::{GlesError, GlesRenderer};
-use crate::backend::renderer::multigpu::{ApiDevice, Error as MultiError, GraphicsApi};
-use crate::backend::renderer::{Renderer, RendererSuper};
+use crate::backend::{
+    SwapBuffersError,
+    allocator::{
+        Allocator,
+        dmabuf::{AnyError, Dmabuf, DmabufAllocator},
+        gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+    },
+    drm::{CreateDrmNodeError, DrmNode},
+    egl::{EGLContext, EGLDisplay, Error as EGLError, context::ContextPriority},
+    renderer::{
+        Renderer, RendererSuper,
+        gles::{GlesError, GlesRenderer},
+        multigpu::{ApiDevice, Error as MultiError, GraphicsApi},
+    },
+};
 #[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
 use crate::{
     backend::{
@@ -30,12 +27,19 @@ use crate::{
         egl::display::EGLBufferReader,
         renderer::{
             Bind, ExportMem, ImportDma, ImportEgl, ImportMem,
-            multigpu::{
-                Error as MultigpuError, MultiRenderer, MultiTexture, import_dmabuf_internal,
-            },
+            multigpu::{Error as MultigpuError, MultiRenderer, MultiTexture, import_dmabuf_internal},
         },
     },
     utils::{Buffer as BufferCoords, Rectangle},
+};
+#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
+use std::borrow::BorrowMut;
+use std::{
+    borrow::Borrow,
+    collections::HashMap,
+    fmt,
+    os::unix::prelude::AsFd,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Errors raised by the [`GbmGlesBackend`]
@@ -108,12 +112,10 @@ impl<R, A: AsFd + Clone + Send + 'static> GbmGlesBackend<R, A> {
         }
     }
 
-    /// Initialize a new [`GbmGlesBackend`] with a [`ContextPriority`] for instantiating
-    /// [`GlesRenderer`]s
+    /// Initialize a new [`GbmGlesBackend`] with a [`ContextPriority`] for instantiating [`GlesRenderer`]s
     ///
-    /// Note: This is mutually exclusive with
-    /// [`GbmGlesBackend::with_factory`](GbmGlesBackend::with_factory), but you can create an
-    /// [`EGLContext`] with a specific [`ContextPriority`] within your factory.
+    /// Note: This is mutually exclusive with [`GbmGlesBackend::with_factory`](GbmGlesBackend::with_factory),
+    /// but you can create an [`EGLContext`] with a specific [`ContextPriority`] within your factory.
     /// See [`EGLContext::new_with_priority`] for more information.
     pub fn with_context_priority(priority: ContextPriority) -> Self {
         Self {
@@ -151,10 +153,8 @@ impl<R, A: AsFd + Clone + Send + 'static> GbmGlesBackend<R, A> {
     }
 }
 
-impl<
-    R: From<GlesRenderer> + Renderer<Error = GlesError> + Borrow<GlesRenderer>,
-    A: AsFd + Clone + 'static,
-> GraphicsApi for GbmGlesBackend<R, A>
+impl<R: From<GlesRenderer> + Renderer<Error = GlesError> + Borrow<GlesRenderer>, A: AsFd + Clone + 'static>
+    GraphicsApi for GbmGlesBackend<R, A>
 {
     type Device = GbmGlesDevice<R>;
     type Error = Error;
@@ -182,11 +182,9 @@ impl<
                 let renderer = if let Some(factory) = self.factory.as_ref() {
                     factory(display)?.into()
                 } else {
-                    let context = EGLContext::new_with_priority(
-                        display,
-                        self.context_priority.unwrap_or_default(),
-                    )
-                    .map_err(Error::Egl)?;
+                    let context =
+                        EGLContext::new_with_priority(display, self.context_priority.unwrap_or_default())
+                            .map_err(Error::Egl)?;
                     unsafe { GlesRenderer::new(context).map_err(Error::Gl)? }.into()
                 };
 
@@ -309,9 +307,9 @@ where
         if let Some(dmabuf) = Self::try_import_egl(self.render.renderer_mut(), buffer)
             .ok()
             .or_else(|| {
-                self.target.as_mut().and_then(|renderer| {
-                    Self::try_import_egl(renderer.device.renderer_mut(), buffer).ok()
-                })
+                self.target
+                    .as_mut()
+                    .and_then(|renderer| Self::try_import_egl(renderer.device.renderer_mut(), buffer).ok())
             })
             .or_else(|| {
                 self.other_renderers
@@ -331,9 +329,7 @@ where
             );
             if res.is_ok() {
                 if let Some(surface) = surface {
-                    surface
-                        .data_map
-                        .insert_if_missing_threadsafe(|| texture_ref);
+                    surface.data_map.insert_if_missing_threadsafe(|| texture_ref);
                 }
             }
             return res;
@@ -367,16 +363,14 @@ where
             .iter()
             .any(|ext| ext == "GL_OES_EGL_image")
         {
-            return Err(MultigpuError::Render(GlesError::GLExtensionNotSupported(
-                &["GL_OES_EGL_image"],
-            )));
+            return Err(MultigpuError::Render(GlesError::GLExtensionNotSupported(&[
+                "GL_OES_EGL_image",
+            ])));
         }
 
         if renderer.egl_reader().is_none() {
             return Err(MultigpuError::Render(GlesError::EGLBufferAccessError(
-                crate::backend::egl::BufferAccessError::NotManaged(
-                    crate::backend::egl::EGLError::BadDisplay,
-                ),
+                crate::backend::egl::BufferAccessError::NotManaged(crate::backend::egl::EGLError::BadDisplay),
             )));
         }
 

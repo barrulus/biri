@@ -111,23 +111,26 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_device_v1::{
-    Request as ShapeRequest, Shape, WpCursorShapeDeviceV1 as CursorShapeDevice,
-};
-use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_manager_v1::{
-    Request as ManagerRequest, WpCursorShapeManagerV1 as CursorShapeManager,
-};
+use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_device_v1::Request as ShapeRequest;
+use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_device_v1::Shape;
+use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1 as CursorShapeDevice;
+use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_manager_v1::Request as ManagerRequest;
+use wayland_protocols::wp::cursor_shape::v1::server::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1 as CursorShapeManager;
 use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::ZwpTabletToolV2;
-use wayland_server::backend::GlobalId;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, WEnum, Weak};
+use wayland_server::GlobalDispatch;
+use wayland_server::Resource;
+use wayland_server::WEnum;
+use wayland_server::Weak;
+use wayland_server::{Dispatch, DisplayHandle, backend::GlobalId};
 
+use crate::input::SeatHandler;
+use crate::input::WeakSeat;
 use crate::input::pointer::{CursorIcon, CursorImageStatus, PointerHandle};
 use crate::input::tablet::TabletSeatHandler;
-use crate::input::{SeatHandler, WeakSeat};
 use crate::utils::Serial;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::seat::pointer::allow_setting_cursor;
-use crate::wayland::tablet_manager::{TabletToolUserData, tablet_tool};
+use crate::wayland::seat::{WaylandFocus, pointer::allow_setting_cursor};
+use crate::wayland::tablet_manager::TabletToolUserData;
+use crate::wayland::tablet_manager::tablet_tool;
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 /// State of the cursor shape manager.
@@ -286,8 +289,7 @@ where
                     }
                     CursorShapeDeviceUserDataInner::Tablet(tablet) => {
                         let Ok(tablet) = tablet.upgrade() else {
-                            // When the zwp_tablet_tool_v2 is removed, the wp_cursor_shape_device_v1
-                            // object becomes inert.
+                            // When the zwp_tablet_tool_v2 is removed, the wp_cursor_shape_device_v1 object becomes inert.
                             return;
                         };
                         let tablet_data = match tablet.data::<TabletToolUserData<D>>() {
@@ -299,19 +301,13 @@ where
                             return;
                         };
 
-                        if !tablet_tool::allow_setting_cursor(
-                            &handle,
-                            Serial(serial),
-                            &resource.id(),
-                        ) {
+                        if !tablet_tool::allow_setting_cursor(&handle, Serial(serial), &resource.id()) {
                             return;
                         }
 
                         let cursor_icon = shape_to_cursor_icon(shape);
-                        state.tablet_tool_image(
-                            &handle.arc.descriptor,
-                            CursorImageStatus::Named(cursor_icon),
-                        );
+                        state
+                            .tablet_tool_image(&handle.arc.descriptor, CursorImageStatus::Named(cursor_icon));
                     }
                 }
             }

@@ -1,11 +1,11 @@
-use std::ffi::CStr;
-use std::os::raw::c_void;
-use std::path::PathBuf;
-use std::ptr;
+use std::{ffi::CStr, os::raw::c_void, path::PathBuf, ptr};
 
-use super::ffi::egl::types::EGLDeviceEXT;
-use super::ffi::{self};
-use super::{EGLDisplay, EGLError, Error, wrap_egl_call_bool, wrap_egl_call_ptr};
+use super::{
+    EGLDisplay, EGLError, Error,
+    ffi::{self, egl::types::EGLDeviceEXT},
+    wrap_egl_call_bool, wrap_egl_call_ptr,
+};
+
 #[cfg(feature = "backend_drm")]
 use crate::backend::drm::{DrmNode, NodeType};
 
@@ -19,8 +19,7 @@ pub struct EGLDevice {
 unsafe impl Send for EGLDevice {}
 
 impl EGLDevice {
-    /// Returns an iterator which enumerates over the available [`EGLDevices`](EGLDevice) on the
-    /// system.
+    /// Returns an iterator which enumerates over the available [`EGLDevices`](EGLDevice) on the system.
     ///
     /// This function will return an error if the following extensions are not available:
     /// - [`EGL_EXT_device_base`](https://www.khronos.org/registry/EGL/extensions/EXT/EGL_EXT_device_base.txt)
@@ -35,22 +34,19 @@ impl EGLDevice {
         }
 
         if !extensions.iter().any(|s| s == "EGL_EXT_device_enumeration") {
-            return Err(Error::EglExtensionNotSupported(&[
-                "EGL_EXT_device_enumeration",
-            ]));
+            return Err(Error::EglExtensionNotSupported(&["EGL_EXT_device_enumeration"]));
         }
 
         if !extensions.iter().any(|s| s == "EGL_EXT_device_query") {
             return Err(Error::EglExtensionNotSupported(&["EGL_EXT_device_query"]));
         }
 
-        // Yes, this is marked as `mut` even though the value is never mutated. EGL expects a
-        // mutable pointer for num_devices and will not modify the value if we are asking
-        // for pointers to some EGLDeviceEXT.
+        // Yes, this is marked as `mut` even though the value is never mutated. EGL expects a mutable pointer
+        // for num_devices and will not modify the value if we are asking for pointers to some EGLDeviceEXT.
         let mut device_amount = 0;
         wrap_egl_call_bool(|| unsafe {
-            // Passing 0 for max devices and a null-pointer for devices is safe because we indicate
-            // we only want the number of devices.
+            // Passing 0 for max devices and a null-pointer for devices is safe because we indicate we only
+            // want the number of devices.
             ffi::egl::QueryDevicesEXT(0, ptr::null_mut(), &mut device_amount)
         })
         .map_err(Error::QueryDevices)?;
@@ -60,8 +56,7 @@ impl EGLDevice {
         wrap_egl_call_bool(|| unsafe {
             // SAFETY:
             // - Vector used as pointer is correct size.
-            // - Device amount will accommodate all available devices because we have checked the
-            //   size earlier.
+            // - Device amount will accommodate all available devices because we have checked the size earlier.
             ffi::egl::QueryDevicesEXT(device_amount, devices.as_mut_ptr(), &mut device_amount)
         })
         .map_err(Error::QueryDevices)?;
@@ -76,8 +71,7 @@ impl EGLDevice {
         Ok(devices
             .into_iter()
             .map(|device| {
-                // SAFETY: We have queried that the extensions are valid and the device pointer is
-                // valid.
+                // SAFETY: We have queried that the extensions are valid and the device pointer is valid.
                 let device_extensions = unsafe { device_extensions(device) }?;
                 Ok(EGLDevice {
                     inner: device,
@@ -122,15 +116,13 @@ impl EGLDevice {
 
         // Per the EGL specification:
         //
-        // > Functions with a return type of EGLDeviceEXT will return this value on failure:
-        // > EGL_NO_DEVICE_EXT
+        // > Functions with a return type of EGLDeviceEXT will return this value on failure: EGL_NO_DEVICE_EXT
         if device == ffi::egl::NO_DEVICE_EXT {
             return Err(Error::DisplayNotSupported);
         }
 
         // SAFETY: We have queried that the extensions are valid and the device pointer is valid.
-        let device_extensions =
-            unsafe { device_extensions(device) }.map_err(Error::QueryDevices)?;
+        let device_extensions = unsafe { device_extensions(device) }.map_err(Error::QueryDevices)?;
         Ok(EGLDevice {
             inner: device,
             device_extensions,
@@ -162,9 +154,9 @@ impl EGLDevice {
             }
 
             // This is safe because of the following:
-            // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as
-            //    long as the EGLDisplay is valid. Since the pointer is only used in this function,
-            //    the lifetime of the pointer will fulfil Rust's CStr requirements on lifetime.
+            // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as long
+            //    as the EGLDisplay is valid. Since the pointer is only used in this function, the
+            //    lifetime of the pointer will fulfil Rust's CStr requirements on lifetime.
             // 2) The string returned by EGL is null terminated.
             let device_path = unsafe { CStr::from_ptr(raw_path) }
                 .to_str()
@@ -200,9 +192,9 @@ impl EGLDevice {
             }
 
             // This is safe because of the following:
-            // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as
-            //    long as the EGLDisplay is valid. Since the pointer is only used in this function,
-            //    the lifetime of the pointer will fulfil Rust's CStr requirements on lifetime.
+            // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as long
+            //    as the EGLDisplay is valid. Since the pointer is only used in this function, the
+            //    lifetime of the pointer will fulfil Rust's CStr requirements on lifetime.
             // 2) The string returned by EGL is null terminated.
             let device_path = unsafe { CStr::from_ptr(raw_path) }
                 .to_str()
@@ -243,15 +235,13 @@ impl EGLDevice {
         }
     }
 
-    /// Queries if device is not backed by any actual device node and simply renders into client
-    /// memory.
+    /// Queries if device is not backed by any actual device node and simply renders into client memory.
     ///
     /// Note: This simply tests presence of the [`EGL_MESA_device_software`](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/docs/_extra/specs/EGL_MESA_device_software.txt) extension.
     pub fn is_software(&self) -> bool {
-        // Note: EGL_MESA_device_software requires EGL_EXT_device_query which we already test for
-        // initializing the device, so there is no need to re-test it here again.
-        self.extensions()
-            .contains(&"EGL_MESA_device_software".to_owned())
+        // Note: EGL_MESA_device_software requires EGL_EXT_device_query which we already test for initializing the device,
+        // so there is no need to re-test it here again.
+        self.extensions().contains(&"EGL_MESA_device_software".to_owned())
     }
 
     /// Returns the pointer to the raw [`EGLDevice`].
@@ -276,8 +266,8 @@ unsafe fn device_extensions(device: EGLDeviceEXT) -> Result<Vec<String>, EGLErro
     })?;
 
     // SAFETY:
-    // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as long as the
-    //    EGLDisplay is valid. Safety requirements for the function ensure this.
+    // 1) The string returned by `eglQueryDeviceStringEXT` is string which will exist as long
+    //    as the EGLDisplay is valid. Safety requirements for the function ensure this.
     // 2) The string returned by EGL is null terminated.
     let c_extensions = unsafe { CStr::from_ptr(raw_extensions) };
 
@@ -285,8 +275,7 @@ unsafe fn device_extensions(device: EGLDeviceEXT) -> Result<Vec<String>, EGLErro
         .to_str()
         // EGL ensures the string is valid UTF-8
         .expect("Non-UTF8 device extension name")
-        // Each extension is space separated (0x20) in the pointer, so strlen cannot return an
-        // improper length.
+        // Each extension is space separated (0x20) in the pointer, so strlen cannot return an improper length.
         .split_whitespace()
         // Take an owned copy so we do not point to garbage if EGL somehow vanishes.
         .map(ToOwned::to_owned)

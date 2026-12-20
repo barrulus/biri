@@ -1,11 +1,16 @@
 //! Pointer-related types for smithay's input abstraction
 
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
 
-use crate::backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime};
-use crate::input::{Grab, GrabOp, Seat, SeatHandler};
-use crate::utils::{IsAlive, Logical, Point, Serial};
+use crate::{
+    backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime},
+    input::{Grab, GrabOp, Seat, SeatHandler},
+    utils::Serial,
+    utils::{IsAlive, Logical, Point},
+};
 
 mod cursor_image;
 pub use cursor_icon::CursorIcon;
@@ -149,8 +154,8 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
                 #[cfg(feature = "wayland_frontend")]
                 wl_pointer: crate::wayland::seat::pointer::WlPointerHandle::default(),
                 #[cfg(feature = "wayland_frontend")]
-                wp_pointer_gestures:
-                    crate::wayland::pointer_gestures::WpPointerGesturePointerHandle::default(),
+                wp_pointer_gestures: crate::wayland::pointer_gestures::WpPointerGesturePointerHandle::default(
+                ),
                 #[cfg(feature = "wayland_frontend")]
                 wp_relative: crate::wayland::relative_pointer::WpRelativePointerHandle::default(),
                 span: info_span!("input_pointer"),
@@ -164,13 +169,7 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
     ///
     /// Overwrites any current grab.
     #[instrument(level = "debug", parent = &self.arc.span, skip(self, data, grab))]
-    pub fn set_grab<G: PointerGrab<D> + 'static>(
-        &self,
-        data: &mut D,
-        grab: G,
-        serial: Serial,
-        focus: Focus,
-    ) {
+    pub fn set_grab<G: PointerGrab<D> + 'static>(&self, data: &mut D, grab: G, serial: Serial, focus: Focus) {
         let seat = self.get_seat(data);
 
         let mut grab_lock = self.arc.grab.lock().unwrap();
@@ -265,8 +264,9 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
     /// You provide the new location of the pointer, in the form of:
     ///
     /// - The coordinates of the pointer in the global compositor space
-    /// - The surface on top of which the cursor is, and the coordinates of its origin in the global
-    ///   compositor space (or `None` of the pointer is not on top of a client surface).
+    /// - The surface on top of which the cursor is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the pointer is not
+    ///   on top of a client surface).
     ///
     /// This will internally take care of notifying the appropriate client objects
     /// of enter/motion/leave events.
@@ -278,12 +278,7 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
         event: &MotionEvent,
     ) {
         self.run_grab_with_inner_handle(data, |data, handle, grab| {
-            handle
-                .inner
-                .lock()
-                .unwrap()
-                .pending_focus
-                .clone_from(&focus);
+            handle.inner.lock().unwrap().pending_focus.clone_from(&focus);
             grab.motion(data, handle, focus, event);
         });
     }
@@ -301,12 +296,7 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
         event: &RelativeMotionEvent,
     ) {
         self.run_grab_with_inner_handle(data, |data, handle, grab| {
-            handle
-                .inner
-                .lock()
-                .unwrap()
-                .pending_focus
-                .clone_from(&focus);
+            handle.inner.lock().unwrap().pending_focus.clone_from(&focus);
             grab.relative_motion(data, handle, focus, event);
         });
     }
@@ -320,12 +310,7 @@ impl<D: SeatHandler + 'static> PointerHandle<D> {
         self.run_grab_with_inner_handle(data, |data, handle, grab| {
             match event.state {
                 ButtonState::Pressed => {
-                    handle
-                        .inner
-                        .lock()
-                        .unwrap()
-                        .pressed_buttons
-                        .push(event.button);
+                    handle.inner.lock().unwrap().pressed_buttons.push(event.button);
                 }
                 ButtonState::Released => {
                     handle
@@ -597,8 +582,9 @@ impl<D: SeatHandler + 'static> PointerInnerHandle<'_, D> {
     /// You provide the new location of the pointer, in the form of:
     ///
     /// - The coordinates of the pointer in the global compositor space
-    /// - The surface on top of which the cursor is, and the coordinates of its origin in the global
-    ///   compositor space (or `None` of the pointer is not on top of a client surface).
+    /// - The surface on top of which the cursor is, and the coordinates of its
+    ///   origin in the global compositor space (or `None` of the pointer is not
+    ///   on top of a client surface).
     ///
     /// This will internally take care of notifying the appropriate client objects
     /// of enter/motion/leave events.
@@ -608,10 +594,7 @@ impl<D: SeatHandler + 'static> PointerInnerHandle<'_, D> {
         focus: Option<(<D as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
-        self.inner
-            .lock()
-            .unwrap()
-            .motion(data, self.seat, focus, event);
+        self.inner.lock().unwrap().motion(data, self.seat, focus, event);
     }
 
     /// Notify about relative pointer motion
@@ -876,23 +859,13 @@ impl<D: SeatHandler + 'static> PointerInternal<D> {
         }
     }
 
-    fn gesture_swipe_begin(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        event: &GestureSwipeBeginEvent,
-    ) {
+    fn gesture_swipe_begin(&mut self, data: &mut D, seat: &Seat<D>, event: &GestureSwipeBeginEvent) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.gesture_swipe_begin(seat, data, event);
         }
     }
 
-    fn gesture_swipe_update(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        event: &GestureSwipeUpdateEvent,
-    ) {
+    fn gesture_swipe_update(&mut self, data: &mut D, seat: &Seat<D>, event: &GestureSwipeUpdateEvent) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.gesture_swipe_update(seat, data, event);
         }
@@ -904,23 +877,13 @@ impl<D: SeatHandler + 'static> PointerInternal<D> {
         }
     }
 
-    fn gesture_pinch_begin(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        event: &GesturePinchBeginEvent,
-    ) {
+    fn gesture_pinch_begin(&mut self, data: &mut D, seat: &Seat<D>, event: &GesturePinchBeginEvent) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.gesture_pinch_begin(seat, data, event);
         }
     }
 
-    fn gesture_pinch_update(
-        &mut self,
-        data: &mut D,
-        seat: &Seat<D>,
-        event: &GesturePinchUpdateEvent,
-    ) {
+    fn gesture_pinch_update(&mut self, data: &mut D, seat: &Seat<D>, event: &GesturePinchUpdateEvent) {
         if let Some((focused, _)) = self.focus.as_mut() {
             focused.gesture_pinch_update(seat, data, event);
         }
@@ -991,9 +954,7 @@ pub struct ButtonEvent {
     /// The button is a button code as defined in the
     /// Linux kernel's linux/input-event-codes.h header file, e.g. BTN_LEFT.
     ///
-    /// Any 16-bit button code value is reserved for future additions to the kernel's event code
-    /// list. All other button codes above 0xFFFF are currently undefined but may be used in future
-    /// versions of this protocol.
+    /// Any 16-bit button code value is reserved for future additions to the kernel's event code list. All other button codes above 0xFFFF are currently undefined but may be used in future versions of this protocol.
     pub button: u32,
     /// Physical state of the button
     pub state: ButtonState,
@@ -1123,10 +1084,7 @@ impl AxisFrame {
     pub fn new(time: InputTime) -> Self {
         AxisFrame {
             source: None,
-            relative_direction: (
-                AxisRelativeDirection::Identical,
-                AxisRelativeDirection::Identical,
-            ),
+            relative_direction: (AxisRelativeDirection::Identical, AxisRelativeDirection::Identical),
             time,
             axis: (0.0, 0.0),
             v120: None,
@@ -1147,11 +1105,7 @@ impl AxisFrame {
     }
 
     /// Specify the direction of the physical motion, relative to axis direction
-    pub fn relative_direction(
-        mut self,
-        axis: Axis,
-        relative_direction: AxisRelativeDirection,
-    ) -> Self {
+    pub fn relative_direction(mut self, axis: Axis, relative_direction: AxisRelativeDirection) -> Self {
         match axis {
             Axis::Horizontal => {
                 self.relative_direction.0 = relative_direction;

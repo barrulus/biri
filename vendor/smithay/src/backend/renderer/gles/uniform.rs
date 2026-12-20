@@ -2,8 +2,7 @@ use std::borrow::Cow;
 
 use super::GlesError;
 
-/// Different value types of a shader uniform variable for the
-/// [`GlesRenderer`](super::GlesRenderer).
+/// Different value types of a shader uniform variable for the [`GlesRenderer`](super::GlesRenderer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UniformType {
     /// A single float
@@ -281,27 +280,16 @@ impl UniformValue {
             UniformValue::_1f(v0) => unsafe { gl.Uniform1f(desc.location, *v0) },
             UniformValue::_2f(v0, v1) => unsafe { gl.Uniform2f(desc.location, *v0, *v1) },
             UniformValue::_3f(v0, v1, v2) => unsafe { gl.Uniform3f(desc.location, *v0, *v1, *v2) },
-            UniformValue::_4f(v0, v1, v2, v3) => unsafe {
-                gl.Uniform4f(desc.location, *v0, *v1, *v2, *v3)
-            },
+            UniformValue::_4f(v0, v1, v2, v3) => unsafe { gl.Uniform4f(desc.location, *v0, *v1, *v2, *v3) },
             UniformValue::_1i(v0) => unsafe { gl.Uniform1i(desc.location, *v0) },
             UniformValue::_2i(v0, v1) => unsafe { gl.Uniform2i(desc.location, *v0, *v1) },
             UniformValue::_3i(v0, v1, v2) => unsafe { gl.Uniform3i(desc.location, *v0, *v1, *v2) },
-            UniformValue::_4i(v0, v1, v2, v3) => unsafe {
-                gl.Uniform4i(desc.location, *v0, *v1, *v2, *v3)
-            },
+            UniformValue::_4i(v0, v1, v2, v3) => unsafe { gl.Uniform4i(desc.location, *v0, *v1, *v2, *v3) },
             UniformValue::_1ui(v0) => unsafe { gl.Uniform1ui(desc.location, *v0) },
             UniformValue::_2ui(v0, v1) => unsafe { gl.Uniform2ui(desc.location, *v0, *v1) },
-            UniformValue::_3ui(v0, v1, v2) => unsafe {
-                gl.Uniform3ui(desc.location, *v0, *v1, *v2)
-            },
-            UniformValue::_4ui(v0, v1, v2, v3) => unsafe {
-                gl.Uniform4ui(desc.location, *v0, *v1, *v2, *v3)
-            },
-            UniformValue::Matrix2x2 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::_3ui(v0, v1, v2) => unsafe { gl.Uniform3ui(desc.location, *v0, *v1, *v2) },
+            UniformValue::_4ui(v0, v1, v2, v3) => unsafe { gl.Uniform4ui(desc.location, *v0, *v1, *v2, *v3) },
+            UniformValue::Matrix2x2 { matrices, transpose } => unsafe {
                 gl.UniformMatrix2fv(
                     desc.location,
                     matrices.len() as i32,
@@ -309,10 +297,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix2x3 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix2x3 { matrices, transpose } => unsafe {
                 gl.UniformMatrix2x3fv(
                     desc.location,
                     matrices.len() as i32,
@@ -320,10 +305,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix2x4 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix2x4 { matrices, transpose } => unsafe {
                 gl.UniformMatrix2x4fv(
                     desc.location,
                     matrices.len() as i32,
@@ -331,10 +313,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix3x2 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix3x2 { matrices, transpose } => unsafe {
                 gl.UniformMatrix3x2fv(
                     desc.location,
                     matrices.len() as i32,
@@ -342,10 +321,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix3x3 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix3x3 { matrices, transpose } => unsafe {
                 gl.UniformMatrix3fv(
                     desc.location,
                     matrices.len() as i32,
@@ -353,10 +329,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix3x4 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix3x4 { matrices, transpose } => unsafe {
                 gl.UniformMatrix3x4fv(
                     desc.location,
                     matrices.len() as i32,
@@ -364,10 +337,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix4x2 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix4x2 { matrices, transpose } => unsafe {
                 gl.UniformMatrix4x2fv(
                     desc.location,
                     matrices.len() as i32,
@@ -375,10 +345,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix4x3 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix4x3 { matrices, transpose } => unsafe {
                 gl.UniformMatrix4x3fv(
                     desc.location,
                     matrices.len() as i32,
@@ -386,10 +353,7 @@ impl UniformValue {
                     matrices.as_ptr() as *const _,
                 )
             },
-            UniformValue::Matrix4x4 {
-                matrices,
-                transpose,
-            } => unsafe {
+            UniformValue::Matrix4x4 { matrices, transpose } => unsafe {
                 gl.UniformMatrix4fv(
                     desc.location,
                     matrices.len() as i32,

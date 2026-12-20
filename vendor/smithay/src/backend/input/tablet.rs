@@ -1,21 +1,18 @@
-use bitflags::bitflags;
-
 use super::{AbsolutePositionEvent, ButtonState, Event, InputBackend, UnusedEvent};
 use crate::utils::{Logical, Point};
+use bitflags::bitflags;
 
 /// Description of physical tablet tool
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct TabletToolDescriptor {
-    /// The tool type is the high-level type of the tool and usually decides the interaction
-    /// expected from this tool.
+    /// The tool type is the high-level type of the tool and usually decides the interaction expected from this tool.
     pub tool_type: TabletToolType,
     /// Unique hardware serial number of the tool
     pub hardware_serial: u64,
     /// Hardware id in Wacom’s format
     pub hardware_id_wacom: u64,
     /// Tool capabilities
-    /// Notifies the client of any capabilities of this tool, beyond the main set of x/y axes and
-    /// tip up/down detection
+    /// Notifies the client of any capabilities of this tool, beyond the main set of x/y axes and tip up/down detection
     pub capabilities: TabletToolCapabilities,
 }
 
@@ -94,11 +91,9 @@ pub trait TabletToolEvent<B: InputBackend>: AbsolutePositionEvent<B> {
         self.tilt_x_has_changed() || self.tilt_y_has_changed()
     }
 
-    /// Delta on the x axis between the last and new pointer device position interpreted as pixel
-    /// movement
+    /// Delta on the x axis between the last and new pointer device position interpreted as pixel movement
     fn delta_x(&self) -> f64;
-    /// Delta on the y axis between the last and new pointer device position interpreted as pixel
-    /// movement
+    /// Delta on the y axis between the last and new pointer device position interpreted as pixel movement
     fn delta_y(&self) -> f64;
 
     /// If this axis does not exist on the current tool, this function returns 0.
@@ -107,8 +102,7 @@ pub trait TabletToolEvent<B: InputBackend>: AbsolutePositionEvent<B> {
     /// Check if the distance axis was updated in this event.
     fn distance_has_changed(&self) -> bool;
 
-    /// Returns the current pressure being applied on the tool in use, normalized to the range [0,
-    /// 1].
+    /// Returns the current pressure being applied on the tool in use, normalized to the range [0, 1].
     ///
     /// If this axis does not exist on the current tool, this function returns 0.
     fn pressure(&self) -> f64;
@@ -156,12 +150,10 @@ pub trait TabletToolEvent<B: InputBackend>: AbsolutePositionEvent<B> {
     /// Check if the tilt y axis was updated in this event.
     fn tilt_y_has_changed(&self) -> bool;
 
-    /// Returns the current z rotation of the tool in degrees, clockwise from the tool's logical
-    /// neutral position.
+    /// Returns the current z rotation of the tool in degrees, clockwise from the tool's logical neutral position.
     ///
-    /// For tools of type Mouse and Lens the logical neutral position is pointing to the current
-    /// logical north of the tablet. For tools of type Brush, the logical neutral position is
-    /// with the buttons pointing up.
+    /// For tools of type Mouse and Lens the logical neutral position is pointing to the current logical north of the tablet.
+    /// For tools of type Brush, the logical neutral position is with the buttons pointing up.
     ///
     /// If this axis does not exist on the current tool, this function returns 0.
     fn rotation(&self) -> f64;
@@ -316,15 +308,13 @@ impl<B: InputBackend> TabletToolTipEvent<B> for UnusedEvent {
     }
 }
 
-/// Signals that a tool has changed a logical button state on a device with the
-/// DeviceCapability::TabletTool capability.
+/// Signals that a tool has changed a logical button state on a device with the DeviceCapability::TabletTool capability.
 pub trait TabletToolButtonEvent<B: InputBackend>: TabletToolEvent<B> + Event<B> {
     /// Return the button that triggered this event.
     fn button(&self) -> u32;
 
     /// For the button of a TabletToolButtonEvent,
-    /// return the total number of buttons pressed on all devices on the associated seat after the
-    /// event was triggered.
+    /// return the total number of buttons pressed on all devices on the associated seat after the event was triggered.
     fn seat_button_count(&self) -> u32;
 
     /// Return the button state of the event.
@@ -347,8 +337,7 @@ impl<B: InputBackend> TabletToolButtonEvent<B> for UnusedEvent {
 
 /// Common functions all TabletPad-Events implement.
 pub trait TabletPadEvent {
-    /// Returns the mode the button, ring, or strip that triggered this event is in, at the time of
-    /// the event.
+    /// Returns the mode the button, ring, or strip that triggered this event is in, at the time of the event.
     fn mode(&self) -> u32;
 }
 
@@ -358,8 +347,7 @@ impl TabletPadEvent for UnusedEvent {
     }
 }
 
-/// Signals that a pad has changed a logical button state on a device with the
-/// DeviceCapability::TabletPad capability.
+/// Signals that a pad has changed a logical button state on a device with the DeviceCapability::TabletPad capability.
 pub trait TabletPadButtonEvent<B: InputBackend>: TabletPadEvent + Event<B> {
     /// Return the button number that triggered this event, starting at 0.
     fn button(&self) -> u32;
@@ -390,8 +378,7 @@ pub enum TabletPadRingSource {
 pub trait TabletPadRingEvent<B: InputBackend>: TabletPadEvent + Event<B> {
     /// Returns the number of the ring that has changed state, with 0 being the first ring.
     fn number(&self) -> u32;
-    /// Returns the current position of the ring, in degrees clockwise from the northern-most point
-    /// of the ring in the tablet’s current logical orientation.
+    /// Returns the current position of the ring, in degrees clockwise from the northern-most point of the ring in the tablet’s current logical orientation.
     fn position(&self) -> Option<f64>;
     /// Returns the source of the interaction with the ring.
     fn source(&self) -> TabletPadRingSource;

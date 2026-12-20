@@ -1,12 +1,12 @@
 use std::sync::Mutex;
 
-use wayland_protocols::xdg::shell::server::xdg_positioner;
-use wayland_protocols::xdg::shell::server::xdg_positioner::XdgPositioner;
+use crate::{utils::Rectangle, utils::Serial, wayland::Dispatch2};
+
+use wayland_protocols::xdg::shell::server::{xdg_positioner, xdg_positioner::XdgPositioner};
+
 use wayland_server::{DataInit, DisplayHandle, Resource, WEnum};
 
 use super::{PositionerState, XdgShellHandler};
-use crate::utils::{Rectangle, Serial};
-use crate::wayland::Dispatch2;
 
 /*
  * xdg_positioner
@@ -44,12 +44,7 @@ where
                     state.rect_size = (width, height).into();
                 }
             }
-            xdg_positioner::Request::SetAnchorRect {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            xdg_positioner::Request::SetAnchorRect { x, y, width, height } => {
                 if width < 1 || height < 1 {
                     positioner.post_error(
                         xdg_positioner::Error::InvalidInput,
@@ -92,8 +87,8 @@ where
                         "Invalid size for positioner's parent size.",
                     );
                 } else {
-                    state.parent_size = (parent_width > 0 && parent_height > 0)
-                        .then(|| (parent_width, parent_height).into());
+                    state.parent_size =
+                        (parent_width > 0 && parent_height > 0).then(|| (parent_width, parent_height).into());
                 }
             }
             xdg_positioner::Request::SetParentConfigure { serial } => {

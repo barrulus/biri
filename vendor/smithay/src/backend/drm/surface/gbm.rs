@@ -4,9 +4,7 @@ use std::sync::Arc;
 use drm::control::{Mode, connector, crtc, plane};
 use drm::{Device, DriverCapability};
 use indexmap::IndexSet;
-use tracing::{debug, info_span, instrument, trace, warn};
 
-use super::{PlaneConfig, PlaneDamageClips, PlaneState, VrrSupport};
 use crate::backend::SwapBuffersError;
 use crate::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
 use crate::backend::allocator::format::get_opaque;
@@ -17,6 +15,10 @@ use crate::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo};
 use crate::backend::drm::{DrmError, DrmSurface, plane_has_property};
 use crate::backend::renderer::sync::SyncPoint;
 use crate::utils::{DevPath, Physical, Rectangle, Transform};
+
+use tracing::{debug, info_span, instrument, trace, warn};
+
+use super::{PlaneConfig, PlaneDamageClips, PlaneState, VrrSupport};
 
 #[derive(Debug)]
 struct QueuedFb<U> {
@@ -114,12 +116,7 @@ where
         code: Fourcc,
     ) -> Result<(Slot<GbmBuffer>, Swapchain<A>, bool), (A, Error<A::Error>)> {
         // select a format
-        let mut plane_formats = drm
-            .plane_info()
-            .formats
-            .iter()
-            .copied()
-            .collect::<IndexSet<_>>();
+        let mut plane_formats = drm.plane_info().formats.iter().copied().collect::<IndexSet<_>>();
         let opaque_code = get_opaque(code).unwrap_or(code);
         if !plane_formats
             .iter()
@@ -161,17 +158,11 @@ where
             // but we cannot be sure.
             if (plane_formats.len() == 1
                 && plane_formats.iter().next().unwrap().modifier == Modifier::Invalid
-                && renderer_formats
-                    .iter()
-                    .all(|x| x.modifier != Modifier::Invalid)
-                && renderer_formats
-                    .iter()
-                    .any(|x| x.modifier == Modifier::Linear))
+                && renderer_formats.iter().all(|x| x.modifier != Modifier::Invalid)
+                && renderer_formats.iter().any(|x| x.modifier == Modifier::Linear))
                 || (renderer_formats.len() == 1
                     && renderer_formats.first().unwrap().modifier == Modifier::Invalid
-                    && plane_formats
-                        .iter()
-                        .all(|x| x.modifier != Modifier::Invalid)
+                    && plane_formats.iter().all(|x| x.modifier != Modifier::Invalid)
                     && plane_formats.iter().any(|x| x.modifier == Modifier::Linear))
             {
                 vec![Format {
@@ -206,10 +197,10 @@ where
         };
         let format = Format {
             code,
-            modifier: buffer.modifier(), /* no guarantee
-                                          * that this is stable across allocations, but
-                                          * we want to print that here for debugging proposes.
-                                          * It has no further use. */
+            modifier: buffer.modifier(), // no guarantee
+                                         // that this is stable across allocations, but
+                                         // we want to print that here for debugging proposes.
+                                         // It has no further use.
         };
 
         let use_opaque = !plane_formats.iter().any(|f| f.code == code);
@@ -228,8 +219,7 @@ where
         let plane_state = PlaneState {
             handle: drm.plane(),
             config: Some(PlaneConfig {
-                src: Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into())
-                    .to_f64(),
+                src: Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into()).to_f64(),
                 dst: Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into()),
                 alpha: 1.0,
                 transform: Transform::Normal,
@@ -295,8 +285,7 @@ where
     /// when a vblank event is received, that denotes successful scanout of the buffer.
     /// Otherwise the underlying swapchain will eventually run out of buffers.
     ///
-    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with
-    /// [`GbmBufferedSurface::frame_submitted`]
+    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with [`GbmBufferedSurface::frame_submitted`]
     #[profiling::function]
     pub fn queue_buffer(
         &mut self,
@@ -326,13 +315,12 @@ where
 
     /// Marks the current frame as submitted.
     ///
-    /// *Note*: Needs to be called, after the vblank event of the matching
-    /// [`DrmDevice`](super::super::DrmDevice) was received after calling
-    /// [`GbmBufferedSurface::queue_buffer`] on this surface. Otherwise the underlying swapchain
-    /// will run out of buffers eventually.
+    /// *Note*: Needs to be called, after the vblank event of the matching [`DrmDevice`](super::super::DrmDevice)
+    /// was received after calling [`GbmBufferedSurface::queue_buffer`] on this surface.
+    /// Otherwise the underlying swapchain will run out of buffers eventually.
     ///
-    /// Returns the user data that was stored with [`GbmBufferedSurface::queue_buffer`] if a buffer
-    /// was pending, otherwise `None` is returned.
+    /// Returns the user data that was stored with [`GbmBufferedSurface::queue_buffer`] if a buffer was pending, otherwise
+    /// `None` is returned.
     #[profiling::function]
     pub fn frame_submitted(&mut self) -> Result<Option<U>, Error<A::Error>> {
         if let Some((mut pending, user_data)) = self.pending_fb.take() {
@@ -357,8 +345,7 @@ where
         } = self.queued_fb.take().unwrap();
         let handle = slot.userdata().get::<GbmFramebuffer>().unwrap();
         let mode = self.drm.pending_mode();
-        let src =
-            Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into()).to_f64();
+        let src = Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into()).to_f64();
         let dst = Rectangle::from_size((mode.size().0 as i32, mode.size().1 as i32).into());
 
         let damage_clips = damage.and_then(|damage| {
@@ -457,10 +444,9 @@ where
     /// to be used after the next commit.
     ///
     /// **Warning**: You need to make sure, that the connector is not used with another surface
-    /// or was properly removed via `remove_connector` + `commit` before adding it to another
-    /// surface. Behavior if failing to do so is undefined, but might result in rendering errors
-    /// or the connector getting removed from the other surface without updating it's internal
-    /// state.
+    /// or was properly removed via `remove_connector` + `commit` before adding it to another surface.
+    /// Behavior if failing to do so is undefined, but might result in rendering errors or the connector
+    /// getting removed from the other surface without updating it's internal state.
     ///
     /// Fails if the `connector` is not compatible with the underlying [`crtc`](drm::control::crtc)
     /// (e.g. no suitable [`encoder`](drm::control::encoder) may be found)
@@ -473,16 +459,14 @@ where
     /// Tries to mark a [`connector`](drm::control::connector)
     /// for removal on the next commit.    
     pub fn remove_connector(&self, connector: connector::Handle) -> Result<(), Error<A::Error>> {
-        self.drm
-            .remove_connector(connector)
-            .map_err(Error::DrmError)
+        self.drm.remove_connector(connector).map_err(Error::DrmError)
     }
 
     /// Tries to replace the current connector set with the newly provided one on the next commit.
     ///
-    /// Fails if one new `connector` is not compatible with the underlying
-    /// [`crtc`](drm::control::crtc) (e.g. no suitable [`encoder`](drm::control::encoder) may be
-    /// found) or is not compatible with the currently pending
+    /// Fails if one new `connector` is not compatible with the underlying [`crtc`](drm::control::crtc)
+    /// (e.g. no suitable [`encoder`](drm::control::encoder) may be found)
+    /// or is not compatible with the currently pending
     /// [`Mode`](drm::control::Mode).    
     pub fn set_connectors(&self, connectors: &[connector::Handle]) -> Result<(), Error<A::Error>> {
         self.drm.set_connectors(connectors).map_err(Error::DrmError)

@@ -2,40 +2,43 @@ use std::fmt;
 
 use downcast_rs::{Downcast, impl_downcast};
 
+use crate::{
+    backend::input::TouchSlot,
+    input::SeatHandler,
+    utils::{Logical, Point},
+};
+
 use super::{DownEvent, MotionEvent, OrientationEvent, ShapeEvent, TouchInnerHandle, UpEvent};
-use crate::backend::input::TouchSlot;
-use crate::input::SeatHandler;
-use crate::utils::{Logical, Point};
 
 /// A trait to implement a touch grab
 ///
-/// In some context, it is necessary to temporarily change the behavior of the touch handler. This
-/// is typically known as a touch grab. A typical example would be, during a drag'n'drop operation,
+/// In some context, it is necessary to temporarily change the behavior of the touch handler. This is
+/// typically known as a touch grab. A typical example would be, during a drag'n'drop operation,
 /// the underlying surfaces will no longer receive classic pointer event, but rather special events.
 ///
 /// This trait is the interface to intercept regular touch events and change them as needed, its
 /// interface mimics the [`TouchHandle`](super::TouchHandle) interface.
 ///
 /// Any interactions with [`TouchHandle`](super::TouchHandle)
-/// should be done using [`TouchInnerHandle`], as handle is borrowed/locked before grab methods are
-/// called, so calling methods on [`TouchHandle`](super::TouchHandle) would result in a deadlock.
+/// should be done using [`TouchInnerHandle`], as handle is borrowed/locked before grab methods are called,
+/// so calling methods on [`TouchHandle`](super::TouchHandle) would result in a deadlock.
 ///
 /// If your logic decides that the grab should end, both [`TouchInnerHandle`]
 /// and [`TouchHandle`](super::TouchHandle) have
 /// a method to change it.
 ///
-/// When your grab ends (either as you requested it or if it was forcefully cancelled by the
-/// server), the struct implementing this trait will be dropped. As such you should put clean-up
-/// logic in the destructor, rather than trying to guess when the grab will end.
+/// When your grab ends (either as you requested it or if it was forcefully cancelled by the server),
+/// the struct implementing this trait will be dropped. As such you should put clean-up logic in the destructor,
+/// rather than trying to guess when the grab will end.
 pub trait TouchGrab<D: SeatHandler>: Send + Downcast {
     /// A new touch point appeared
     ///
     /// This method allows you attach additional behavior to a down event, possibly altering it.
-    /// You generally will want to invoke [`TouchInnerHandle::down`] as part of your processing. If
-    /// you don't, the rest of the compositor will behave as if the down event never occurred.
+    /// You generally will want to invoke [`TouchInnerHandle::down`] as part of your processing. If you
+    /// don't, the rest of the compositor will behave as if the down event never occurred.
     ///
-    /// Some grabs (such as drag'n'drop, shell resize and motion) drop down events while they are
-    /// active, the default touch grab will keep the focus on the surface that started the grab.
+    /// Some grabs (such as drag'n'drop, shell resize and motion) drop down events while they are active,
+    /// the default touch grab will keep the focus on the surface that started the grab.
     fn down(
         &mut self,
         data: &mut D,
@@ -49,8 +52,8 @@ pub trait TouchGrab<D: SeatHandler>: Send + Downcast {
     /// You generally will want to invoke [`TouchInnerHandle::up`] as part of your processing.
     /// If you don't, the rest of the compositor will behave as if the up event never occurred.
     ///
-    /// Some grabs (such as drag'n'drop, shell resize and motion) drop up events while they are
-    /// active, but will end when the touch point that initiated the grab disappeared.
+    /// Some grabs (such as drag'n'drop, shell resize and motion) drop up events while they are active,
+    /// but will end when the touch point that initiated the grab disappeared.
     fn up(&mut self, data: &mut D, handle: &mut TouchInnerHandle<'_, D>, event: &UpEvent);
 
     /// A touch point has changed coordinates.
@@ -92,12 +95,7 @@ pub trait TouchGrab<D: SeatHandler>: Send + Downcast {
     fn shape(&mut self, data: &mut D, handle: &mut TouchInnerHandle<'_, D>, event: &ShapeEvent);
 
     /// A touch point has changed its orientation.
-    fn orientation(
-        &mut self,
-        data: &mut D,
-        handle: &mut TouchInnerHandle<'_, D>,
-        event: &OrientationEvent,
-    );
+    fn orientation(&mut self, data: &mut D, handle: &mut TouchInnerHandle<'_, D>, event: &OrientationEvent);
 
     /// The data about the event that started the grab.
     fn start_data(&self) -> &GrabStartData<D>;
@@ -187,12 +185,7 @@ impl<D: SeatHandler + 'static> TouchGrab<D> for DefaultGrab {
         handle.shape(data, event)
     }
 
-    fn orientation(
-        &mut self,
-        data: &mut D,
-        handle: &mut TouchInnerHandle<'_, D>,
-        event: &OrientationEvent,
-    ) {
+    fn orientation(&mut self, data: &mut D, handle: &mut TouchInnerHandle<'_, D>, event: &OrientationEvent) {
         handle.orientation(data, event)
     }
 
@@ -276,12 +269,7 @@ impl<D: SeatHandler + 'static> TouchGrab<D> for TouchDownGrab<D> {
         handle.shape(data, event)
     }
 
-    fn orientation(
-        &mut self,
-        data: &mut D,
-        handle: &mut TouchInnerHandle<'_, D>,
-        event: &OrientationEvent,
-    ) {
+    fn orientation(&mut self, data: &mut D, handle: &mut TouchInnerHandle<'_, D>, event: &OrientationEvent) {
         handle.orientation(data, event)
     }
 

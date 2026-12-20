@@ -1,30 +1,37 @@
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
-use wayland_server::backend::{ClientId, ObjectId};
-use wayland_server::protocol::wl_pointer::{
-    self, Axis as WlAxis, AxisSource as WlAxisSource, ButtonState as WlButtonState, Request,
-    WlPointer,
+use wayland_server::{
+    Client, DisplayHandle, Resource, Weak,
+    backend::{ClientId, ObjectId},
+    protocol::{
+        wl_pointer::{
+            self, Axis as WlAxis, AxisSource as WlAxisSource, ButtonState as WlButtonState, Request,
+            WlPointer,
+        },
+        wl_surface::WlSurface,
+    },
 };
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DisplayHandle, Resource, Weak};
+
+use crate::{
+    backend::input::{Axis, AxisSource, ButtonState, InputTime},
+    input::{
+        Seat,
+        pointer::{
+            AxisFrame, ButtonEvent, CursorImageAttributes, CursorImageStatus, GestureHoldBeginEvent,
+            GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+            GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent,
+            PointerHandle, PointerRc, PointerTarget, RelativeMotionEvent,
+        },
+    },
+    utils::{Client as ClientCoords, Point, Serial, iter::new_locked_obj_iter_from_vec},
+    wayland::{
+        Dispatch2, compositor,
+        pointer_constraints::{ConstraintRemove, PointerConstraintsHandler, with_pointer_constraint},
+    },
+};
 
 use super::{SeatHandler, WaylandFocus};
-use crate::backend::input::{Axis, AxisSource, ButtonState, InputTime};
-use crate::input::Seat;
-use crate::input::pointer::{
-    AxisFrame, ButtonEvent, CursorImageAttributes, CursorImageStatus, GestureHoldBeginEvent,
-    GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
-    GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent,
-    PointerHandle, PointerRc, PointerTarget, RelativeMotionEvent,
-};
-use crate::utils::iter::new_locked_obj_iter_from_vec;
-use crate::utils::{Client as ClientCoords, Point, Serial};
-use crate::wayland::pointer_constraints::{
-    ConstraintRemove, PointerConstraintsHandler, with_pointer_constraint,
-};
-use crate::wayland::{Dispatch2, compositor};
 
 // Use to accumulate discrete values for `wl_pointer` < 8
 #[derive(Default)]
@@ -65,10 +72,7 @@ impl WlPointerHandle {
     where
         <D as SeatHandler>::PointerFocus: WaylandFocus,
     {
-        self.known_pointers
-            .lock()
-            .unwrap()
-            .push(pointer.downgrade());
+        self.known_pointers.lock().unwrap().push(pointer.downgrade());
 
         let data = pointer.data::<PointerUserData<D>>().unwrap();
         if let Some(arc) = data.arc.upgrade() {
@@ -227,10 +231,7 @@ impl WlPointerHandle {
             }
             if details.axis.1 != 0.0 {
                 if ptr.version() >= 9 {
-                    ptr.axis_relative_direction(
-                        WlAxis::VerticalScroll,
-                        details.relative_direction.1.into(),
-                    );
+                    ptr.axis_relative_direction(WlAxis::VerticalScroll, details.relative_direction.1.into());
                 }
                 ptr.axis(
                     details.time.millis(),
@@ -277,10 +278,7 @@ where
 
     fn leave(&self, seat: &Seat<D>, data: &mut D, serial: Serial, time: InputTime) {
         if let Some(pointer) = seat.get_pointer() {
-            pointer
-                .arc
-                .wp_pointer_gestures
-                .leave::<D>(self, serial, time);
+            pointer.arc.wp_pointer_gestures.leave::<D>(self, serial, time);
             pointer.arc.wl_pointer.leave(self, serial, time);
 
             if let Some(region) = with_pointer_constraint(self, &pointer, |constraint| {
@@ -402,10 +400,7 @@ where
 
     fn gesture_hold_end(&self, seat: &Seat<D>, _data: &mut D, event: &GestureHoldEndEvent) {
         if let Some(pointer) = seat.get_pointer() {
-            pointer
-                .arc
-                .wp_pointer_gestures
-                .gesture_hold_end::<D>(self, event);
+            pointer.arc.wp_pointer_gestures.gesture_hold_end::<D>(self, event);
         }
     }
 }
@@ -454,10 +449,7 @@ where
                         if compositor::give_role(&surface, CURSOR_IMAGE_ROLE).is_err()
                             && compositor::get_role(&surface) != Some(CURSOR_IMAGE_ROLE)
                         {
-                            pointer.post_error(
-                                wl_pointer::Error::Role,
-                                "Given wl_surface has another role.",
-                            );
+                            pointer.post_error(wl_pointer::Error::Role, "Given wl_surface has another role.");
                             return;
                         }
 
@@ -583,11 +575,7 @@ impl TryFrom<WlButtonState> for ButtonState {
     }
 }
 
-pub(crate) fn allow_setting_cursor<D>(
-    handle: &PointerHandle<D>,
-    serial: Serial,
-    object_id: &ObjectId,
-) -> bool
+pub(crate) fn allow_setting_cursor<D>(handle: &PointerHandle<D>, serial: Serial, object_id: &ObjectId) -> bool
 where
     D: SeatHandler + 'static,
     <D as SeatHandler>::PointerFocus: WaylandFocus,

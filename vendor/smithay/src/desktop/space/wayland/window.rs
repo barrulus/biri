@@ -1,14 +1,18 @@
-use super::{WindowOutputUserData, output_update};
-use crate::backend::renderer::element::surface::{
-    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+use crate::{
+    backend::renderer::{
+        ImportAll, Renderer,
+        element::{
+            AsRenderElements, Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
+    },
+    desktop::{PopupManager, Window, WindowSurface, WindowSurfaceType, space::SpaceElement},
+    output::Output,
+    utils::{Logical, Physical, Point, Rectangle, Scale},
+    wayland::seat::WaylandFocus,
 };
-use crate::backend::renderer::element::{AsRenderElements, Kind};
-use crate::backend::renderer::{ImportAll, Renderer};
-use crate::desktop::space::SpaceElement;
-use crate::desktop::{PopupManager, Window, WindowSurface, WindowSurfaceType};
-use crate::output::Output;
-use crate::utils::{Logical, Physical, Point, Rectangle, Scale};
-use crate::wayland::seat::WaylandFocus;
+
+use super::{WindowOutputUserData, output_update};
 
 impl SpaceElement for Window {
     fn geometry(&self) -> Rectangle<i32, Logical> {
@@ -33,8 +37,7 @@ impl SpaceElement for Window {
 
     #[profiling::function]
     fn output_enter(&self, output: &Output, overlap: Rectangle<i32, Logical>) {
-        self.user_data()
-            .insert_if_missing(WindowOutputUserData::default);
+        self.user_data().insert_if_missing(WindowOutputUserData::default);
         {
             let mut state = self
                 .user_data()
@@ -50,10 +53,7 @@ impl SpaceElement for Window {
     #[profiling::function]
     fn output_leave(&self, output: &Output) {
         if let Some(state) = self.user_data().get::<WindowOutputUserData>() {
-            state
-                .borrow_mut()
-                .output_overlap
-                .retain(|weak, _| weak != output);
+            state.borrow_mut().output_overlap.retain(|weak, _| weak != output);
         }
 
         if let Some(surface) = self.wl_surface() {
@@ -66,13 +66,8 @@ impl SpaceElement for Window {
 
     #[profiling::function]
     fn refresh(&self) {
-        self.user_data()
-            .insert_if_missing(WindowOutputUserData::default);
-        let state = self
-            .user_data()
-            .get::<WindowOutputUserData>()
-            .unwrap()
-            .borrow();
+        self.user_data().insert_if_missing(WindowOutputUserData::default);
+        let state = self.user_data().get::<WindowOutputUserData>().unwrap().borrow();
 
         if let Some(surface) = self.wl_surface() {
             for (weak, overlap) in state.output_overlap.iter() {
@@ -137,9 +132,7 @@ where
                 render_elements
             }
             #[cfg(feature = "xwayland")]
-            WindowSurface::X11(s) => {
-                AsRenderElements::render_elements(s, renderer, location, scale, alpha)
-            }
+            WindowSurface::X11(s) => AsRenderElements::render_elements(s, renderer, location, scale, alpha),
         }
     }
 }

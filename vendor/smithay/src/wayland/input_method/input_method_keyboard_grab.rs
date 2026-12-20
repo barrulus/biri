@@ -1,22 +1,27 @@
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
 
 use tracing::warn;
 use wayland_protocols_misc::zwp_input_method_v2::server::zwp_input_method_keyboard_grab_v2::{
     self, ZwpInputMethodKeyboardGrabV2,
 };
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_keyboard::KeymapFormat;
+use wayland_server::{backend::ClientId, protocol::wl_keyboard::KeymapFormat};
 
-use crate::backend::input::{InputTime, KeyState, Keycode};
-use crate::input::SeatHandler;
-use crate::input::keyboard::{
-    GrabStartData as KeyboardGrabStartData, KeyboardGrab, KeyboardHandle, KeyboardInnerHandle,
-    KeymapFileId, ModifiersState, SerializedMods,
+use crate::input::{
+    SeatHandler,
+    keyboard::{
+        GrabStartData as KeyboardGrabStartData, KeyboardGrab, KeyboardHandle, KeyboardInnerHandle,
+        KeymapFileId, ModifiersState, SerializedMods,
+    },
 };
-use crate::utils::Serial;
-use crate::wayland::Dispatch2;
 use crate::wayland::text_input::TextInputHandle;
+use crate::{
+    backend::input::{InputTime, KeyState, Keycode},
+    utils::Serial,
+    wayland::Dispatch2,
+};
 
 #[derive(Default, Debug)]
 pub(crate) struct InputMethodKeyboard {
@@ -144,9 +149,7 @@ impl<D: SeatHandler> fmt::Debug for InputMethodKeyboardUserData<D> {
     }
 }
 
-impl<D: SeatHandler + 'static> Dispatch2<ZwpInputMethodKeyboardGrabV2, D>
-    for InputMethodKeyboardUserData<D>
-{
+impl<D: SeatHandler + 'static> Dispatch2<ZwpInputMethodKeyboardGrabV2, D> for InputMethodKeyboardUserData<D> {
     fn destroyed(&self, state: &mut D, _client: ClientId, _object: &ZwpInputMethodKeyboardGrabV2) {
         let mut inner = self.handle.inner.lock().unwrap();
         inner.grab = None;

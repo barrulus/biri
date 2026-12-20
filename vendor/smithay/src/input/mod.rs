@@ -1,13 +1,12 @@
 //!
 //! Input abstractions
 //!
-//! This module provides some types loosely resembling instances of wayland seats, pointers, touch
-//! and keyboards. It is however not directly tied to wayland and can be used to multiplex various
-//! input operations between different handlers.
+//! This module provides some types loosely resembling instances of wayland seats, pointers, touch and keyboards.
+//! It is however not directly tied to wayland and can be used to multiplex various input operations
+//! between different handlers.
 //!
-//! If the `wayland_frontend`-feature is enabled the `smithay::wayland::seat`-module provides
-//! additional functionality for the provided types of this module to map them to advertised wayland
-//! globals and objects.
+//! If the `wayland_frontend`-feature is enabled the `smithay::wayland::seat`-module provides additional
+//! functionality for the provided types of this module to map them to advertised wayland globals and objects.
 //!
 //! ## How to use it
 //!
@@ -117,23 +116,35 @@
 //!
 //! You can add these capabilities via methods of the [`Seat`] struct:
 //! [`Seat::add_keyboard`], [`Seat::add_pointer`] and [`Seat::add_touch`].
-//! These methods return handles that can be cloned and sent across thread, so you can keep one
-//! around in your event-handling code to forward inputs to your clients.
+//! These methods return handles that can be cloned and sent across thread, so you can keep one around
+//! in your event-handling code to forward inputs to your clients.
+//!
 
-use std::fmt;
-use std::hash::Hash;
-use std::sync::{Arc, Mutex, Weak};
+use std::{
+    fmt,
+    hash::Hash,
+    sync::{Arc, Mutex, Weak},
+};
 
 use tracing::{info_span, instrument};
 use xkbcommon::xkb::ContextFlags;
 
-use self::keyboard::{Error as KeyboardError, KeyboardHandle, KeyboardTarget, LedState};
-use self::pointer::{CursorImageStatus, PointerHandle, PointerTarget};
-use self::touch::{TouchGrab, TouchHandle, TouchTarget};
-use crate::input::pointer::{ClickGrab, GrabStartData as PointerGrabStartData, PointerGrab};
-use crate::input::touch::{GrabStartData as TouchGrabStartData, TouchDownGrab};
-use crate::utils::Serial;
-use crate::utils::user_data::UserDataMap;
+use self::touch::TouchTarget;
+use self::{
+    keyboard::{Error as KeyboardError, KeyboardHandle, KeyboardTarget, LedState},
+    touch::TouchHandle,
+};
+use self::{
+    pointer::{CursorImageStatus, PointerHandle, PointerTarget},
+    touch::TouchGrab,
+};
+use crate::{
+    input::{
+        pointer::{ClickGrab, GrabStartData as PointerGrabStartData, PointerGrab},
+        touch::{GrabStartData as TouchGrabStartData, TouchDownGrab},
+    },
+    utils::{Serial, user_data::UserDataMap},
+};
 
 pub mod dnd;
 pub mod keyboard;
@@ -189,9 +200,7 @@ pub struct SeatState<D: SeatHandler> {
 
 impl<D: SeatHandler> fmt::Debug for SeatState<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SeatState")
-            .field("seats", &self.seats)
-            .finish()
+        f.debug_struct("SeatState").field("seats", &self.seats).finish()
     }
 }
 
@@ -615,12 +624,8 @@ impl<D: SeatHandler + 'static> Seat<D> {
         context_flags: ContextFlags,
     ) -> Result<KeyboardHandle<D>, KeyboardError> {
         let mut inner = self.arc.inner.lock().unwrap();
-        let keyboard = self::keyboard::KeyboardHandle::new(
-            xkb_config,
-            repeat_delay,
-            repeat_rate,
-            context_flags,
-        )?;
+        let keyboard =
+            self::keyboard::KeyboardHandle::new(xkb_config, repeat_delay, repeat_rate, context_flags)?;
         if inner.keyboard.is_some() {
             // there is already a keyboard, remove it and notify the clients
             // of the change
@@ -693,11 +698,10 @@ impl<D: SeatHandler + 'static> Seat<D> {
 
     /// Adds the touch capability to this seat and allows the use of a custom default [`TouchGrab`]
     ///
-    /// The default grab is used in case no other grab is currently active. When using
-    /// [`Seat::add_touch`] it will use [`touch::DefaultGrab`] which will install
-    /// [`touch::TouchDownGrab`] on the first touch point. [`touch::TouchDownGrab`] makes sure
-    /// all further touch points will use the same target until all touch points are released
-    /// again.
+    /// The default grab is used in case no other grab is currently active. When using [`Seat::add_touch`]
+    /// it will use [`touch::DefaultGrab`] which will install [`touch::TouchDownGrab`] on the first touch point.
+    /// [`touch::TouchDownGrab`] makes sure all further touch points will use the same target until all touch
+    /// points are released again.
     ///
     /// See [`Seat::add_touch`] for more information
     pub fn add_touch_with_default_grab<F>(&mut self, default_grab: F) -> TouchHandle<D>

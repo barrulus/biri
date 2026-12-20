@@ -1,11 +1,18 @@
-use super::SpaceElement;
-use crate::backend::renderer::Renderer;
-use crate::backend::renderer::element::AsRenderElements;
-use crate::backend::renderer::element::utils::{
-    ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, RelocateRenderElement,
-    RescaleRenderElement, constrain_as_render_elements,
+use crate::{
+    backend::renderer::{
+        Renderer,
+        element::{
+            AsRenderElements,
+            utils::{
+                ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, RelocateRenderElement,
+                RescaleRenderElement, constrain_as_render_elements,
+            },
+        },
+    },
+    utils::{Logical, Point, Rectangle, Scale},
 };
-use crate::utils::{Logical, Point, Rectangle, Scale};
+
+use super::SpaceElement;
 
 /// Defines the reference size for the constrain behavior.
 #[derive(Debug, Copy, Clone)]

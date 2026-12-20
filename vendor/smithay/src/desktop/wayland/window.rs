@@ -1,27 +1,31 @@
-use std::borrow::Cow;
-use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
-
-use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
-use wayland_protocols::xdg::shell::server::xdg_toplevel;
-use wayland_server::protocol::wl_surface;
-
-use crate::desktop::PopupManager;
-use crate::desktop::space::RenderZindex;
-use crate::desktop::utils::*;
-use crate::output::Output;
 #[cfg(feature = "wayland_frontend")]
 use crate::utils::Serial;
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{IsAlive, Logical, Point, Rectangle};
-use crate::wayland::compositor::{SurfaceData, with_states};
-use crate::wayland::dmabuf::DmabufFeedback;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface};
 #[cfg(feature = "xwayland")]
 use crate::{desktop::space::SpaceElement, xwayland::X11Surface};
+use crate::{
+    desktop::{PopupManager, space::RenderZindex, utils::*},
+    output::Output,
+    utils::{IsAlive, Logical, Point, Rectangle, user_data::UserDataMap},
+    wayland::{
+        compositor::{SurfaceData, with_states},
+        dmabuf::DmabufFeedback,
+        seat::WaylandFocus,
+        shell::xdg::{SurfaceCachedState, ToplevelSurface},
+    },
+};
+use std::{
+    borrow::Cow,
+    hash::{Hash, Hasher},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::Duration,
+};
+use wayland_protocols::{
+    wp::presentation_time::server::wp_presentation_feedback, xdg::shell::server::xdg_toplevel,
+};
+use wayland_server::protocol::wl_surface;
 
 crate::utils::ids::id_gen!(window_id);
 
@@ -226,8 +230,7 @@ impl Window {
         match self.underlying_surface() {
             WindowSurface::Wayland(s) => {
                 let bbox = self.bbox();
-                // It's the set geometry clamped to the bounding box with the full bounding box as
-                // the fallback.
+                // It's the set geometry clamped to the bounding box with the full bounding box as the fallback.
                 with_states(s.wl_surface(), |states| {
                     states
                         .cached_state
@@ -399,8 +402,7 @@ impl Window {
         }
     }
 
-    /// Run a closure on all surfaces in this window (including it's popups, if [`PopupManager`] is
-    /// used)
+    /// Run a closure on all surfaces in this window (including it's popups, if [`PopupManager`] is used)
     pub fn with_surfaces<F>(&self, mut processor: F)
     where
         F: FnMut(&wl_surface::WlSurface, &SurfaceData),
@@ -416,16 +418,16 @@ impl Window {
 
     /// Updates internal values
     ///
-    /// Needs to be called whenever the toplevel surface or any unsynchronized subsurfaces of this
-    /// window are updated to correctly update the bounding box of this window.
+    /// Needs to be called whenever the toplevel surface or any unsynchronized subsurfaces of this window are updated
+    /// to correctly update the bounding box of this window.
     pub fn on_commit(&self) {
         if let Some(surface) = self.wl_surface() {
             *self.0.bbox.lock().unwrap() = bbox_from_surface_tree(&surface, (0, 0));
         }
     }
 
-    /// Finds the topmost surface under this point matching the input regions of the surface and
-    /// returns it together with the location of this surface.
+    /// Finds the topmost surface under this point matching the input regions of the surface and returns
+    /// it together with the location of this surface.
     ///
     /// In case no surface input region matches the point [`None`] is returned.
     ///

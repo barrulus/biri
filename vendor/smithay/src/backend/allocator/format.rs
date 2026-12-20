@@ -39,9 +39,8 @@
 
 use std::sync::Arc;
 
-use indexmap::IndexSet;
-
 use super::Format;
+use indexmap::IndexSet;
 
 /// Macro to generate table lookup functions for formats.
 ///
@@ -532,14 +531,14 @@ mod tests {
 
     /// Tests that opaque alternatives for formats do not have opaque alternatives themselves.
     ///
-    /// For example, `Argb8888` should have an opaque alternative of `Xrgb8888` and `Xrgb8888`
-    /// should have no opaque alternative.
+    /// For example, `Argb8888` should have an opaque alternative of `Xrgb8888` and `Xrgb8888` should have no
+    /// opaque alternative.
     #[test]
     fn opaque_alternatives() {
         for &format in _impl_formats() {
             if let Some(opaque) = get_opaque(format) {
-                // If a format is considered to be an opaque alternative, the format should not have
-                // an opaque alternative.
+                // If a format is considered to be an opaque alternative, the format should not have an opaque
+                // alternative.
                 let result = get_opaque(opaque);
 
                 assert!(
@@ -580,8 +579,7 @@ mod tests {
     fn format_with_opaque_has_alpha() {
         for &format in _impl_formats() {
             if let Some(opaque) = get_opaque(format) {
-                // Since the format has an opaque alternative, verify the opaque alternative does
-                // not have alpha.
+                // Since the format has an opaque alternative, verify the opaque alternative does not have alpha.
                 assert!(
                     has_alpha(format),
                     "{} has an opaque alternative but does not state it has an alpha component",

@@ -2,17 +2,16 @@
 //!
 //! See <https://specifications.freedesktop.org/xsettings-spec/0.5/>
 
-use std::borrow::Borrow;
-use std::collections::HashMap;
-use std::hash::Hash;
-use std::sync::Arc;
+use std::{borrow::Borrow, collections::HashMap, hash::Hash, sync::Arc};
 
 use tracing::debug;
-use x11rb::connection::Connection;
-use x11rb::errors::{ConnectionError, ReplyOrIdError};
-use x11rb::protocol::xproto::{ConnectionExt as _, PropMode, Window, WindowClass};
-use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
+use x11rb::{
+    connection::Connection,
+    errors::{ConnectionError, ReplyOrIdError},
+    protocol::xproto::{ConnectionExt as _, PropMode, Window, WindowClass},
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
+};
 
 use crate::xwayland::xwm::OwnedX11Window;
 
@@ -116,11 +115,7 @@ impl XSettings {
         Ok(this)
     }
 
-    pub fn set(
-        &mut self,
-        name: impl Into<String>,
-        value: impl Into<Value>,
-    ) -> Result<(), NameError> {
+    pub fn set(&mut self, name: impl Into<String>, value: impl Into<Value>) -> Result<(), NameError> {
         let name = name.into();
         if name
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '/' || c == '_'))

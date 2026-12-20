@@ -12,24 +12,23 @@
 //!
 //! Note: The render- and target-gpu may be identically to allow the multigpu
 //! module to be used on single-gpu systems as well avoiding supporting multiple code-paths.
-//! Doing so will not result in worse performance compared to rendering without the multi-gpu
-//! module.
+//! Doing so will not result in worse performance compared to rendering without the multi-gpu module.
 //!
 //! A [`MultiRenderer`] will support the [`Renderer`]-trait as well
 //! as the other corresponding traits of the [`renderer`](crate::backend::renderer)-module,
 //! if the [`GraphicsApi`] allows it.
 //!
 //! Any rendering operations will take place on the render-gpu transparently.
-//! Output will be redirected the target gpu, as such any [`Bind`]- and
-//! [`Offscreen`]-implementations will be allocated on the target-gpu.
+//! Output will be redirected the target gpu, as such any [`Bind`]- and [`Offscreen`]-implementations
+//! will be allocated on the target-gpu.
 //!
 //! The `ImportMem`-implementation will upload the texture on the render-gpu, failing *if*
 //! the render-gpu does not support the format as normal. Be careful when mixing gpu's
 //! with different memory-formats supported, what formats you announce.
 //!
 //! In contrast the `ImportDma`-implementations will transparently create copies
-//! of client buffers, if necessary, given it is unclear if a dmabuf can be imported on any given
-//! gpu. The implementation strives for the best possible performance for a given setup,
+//! of client buffers, if necessary, given it is unclear if a dmabuf can be imported on any given gpu.
+//! The implementation strives for the best possible performance for a given setup,
 //! when choosing a copy-path.
 //!
 //! Any `ExportMem`-implementations will originate from the render-gpu, which again
@@ -39,42 +38,46 @@
 //! Any heuristics for which render-gpu to use for a given set of client buffers
 //! and desired target-gpu are up to be implemented by the compositor. The module only
 //! reduces the amount of necessary setup operations.
-use std::any::Any;
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, Mutex};
-
+//!
 use aliasable::boxed::AliasableBox;
-use tracing::{debug, info, info_span, instrument, trace, trace_span, warn};
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::{wl_buffer, wl_shm, wl_surface::WlSurface};
+use std::{
+    any::Any,
+    collections::HashMap,
+    fmt,
+    sync::{Arc, Mutex},
+};
 
-use super::sync::{self, SyncPoint};
 use super::{
-    Bind, Blit, BlitFrame, Color32F, ContextId, DebugFlags, ErasedContextId, ExportMem, Frame,
-    ImportDma, ImportMem, Offscreen, Renderer, RendererSuper, Texture, TextureFilter,
-    TextureMapping,
+    Bind, Blit, BlitFrame, Color32F, ContextId, DebugFlags, ErasedContextId, ExportMem, Frame, ImportDma,
+    ImportMem, Offscreen, Renderer, RendererSuper, Texture, TextureFilter, TextureMapping,
+    sync::{self, SyncPoint},
 };
 #[cfg(feature = "wayland_frontend")]
 use super::{ImportDmaWl, ImportMemWl};
-use crate::backend::SwapBuffersError;
-use crate::backend::allocator::dmabuf::{AnyError, Dmabuf};
-use crate::backend::allocator::format::{FormatSet, get_bpp};
-use crate::backend::allocator::{Allocator, Buffer as BufferTrait, Format, Fourcc, Modifier};
-use crate::backend::drm::DrmNode;
-use crate::backend::renderer::FrameContext;
-use crate::utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform};
+
 #[cfg(feature = "wayland_frontend")]
 use crate::{
     backend::renderer::{BufferType, buffer_type},
     wayland::{compositor::SurfaceData, dmabuf::get_dmabuf, shm},
 };
+use crate::{
+    backend::{
+        SwapBuffersError,
+        allocator::{
+            Allocator, Buffer as BufferTrait, Format, Fourcc, Modifier,
+            dmabuf::{AnyError, Dmabuf},
+            format::{FormatSet, get_bpp},
+        },
+        drm::DrmNode,
+        renderer::FrameContext,
+    },
+    utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform},
+};
+use tracing::{debug, info, info_span, instrument, trace, trace_span, warn};
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::{wl_buffer, wl_shm, wl_surface::WlSurface};
 
-#[cfg(all(
-    feature = "backend_gbm",
-    feature = "backend_egl",
-    feature = "renderer_gl"
-))]
+#[cfg(all(feature = "backend_gbm", feature = "backend_egl", feature = "renderer_gl"))]
 pub mod gbm;
 
 /// Tracks available gpus from a given [`GraphicsApi`]
@@ -182,10 +185,8 @@ impl<R: GraphicsApi + 'static, T: GraphicsApi + 'static> From<Error<R, T>> for S
 where
     R::Error: Into<SwapBuffersError> + Send + Sync,
     T::Error: Into<SwapBuffersError> + Send + Sync,
-    <<R::Device as ApiDevice>::Renderer as RendererSuper>::Error:
-        Into<SwapBuffersError> + Send + Sync,
-    <<T::Device as ApiDevice>::Renderer as RendererSuper>::Error:
-        Into<SwapBuffersError> + Send + Sync,
+    <<R::Device as ApiDevice>::Renderer as RendererSuper>::Error: Into<SwapBuffersError> + Send + Sync,
+    <<T::Device as ApiDevice>::Renderer as RendererSuper>::Error: Into<SwapBuffersError> + Send + Sync,
 {
     #[inline]
     fn from(err: Error<R, T>) -> SwapBuffersError {
@@ -317,12 +318,11 @@ impl<A: GraphicsApi> GpuManager<A> {
     /// - `render_device` should refer to the gpu node rendering operations will take place upon.
     /// - `target_device` should refer to the gpu node the composited buffer will end up upon
     /// - `allocator` should refer to an `Allocator`, that works guaranteed with the `render_device`
-    ///   to do offscreen composition on. Dma copies will be used, if buffers returned by the
-    ///   allocator also work on the `target_device`.
+    ///     to do offscreen composition on. Dma copies will be used, if buffers returned by the allocator
+    ///     also work on the `target_device`.
     /// - `copy_format` denotes the format buffers will be allocated in for offscreen rendering.
     ///
-    /// It is valid to pass the same devices for both, but you *should* use
-    /// [`GpuManager::single_renderer`] in those cases.
+    /// It is valid to pass the same devices for both, but you *should* use [`GpuManager::single_renderer`] in those cases.
     #[instrument(level = "trace", parent = &self.span, skip(self))]
     #[profiling::function]
     pub fn renderer<'api>(
@@ -334,14 +334,8 @@ impl<A: GraphicsApi> GpuManager<A> {
     where
         <A::Device as ApiDevice>::Renderer: Bind<Dmabuf>,
     {
-        if !self
-            .devices
-            .iter()
-            .any(|device| device.node() == render_device)
-            || !self
-                .devices
-                .iter()
-                .any(|device| device.node() == target_device)
+        if !self.devices.iter().any(|device| device.node() == render_device)
+            || !self.devices.iter().any(|device| device.node() == target_device)
             || self.api.needs_enumeration()
         {
             self.api
@@ -349,18 +343,10 @@ impl<A: GraphicsApi> GpuManager<A> {
                 .map_err(Error::RenderApiError)?;
         }
 
-        if !self
-            .devices
-            .iter()
-            .any(|device| device.node() == render_device)
-        {
+        if !self.devices.iter().any(|device| device.node() == render_device) {
             return Err(Error::NoDevice(*render_device));
         }
-        if !self
-            .devices
-            .iter()
-            .any(|device| device.node() == target_device)
-        {
+        if !self.devices.iter().any(|device| device.node() == target_device) {
             return Err(Error::NoDevice(*target_device));
         }
 
@@ -494,8 +480,8 @@ impl<A: GraphicsApi> GpuManager<A> {
     /// If you are using [`MultiRenderer`]s do rendering of your client buffers,
     /// you can call `early_import` on commit to start necessary copy processes early.
     ///
-    /// - `target` refers to the gpu node, that the buffer needs to be accessible on later. *Note*:
-    ///   Usually this will be **render**ing gpu of a [`MultiRenderer`]
+    /// - `target` refers to the gpu node, that the buffer needs to be accessible on later.
+    ///    *Note*: Usually this will be **render**ing gpu of a [`MultiRenderer`]
     /// - `surface` is the wayland surface, whose buffer and subsurfaces buffers shall be imported
     ///
     /// Note: This will do nothing, if you are not using
@@ -510,8 +496,10 @@ impl<A: GraphicsApi> GpuManager<A> {
         <A::Device as ApiDevice>::Renderer: ImportMemWl + ImportDmaWl + ExportMem,
         <<A::Device as ApiDevice>::Renderer as ExportMem>::TextureMapping: 'static,
     {
-        use crate::backend::renderer::utils::RendererSurfaceStateUserData;
-        use crate::wayland::compositor::{TraversalAction, with_surface_tree_upward};
+        use crate::{
+            backend::renderer::utils::RendererSurfaceStateUserData,
+            wayland::compositor::{TraversalAction, with_surface_tree_upward},
+        };
 
         if self.devices.is_empty() {
             return Err(Error::DeviceMissing);
@@ -528,34 +516,28 @@ impl<A: GraphicsApi> GpuManager<A> {
                     if data.textures.is_empty() {
                         // Import a new buffer if available
                         if let Some(buffer) = data.buffer.as_ref() {
-                            // We do an optimistic optimization here, so contrary to many much more
-                            // defensive damage-tracking algorithms,
+                            // We do an optimistic optimization here, so contrary to many much more defensive damage-tracking algorithms,
                             // we only import the most recent set of damage here.
-                            // If we need more on rendering - which we cannot know at this point -
-                            // we will call import_missing later
+                            // If we need more on rendering - which we cannot know at this point - we will call import_missing later
                             // to receive the rest.
                             // FIXME: We should be able to get rid of this allocation here
-                            let buffer_damage =
-                                data.damage().raw().take(1).flatten().cloned().fold(
-                                    Vec::<Rectangle<i32, BufferCoords>>::new(),
-                                    |damage, mut rect| {
-                                        // replace with drain_filter, when that becomes stable to
-                                        // reuse the original Vec's memory
-                                        let (overlapping, mut new_damage): (Vec<_>, Vec<_>) =
-                                            damage
-                                                .into_iter()
-                                                .partition(|other| other.overlaps_or_touches(rect));
+                            let buffer_damage = data.damage().raw().take(1).flatten().cloned().fold(
+                                Vec::<Rectangle<i32, BufferCoords>>::new(),
+                                |damage, mut rect| {
+                                    // replace with drain_filter, when that becomes stable to reuse the original Vec's memory
+                                    let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = damage
+                                        .into_iter()
+                                        .partition(|other| other.overlaps_or_touches(rect));
 
-                                        for overlap in overlapping {
-                                            rect = rect.merge(overlap);
-                                        }
-                                        new_damage.push(rect);
-                                        new_damage
-                                    },
-                                );
+                                    for overlap in overlapping {
+                                        rect = rect.merge(overlap);
+                                    }
+                                    new_damage.push(rect);
+                                    new_damage
+                                },
+                            );
 
-                            if let Err(err) =
-                                self.early_import_buffer(target, buffer, states, &buffer_damage)
+                            if let Err(err) = self.early_import_buffer(target, buffer, states, &buffer_damage)
                             {
                                 result = Err(err);
                             }
@@ -598,29 +580,21 @@ impl<A: GraphicsApi> GpuManager<A> {
         match buffer_type(buffer) {
             Some(BufferType::Dma) => {
                 let dmabuf = get_dmabuf(buffer).unwrap();
-                let mut texture =
-                    MultiTexture::from_surface(Some(surface), dmabuf.size(), dmabuf.format());
+                let mut texture = MultiTexture::from_surface(Some(surface), dmabuf.size(), dmabuf.format());
 
-                if !self
-                    .devices
-                    .iter()
-                    .any(|device| target_node == *device.node())
-                {
+                if !self.devices.iter().any(|device| target_node == *device.node()) {
                     return Err(Error::DeviceMissing);
                 }
 
                 let mut devices = self.devices.iter_mut();
                 let first = devices.next().unwrap();
 
-                let src_node =
-                    import_on_src_node(dmabuf, Some(damage), &mut texture, first, None, devices)?;
+                let src_node = import_on_src_node(dmabuf, Some(damage), &mut texture, first, None, devices)?;
                 if src_node != target_node {
                     let target_id = self
                         .devices
                         .iter()
-                        .find_map(|dev| {
-                            (*dev.node() == target_node).then(|| dev.renderer().context_id())
-                        })
+                        .find_map(|dev| (*dev.node() == target_node).then(|| dev.renderer().context_id()))
                         .unwrap();
                     let src_id = self
                         .devices
@@ -641,13 +615,10 @@ impl<A: GraphicsApi> GpuManager<A> {
                             })
                         ) {
                             // if we don't have a mem texture, either
-                            // - we don't have any import, in that case lets figure this out during
-                            //   first import
-                            // - we have a dma shadow copy, in that case we can't copy without
-                            //   invalidating the shadow buffer if the damage doesn't match up with
-                            //   what we be requested during the next import.
-                            // - this also applies if it is an external copy, so we additionally
-                            //   need a shadow buffer before reading from memory.
+                            // - we don't have any import, in that case lets figure this out during first import
+                            // - we have a dma shadow copy, in that case we can't copy without invalidating the shadow buffer
+                            //   if the damage doesn't match up with what we be requested during the next import.
+                            // - this also applies if it is an external copy, so we additionally need a shadow buffer before reading from memory.
                             return Ok(());
                         }
                     }
@@ -687,25 +658,19 @@ impl<A: GraphicsApi> GpuManager<A> {
                     let mappings = {
                         let damage = damage
                             .iter()
-                            .flat_map(|rect| {
-                                rect.intersection(Rectangle::from_size(src_texture.size()))
-                            })
-                            .fold(
-                                Vec::<Rectangle<i32, BufferCoords>>::new(),
-                                |damage, mut rect| {
-                                    // replace with drain_filter, when that becomes stable to reuse
-                                    // the original Vec's memory
-                                    let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = damage
-                                        .into_iter()
-                                        .partition(|other| other.overlaps_or_touches(rect));
+                            .flat_map(|rect| rect.intersection(Rectangle::from_size(src_texture.size())))
+                            .fold(Vec::<Rectangle<i32, BufferCoords>>::new(), |damage, mut rect| {
+                                // replace with drain_filter, when that becomes stable to reuse the original Vec's memory
+                                let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = damage
+                                    .into_iter()
+                                    .partition(|other| other.overlaps_or_touches(rect));
 
-                                    for overlap in overlapping {
-                                        rect = rect.merge(overlap);
-                                    }
-                                    new_damage.push(rect);
-                                    new_damage
-                                },
-                            );
+                                for overlap in overlapping {
+                                    rect = rect.merge(overlap);
+                                }
+                                new_damage.push(rect);
+                                new_damage
+                            });
                         damage
                             .iter()
                             .copied()
@@ -857,8 +822,7 @@ impl<'render, 'target, R: GraphicsApi, T: GraphicsApi> MultiRenderer<'render, 't
 
     /// The devices of the render-api, starting with the render-device.
     fn render_devices(&mut self) -> impl Iterator<Item = &mut R::Device> {
-        std::iter::once(&mut *self.render)
-            .chain(self.other_renderers.iter_mut().map(|dev| &mut **dev))
+        std::iter::once(&mut *self.render).chain(self.other_renderers.iter_mut().map(|dev| &mut **dev))
     }
 
     /// Converts this `MultiRenderer` into a `single_renderer` for the provided target device.
@@ -933,8 +897,7 @@ impl<T: GraphicsApi> Texture for MultiFramebuffer<'_, T> {
     }
 }
 
-impl<'a, T: GraphicsApi>
-    AsRef<<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a>>
+impl<'a, T: GraphicsApi> AsRef<<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a>>
     for MultiFramebuffer<'a, T>
 {
     fn as_ref(&self) -> &<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a> {
@@ -945,13 +908,10 @@ impl<'a, T: GraphicsApi>
     }
 }
 
-impl<'a, T: GraphicsApi>
-    AsMut<<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a>>
+impl<'a, T: GraphicsApi> AsMut<<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a>>
     for MultiFramebuffer<'a, T>
 {
-    fn as_mut(
-        &mut self,
-    ) -> &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a> {
+    fn as_mut(&mut self) -> &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'a> {
         match &mut self.0 {
             MultiFramebufferInternal::Render(fb) => fb,
             MultiFramebufferInternal::Target(fb) => fb,
@@ -980,9 +940,8 @@ where
     node: DrmNode,
 
     frame: Option<<<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'frame, 'buffer>>,
-    framebuffer: Option<
-        AliasableBox<<<R::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'frame>>,
-    >,
+    framebuffer:
+        Option<AliasableBox<<<R::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'frame>>>,
     target: Option<TargetFrameData<'target, 'frame, 'buffer, T>>,
     render: *mut &'render mut R::Device,
     other_renderers: &'frame mut [&'render mut R::Device],
@@ -1001,8 +960,7 @@ struct TargetData<'target, T: GraphicsApi> {
 
 struct TargetFrameData<'target, 'frame, 'buffer, T: GraphicsApi> {
     device: &'frame mut &'target mut T::Device,
-    framebuffer:
-        &'frame mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'buffer>,
+    framebuffer: &'frame mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'buffer>,
     texture: Option<<<T::Device as ApiDevice>::Renderer as RendererSuper>::TextureId>,
     format: Fourcc,
 }
@@ -1077,9 +1035,7 @@ where
     <<R::Device as ApiDevice>::Renderer as RendererSuper>::Error: 'static,
     <<T::Device as ApiDevice>::Renderer as RendererSuper>::Error: 'static,
 {
-    fn as_ref(
-        &self,
-    ) -> &<<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'frame, 'buffer> {
+    fn as_ref(&self) -> &<<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'frame, 'buffer> {
         self.frame.as_ref().unwrap()
     }
 }
@@ -1109,8 +1065,7 @@ where
     <T::Device as ApiDevice>::Renderer: Offscreen<Target>,
     // We need these because the Bind-impl does and Offscreen requires Bind
     <T::Device as ApiDevice>::Renderer: Bind<Target>,
-    // We need these because the Renderer-impl does and Offscreen requires Bind, which requires
-    // Unbind, which requires Renderer
+    // We need these because the Renderer-impl does and Offscreen requires Bind, which requires Unbind, which requires Renderer
     R: 'static,
     R::Error: 'static,
     T::Error: 'static,
@@ -1149,8 +1104,7 @@ where
 impl<R: GraphicsApi, T: GraphicsApi, Target> Bind<Target> for MultiRenderer<'_, '_, R, T>
 where
     <T::Device as ApiDevice>::Renderer: Bind<Target>,
-    // We need this because the Renderer-impl does and Bind requires Unbind, which requires
-    // Renderer
+    // We need this because the Renderer-impl does and Bind requires Unbind, which requires Renderer
     R: 'static,
     R::Error: 'static,
     T::Error: 'static,
@@ -1196,10 +1150,9 @@ where
         } else {
             // SAFETY: We know this is safe, because `self.target` can only be `None` if R == T.
             let renderer = unsafe {
-                std::mem::transmute::<
-                    &<R::Device as ApiDevice>::Renderer,
-                    &<T::Device as ApiDevice>::Renderer,
-                >(self.render.renderer())
+                std::mem::transmute::<&<R::Device as ApiDevice>::Renderer, &<T::Device as ApiDevice>::Renderer>(
+                    self.render.renderer(),
+                )
             };
             Bind::<Target>::supported_formats(renderer)
         }
@@ -1208,8 +1161,7 @@ where
 
 const MAX_CPU_COPIES: usize = 3; // TODO, benchmark this
 
-impl<'render, 'target, R: GraphicsApi, T: GraphicsApi> RendererSuper
-    for MultiRenderer<'render, 'target, R, T>
+impl<'render, 'target, R: GraphicsApi, T: GraphicsApi> RendererSuper for MultiRenderer<'render, 'target, R, T>
 where
     R: 'static,
     R::Error: 'static,
@@ -1230,8 +1182,7 @@ where
         Self: 'frame;
 }
 
-impl<'render, 'target, R: GraphicsApi, T: GraphicsApi> Renderer
-    for MultiRenderer<'render, 'target, R, T>
+impl<'render, 'target, R: GraphicsApi, T: GraphicsApi> Renderer for MultiRenderer<'render, 'target, R, T>
 where
     R: 'static,
     R::Error: 'static,
@@ -1281,8 +1232,7 @@ where
             let buffer_size = size.to_logical(1).to_buffer(1, Transform::Normal);
 
             if let Some((_, dmabuf)) = &target.cached_buffer {
-                if dmabuf.size() != buffer_size || BufferTrait::format(dmabuf).code != target.format
-                {
+                if dmabuf.size() != buffer_size || BufferTrait::format(dmabuf).code != target.format {
                     *target.cached_buffer = None;
                 }
             };
@@ -1318,8 +1268,7 @@ where
                             .map_err(Error::AllocatorError)?;
 
                         {
-                            // make sure we mark this as a framebuffer on render first (some GL
-                            // drivers don't like us to do this later).
+                            // make sure we mark this as a framebuffer on render first (some GL drivers don't like us to do this later).
                             let mut render_framebuffer = self
                                 .render
                                 .renderer_mut()
@@ -1339,8 +1288,7 @@ where
 
             // try to import on target node
             let (direct, dmabuf) = target.cached_buffer.as_mut().unwrap();
-            // TODO: We could cache that texture all the way back to the GpuManager in a
-            // HashMap<WeakDmabuf, Texture>.
+            // TODO: We could cache that texture all the way back to the GpuManager in a HashMap<WeakDmabuf, Texture>.
             let texture = (*direct)
                 .then(|| {
                     target
@@ -1350,11 +1298,7 @@ where
                         .map_err(Error::Target)
                 })
                 .transpose()?;
-            let framebuffer = self
-                .render
-                .renderer_mut()
-                .bind(dmabuf)
-                .map_err(Error::Render)?;
+            let framebuffer = self.render.renderer_mut().bind(dmabuf).map_err(Error::Render)?;
 
             Some((&mut target.device, framebuffer, texture, target.format))
         } else {
@@ -1368,16 +1312,11 @@ where
         let mut new_framebuffer = None;
         let frame = match &mut framebuffer.0 {
             MultiFramebufferInternal::Render(framebuffer) => {
-                // SAFETY: We know this is fine, because target can only be `None` (and thus this
-                // framebuffer be of variant `Render`), if R == T.
+                // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
                 let framebuffer = unsafe {
                     std::mem::transmute::<
-                        &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<
-                            'buffer,
-                        >,
-                        &mut <<R::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<
-                            'buffer,
-                        >,
+                        &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'buffer>,
+                        &mut <<R::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'buffer>,
                     >(framebuffer)
                 };
                 self.render
@@ -1393,23 +1332,18 @@ where
                     texture,
                     format,
                 });
-                let mut render_framebuffer =
-                    AliasableBox::from_unique(Box::new(render_framebuffer));
+                let mut render_framebuffer = AliasableBox::from_unique(Box::new(render_framebuffer));
 
                 // We extend the lifetime to 'frame, because this is self-referential.
                 // SAFETY:
                 //  - We drop the framebuffer before `target`, which contains the referenced dmabuf
                 //  - We drop the frame before the framebuffer as we store both in `MultiFrame`
-                //  - `Frame` can't store an invalid pointer into the framebuffer, as the
-                //    framebuffer is moved to the heap and won't be moved by the compiler thanks to
-                //    `AliasableBox`.
+                //  - `Frame` can't store an invalid pointer into the framebuffer, as the framebuffer is moved
+                //    to the heap and won't be moved by the compiler thanks to `AliasableBox`.
                 let frame = unsafe {
                     std::mem::transmute::<
                         <<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'_, '_>,
-                        <<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<
-                            'frame,
-                            'buffer,
-                        >,
+                        <<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'frame, 'buffer>,
                     >(
                         self.render
                             .renderer_mut()
@@ -1455,8 +1389,7 @@ where
             result = result.and(cleanup_device_texture_cache(device).map_err(Error::Render));
         }
         if let Some(target) = self.target.as_mut() {
-            result = result
-                .and(cleanup_device_texture_cache(&mut *target.device).map_err(Error::Target));
+            result = result.and(cleanup_device_texture_cache(&mut *target.device).map_err(Error::Target));
         }
         result
     }
@@ -1469,8 +1402,7 @@ where
         }
         if let Some(target) = self.target.as_mut() {
             *target.cached_buffer = None;
-            result =
-                result.and(invalidate_device_caches(&mut *target.device).map_err(Error::Target));
+            result = result.and(invalidate_device_caches(&mut *target.device).map_err(Error::Target));
         }
         result
     }
@@ -1556,9 +1488,7 @@ where
 
     // verify we can bind on src and import on target
 
-    src.renderer_mut()
-        .bind(&mut dmabuf)
-        .map_err(Error::Render)?;
+    src.renderer_mut().bind(&mut dmabuf).map_err(Error::Render)?;
 
     target
         .device
@@ -1584,22 +1514,19 @@ where
             let _ = self.finish_internal()?;
             // now the frame is gone, lets use our unholy ptr till the end of this call:
             // SAFETY:
-            // - The renderer will never be invalid because the lifetime of the frame must be
-            //   shorter than the renderer.
+            // - The renderer will never be invalid because the lifetime of the frame must be shorter than the renderer.
             // - The pointer can't be aliased because of the following:
-            //   - Creating a frame requires an `&mut` reference to the renderer, making the mutable
-            //     borrow safe.
-            //   - The mutable reference is used in a function which mutably borrows the frame, that
-            //     either being `.finish()` (which takes ownership of the frame) or dropping the
-            //     frame.
+            //   - Creating a frame requires an `&mut` reference to the renderer, making the mutable borrow safe.
+            //   - The mutable reference is used in a function which mutably borrows the frame, that either being `.finish()`
+            //      (which takes ownership of the frame) or dropping the frame.
             let render = unsafe { &mut *self.render };
 
             // We extend the lifetime to 'frame, because this is self-referential.
             // SAFETY:
             //  - We drop the framebuffer before `target`, which contains the referenced dmabuf
             //  - We drop the frame before the framebuffer as we store both in `MultiFrame`
-            //  - `Frame` can't store an invalid pointer into the framebuffer, as the framebuffer is
-            //    moved to the heap and won't be moved by the compiler thanks to `AliasableBox`.
+            //  - `Frame` can't store an invalid pointer into the framebuffer, as the framebuffer is moved
+            //    to the heap and won't be moved by the compiler thanks to `AliasableBox`.
             let frame = unsafe {
                 std::mem::transmute::<
                     <<R::Device as ApiDevice>::Renderer as RendererSuper>::Frame<'_, '_>,
@@ -1607,11 +1534,7 @@ where
                 >(
                     render
                         .renderer_mut()
-                        .render(
-                            self.framebuffer.as_mut().unwrap(),
-                            self.size,
-                            self.dst_transform,
-                        )
+                        .render(self.framebuffer.as_mut().unwrap(), self.size, self.dst_transform)
                         .map_err(Error::Render)?,
                 )
             };
@@ -1628,23 +1551,17 @@ where
 
             // now the frame is gone, lets use our unholy ptr till the end of this call:
             // SAFETY:
-            // - The renderer will never be invalid because the lifetime of the frame must be
-            //   shorter than the renderer.
+            // - The renderer will never be invalid because the lifetime of the frame must be shorter than the renderer.
             // - The pointer can't be aliased because of the following:
-            //   - Creating a frame requires an `&mut` reference to the renderer, making the mutable
-            //     borrow safe.
-            //   - The mutable reference is used in a function which mutably borrows the frame, that
-            //     either being `.finish()` (which takes ownership of the frame) or dropping the
-            //     frame.
+            //   - Creating a frame requires an `&mut` reference to the renderer, making the mutable borrow safe.
+            //   - The mutable reference is used in a function which mutably borrows the frame, that either being `.finish()`
+            //      (which takes ownership of the frame) or dropping the frame.
             let render = unsafe { &mut *self.render };
 
             let damage_area = self.dst_transform.transform_size(self.size.to_logical(1));
             let mut damage = std::mem::take(&mut self.damage)
                 .into_iter()
-                .map(|rect| {
-                    rect.to_logical(1)
-                        .to_buffer(1, self.dst_transform, &damage_area)
-                })
+                .map(|rect| rect.to_logical(1).to_buffer(1, self.dst_transform, &damage_area))
                 .collect::<Vec<_>>();
 
             let buffer_size = self.size.to_logical(1).to_buffer(1, Transform::Normal);
@@ -1653,10 +1570,7 @@ where
                     // try gpu copy
                     let damage = damage
                         .iter()
-                        .map(|rect| {
-                            rect.to_logical(1, Transform::Normal, &buffer_size)
-                                .to_physical(1)
-                        })
+                        .map(|rect| rect.to_logical(1, Transform::Normal, &buffer_size).to_physical(1))
                         .collect::<Vec<_>>();
                     let mut frame = target
                         .device
@@ -1695,8 +1609,7 @@ where
                 {
                     target.format
                 } else {
-                    // GL mandates this to be supported for downloading, this will truncate 10-bit
-                    // data
+                    // GL mandates this to be supported for downloading, this will truncate 10-bit data
                     Fourcc::Abgr8888
                 };
 
@@ -1753,12 +1666,7 @@ where
                         let texture = target
                             .device
                             .renderer_mut()
-                            .import_memory(
-                                slice,
-                                TextureMapping::format(&mapping),
-                                rect.size,
-                                false,
-                            )
+                            .import_memory(slice, TextureMapping::format(&mapping), rect.size, false)
                             .map_err(Error::Target)?;
                         Ok((texture, rect))
                     })
@@ -1770,15 +1678,11 @@ where
                     .render(target.framebuffer, self.size, Transform::Normal)
                     .map_err(Error::Target)?;
                 for (texture, rect) in textures {
-                    for damage_rect in damage
-                        .iter()
-                        .filter_map(|dmg_rect| dmg_rect.intersection(rect))
-                    {
+                    for damage_rect in damage.iter().filter_map(|dmg_rect| dmg_rect.intersection(rect)) {
                         let dst = damage_rect
                             .to_logical(1, Transform::Normal, &buffer_size)
                             .to_physical(1);
-                        let src =
-                            Rectangle::new(damage_rect.loc - rect.loc, damage_rect.size).to_f64();
+                        let src = Rectangle::new(damage_rect.loc - rect.loc, damage_rect.size).to_f64();
                         let damage = &[Rectangle::from_size(dst.size)];
                         frame
                             .clear(Color32F::TRANSPARENT, &[dst])
@@ -1938,8 +1842,7 @@ impl MultiTexture {
         Some(multi)
     }
 
-    /// Attempt to get a texture of type `T: Renderer::TextureId` given the renderer type `A` for
-    /// the given `DrmNode`.
+    /// Attempt to get a texture of type `T: Renderer::TextureId` given the renderer type `A` for the given `DrmNode`.
     ///
     /// Will return `None` if either:
     ///
@@ -1961,9 +1864,9 @@ impl MultiTexture {
                 GpuSingleTexture::Mem { texture, .. } => texture.as_ref(),
             })
             .and_then(|texture| {
-                <dyn Any>::downcast_ref::<
-                    <<A::Device as ApiDevice>::Renderer as RendererSuper>::TextureId,
-                >(&**texture)
+                <dyn Any>::downcast_ref::<<<A::Device as ApiDevice>::Renderer as RendererSuper>::TextureId>(
+                    &**texture,
+                )
             })
             .cloned()
     }
@@ -1990,9 +1893,8 @@ impl MultiTexture {
         <A::Device as ApiDevice>::Renderer: ImportDma,
     {
         let mut tex = self.0.lock().unwrap();
-        if let Some(GpuSingleTexture::Dma {
-            texture, dmabuf, ..
-        }) = tex.textures.get_mut(&renderer.context_id().erased())
+        if let Some(GpuSingleTexture::Dma { texture, dmabuf, .. }) =
+            tex.textures.get_mut(&renderer.context_id().erased())
         {
             *texture = Box::new(renderer.import_dmabuf(dmabuf, None)?) as Box<_>;
         }
@@ -2021,10 +1923,8 @@ impl MultiTexture {
             render_id,
             tex
         );
-        tex.textures.insert(
-            render_id,
-            GpuSingleTexture::Direct(Box::new(texture) as Box<_>),
-        );
+        tex.textures
+            .insert(render_id, GpuSingleTexture::Direct(Box::new(texture) as Box<_>));
     }
 
     #[cfg(feature = "wayland_frontend")]
@@ -2064,10 +1964,8 @@ impl MultiTexture {
             })
             .unwrap_or((None, None, None));
         let old_texture = old_texture.filter(|tex| {
-            <dyn Any>::downcast_ref::<
-                <<R::Device as ApiDevice>::Renderer as RendererSuper>::TextureId,
-            >(tex)
-            .map(|tex| tex.size())
+            <dyn Any>::downcast_ref::<<<R::Device as ApiDevice>::Renderer as RendererSuper>::TextureId>(tex)
+                .map(|tex| tex.size())
                 == Some(size)
         });
 
@@ -2144,11 +2042,7 @@ where
 
     #[instrument(level = "trace", parent = &self.span, skip(self))]
     #[profiling::function]
-    fn clear(
-        &mut self,
-        color: Color32F,
-        at: &[Rectangle<i32, Physical>],
-    ) -> Result<(), Error<R, T>> {
+    fn clear(&mut self, color: Color32F, at: &[Rectangle<i32, Physical>]) -> Result<(), Error<R, T>> {
         self.damage.extend(at);
         self.frame
             .as_mut()
@@ -2208,15 +2102,7 @@ where
             self.frame
                 .as_mut()
                 .unwrap()
-                .render_texture_from_to(
-                    &texture,
-                    src,
-                    dst,
-                    damage,
-                    opaque_regions,
-                    src_transform,
-                    alpha,
-                )
+                .render_texture_from_to(&texture, src, dst, damage, opaque_regions, src_transform, alpha)
                 .map_err(Error::Render)
         } else {
             warn!(
@@ -2238,11 +2124,7 @@ where
 
     #[profiling::function]
     fn wait(&mut self, sync: &sync::SyncPoint) -> Result<(), Self::Error> {
-        self.frame
-            .as_mut()
-            .unwrap()
-            .wait(sync)
-            .map_err(Error::Render)
+        self.frame.as_mut().unwrap().wait(sync).map_err(Error::Render)
     }
 
     #[profiling::function]
@@ -2397,9 +2279,7 @@ where
         );
         if res.is_ok() {
             if let Some(surface) = surface {
-                surface
-                    .data_map
-                    .insert_if_missing_threadsafe(|| texture_ref);
+                surface.data_map.insert_if_missing_threadsafe(|| texture_ref);
             }
         }
         res
@@ -2469,21 +2349,15 @@ where
         Some(node) => {
             if node == *render.node() {
                 let renderer = render.renderer_mut();
-                let imported = renderer
-                    .import_dmabuf(dmabuf, damage)
-                    .map_err(Error::Render)?;
+                let imported = renderer.import_dmabuf(dmabuf, damage).map_err(Error::Render)?;
                 texture.insert_texture::<R>(&renderer.context_id(), imported);
             } else if target.as_ref().is_some_and(|target| node == *target.node()) {
                 let renderer = target.unwrap().renderer_mut();
-                let imported = renderer
-                    .import_dmabuf(dmabuf, damage)
-                    .map_err(Error::Target)?;
+                let imported = renderer.import_dmabuf(dmabuf, damage).map_err(Error::Target)?;
                 texture.insert_texture::<T>(&renderer.context_id(), imported);
             } else if let Some(other) = others.find(|other| node == *(other.node())) {
                 let renderer = other.renderer_mut();
-                let imported = renderer
-                    .import_dmabuf(dmabuf, damage)
-                    .map_err(Error::Render)?;
+                let imported = renderer.import_dmabuf(dmabuf, damage).map_err(Error::Render)?;
                 texture.insert_texture::<R>(&renderer.context_id(), imported);
             } else {
                 return Err(Error::DeviceMissing);
@@ -2500,11 +2374,7 @@ where
                         .renderer_mut()
                         .import_dmabuf(dmabuf, damage)
                         .inspect_err(|err| {
-                            debug!(
-                                ?err,
-                                "failed to import dmabuf on render node {0}",
-                                render.node()
-                            )
+                            debug!(?err, "failed to import dmabuf on render node {0}", render.node())
                         })
                         .ok()
                 })
@@ -2520,11 +2390,7 @@ where
                             .renderer_mut()
                             .import_dmabuf(dmabuf, damage)
                             .inspect_err(|err| {
-                                debug!(
-                                    ?err,
-                                    "failed to import dmabuf on target node {0}",
-                                    target.node()
-                                )
+                                debug!(?err, "failed to import dmabuf on target node {0}", target.node())
                             })
                             .ok()
                     })
@@ -2541,11 +2407,7 @@ where
                             .renderer_mut()
                             .import_dmabuf(dmabuf, damage)
                             .inspect_err(|err| {
-                                debug!(
-                                    ?err,
-                                    "failed to import dmabuf on other node {0}",
-                                    other.node()
-                                )
+                                debug!(?err, "failed to import dmabuf on other node {0}", other.node())
                             })
                             .ok()
                             .map(|imported| (other, imported))
@@ -2580,9 +2442,10 @@ where
     <<S::Device as ApiDevice>::Renderer as RendererSuper>::TextureId: 'static,
     <<T::Device as ApiDevice>::Renderer as RendererSuper>::TextureId: 'static,
 {
-    if target.as_ref().is_some_and(|target| {
-        !target.can_do_cross_device_imports() || !src.should_do_cross_device_exports()
-    }) {
+    if target
+        .as_ref()
+        .is_some_and(|target| !target.can_do_cross_device_imports() || !src.should_do_cross_device_exports())
+    {
         return Err(Error::ImportFailed);
     }
 
@@ -2596,8 +2459,7 @@ where
         } else {
             ImportDma::dmabuf_formats(src.renderer())
         };
-        let write_formats =
-            Bind::<Dmabuf>::supported_formats(src.renderer()).ok_or(Error::ImportFailed)?;
+        let write_formats = Bind::<Dmabuf>::supported_formats(src.renderer()).ok_or(Error::ImportFailed)?;
         let candidates = read_formats
             .intersection(&write_formats)
             .filter(|f| f.modifier != Modifier::Invalid)
@@ -2684,10 +2546,9 @@ where
 
     let damage_slice = [Rectangle::from_size(shadow_size)];
     let damage = unsafe {
-        std::mem::transmute::<
-            Option<&[Rectangle<i32, BufferCoords>]>,
-            Option<&[Rectangle<i32, Physical>]>,
-        >(damage)
+        std::mem::transmute::<Option<&[Rectangle<i32, BufferCoords>]>, Option<&[Rectangle<i32, Physical>]>>(
+            damage,
+        )
     } // TODO: use bytemuck for stuff like this?
     .filter(|_| !is_new_buffer)
     .unwrap_or(&damage_slice);
@@ -2708,8 +2569,7 @@ where
         .map_err(Error::Render)?;
     *existing_sync_point = Some(frame.finish().map_err(Error::Render)?);
 
-    // shadow buffer contains our copy and is readable by target and the original buffer was never
-    // migrated
+    // shadow buffer contains our copy and is readable by target and the original buffer was never migrated
     Ok(())
 }
 
@@ -2744,28 +2604,23 @@ where
         // TODO: Re-evaluate this, once we support vulkan
         .unwrap_or(Fourcc::Abgr8888);
 
-    let texture_rect =
-        Rectangle::from_size((src_texture.width() as i32, src_texture.height() as i32).into());
+    let texture_rect = Rectangle::from_size((src_texture.width() as i32, src_texture.height() as i32).into());
     let damage = damage.map(|damage| {
         damage
             .iter()
             .flat_map(|rect| rect.intersection(texture_rect))
-            .fold(
-                Vec::<Rectangle<i32, BufferCoords>>::new(),
-                |damage, mut rect| {
-                    // replace with drain_filter, when that becomes stable to reuse the original
-                    // Vec's memory
-                    let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = damage
-                        .into_iter()
-                        .partition(|other| other.overlaps_or_touches(rect));
+            .fold(Vec::<Rectangle<i32, BufferCoords>>::new(), |damage, mut rect| {
+                // replace with drain_filter, when that becomes stable to reuse the original Vec's memory
+                let (overlapping, mut new_damage): (Vec<_>, Vec<_>) = damage
+                    .into_iter()
+                    .partition(|other| other.overlaps_or_touches(rect));
 
-                    for overlap in overlapping {
-                        rect = rect.merge(overlap);
-                    }
-                    new_damage.push(rect);
-                    new_damage
-                },
-            )
+                for overlap in overlapping {
+                    rect = rect.merge(overlap);
+                }
+                new_damage.push(rect);
+                new_damage
+            })
     });
 
     if slot.is_some() {
@@ -2779,11 +2634,7 @@ where
                     .as_deref()
                     .unwrap_or(&damage_slice)
                     .iter()
-                    .filter(|rect| {
-                        !mappings
-                            .iter()
-                            .any(|(_, region)| region.contains_rect(**rect))
-                    })
+                    .filter(|rect| !mappings.iter().any(|(_, region)| region.contains_rect(**rect)))
                     .copied()
                     .collect::<Vec<_>>();
 
@@ -2827,10 +2678,7 @@ where
         };
 
         for (mapping, damage) in mappings {
-            let data = src
-                .renderer_mut()
-                .map_texture(&mapping)
-                .map_err(Error::Render)?;
+            let data = src.renderer_mut().map_texture(&mapping).map_err(Error::Render)?;
             if let Some(texture) = texture.as_mut() {
                 trace!(
                     "Updating texture {:?} with mapping at {:?}",
@@ -2856,10 +2704,7 @@ where
             .copy_texture(src_texture, texture_rect, format)
             .map_err(Error::Render)?;
         trace!("Importing mapping as full buffer {:?}", mapping.size());
-        let data = src
-            .renderer_mut()
-            .map_texture(&mapping)
-            .map_err(Error::Render)?;
+        let data = src.renderer_mut().map_texture(&mapping).map_err(Error::Render)?;
 
         let target_texture = target
             .renderer_mut()
@@ -2956,8 +2801,7 @@ where
             sync,
         }) => {
             let mut slot = Some((dmabuf, texture, sync));
-            let res =
-                dma_shadow_copy::<S, T>(src_texture, damage, &mut slot, src, Some(target), None);
+            let res = dma_shadow_copy::<S, T>(src_texture, damage, &mut slot, src, Some(target), None);
             *target_texture = slot.map(|(dmabuf, texture, sync)| GpuSingleTexture::Dma {
                 texture,
                 dmabuf,
@@ -2980,9 +2824,7 @@ where
                     trace!(?err, "Dma shadow copy failed, falling back to cpu");
 
                     let mut external_shadow = None;
-                    if !ExportMem::can_read_texture(src.renderer_mut(), src_texture)
-                        .map_err(Error::Render)?
-                    {
+                    if !ExportMem::can_read_texture(src.renderer_mut(), src_texture).map_err(Error::Render)? {
                         let mut slot = None;
                         dma_shadow_copy::<S, S>(src_texture, damage, &mut slot, src, None, None)
                             .map_err(Error::generalize::<T>)?;
@@ -3007,13 +2849,7 @@ where
                         })
                         .unwrap_or(src_texture);
 
-                    let res = match mem_copy::<S, T>(
-                        mem_src_texture,
-                        damage,
-                        &mut slot,
-                        src,
-                        target,
-                    ) {
+                    let res = match mem_copy::<S, T>(mem_src_texture, damage, &mut slot, src, target) {
                         Ok(res) => Ok(res),
                         Err(_) => {
                             let mut dma_slot = None;
@@ -3054,9 +2890,7 @@ where
                                 *src.node(),
                                 mappings
                                     .into_iter()
-                                    .map(|(mapping, damage)| {
-                                        (damage, mapping as Box<dyn Any + 'static>)
-                                    })
+                                    .map(|(mapping, damage)| (damage, mapping as Box<dyn Any + 'static>))
                                     .collect(),
                             )
                         }),
@@ -3084,8 +2918,7 @@ where
     <<R::Device as ApiDevice>::Renderer as ExportMem>::TextureMapping: 'static,
     <<<R as GraphicsApi>::Device as ApiDevice>::Renderer as RendererSuper>::TextureId: 'static,
     T: GraphicsApi + 'static,
-    <<T as GraphicsApi>::Device as ApiDevice>::Renderer:
-        Renderer + ImportDma + ExportMem + Bind<Dmabuf>,
+    <<T as GraphicsApi>::Device as ApiDevice>::Renderer: Renderer + ImportDma + ExportMem + Bind<Dmabuf>,
     <<<T as GraphicsApi>::Device as ApiDevice>::Renderer as RendererSuper>::TextureId: 'static,
 {
     let src_node = import_on_src_node::<R, T>(
@@ -3106,8 +2939,7 @@ where
         let target_id = render.renderer().context_id().erased();
         let mut target_texture = texture_internal.textures.remove(&target_id);
 
-        let res = if let Some(target) = target.as_mut().filter(|target| src_node == *target.node())
-        {
+        let res = if let Some(target) = target.as_mut().filter(|target| src_node == *target.node()) {
             let src_id = target.renderer().context_id().erased();
             let src_texture = match texture_internal.textures.get(&src_id).unwrap() {
                 GpuSingleTexture::Direct(tex) => tex
@@ -3118,10 +2950,7 @@ where
 
             texture_copy::<T, R>(target, render, src_texture, &mut target_texture, damage)
                 .map_err(Error::transpose)
-        } else if let Some(other) = other_renderers
-            .iter_mut()
-            .find(|other| src_node == *other.node())
-        {
+        } else if let Some(other) = other_renderers.iter_mut().find(|other| src_node == *other.node()) {
             let src_id = other.renderer().context_id().erased();
             let src_texture = match texture_internal.textures.get(&src_id).unwrap() {
                 GpuSingleTexture::Direct(tex) => tex
@@ -3219,9 +3048,7 @@ where
 
     fn format(&self) -> Fourcc {
         match self {
-            MultiTextureMapping::<A, B>(TextureMappingInternal::Either(x)) => {
-                TextureMapping::format(x)
-            }
+            MultiTextureMapping::<A, B>(TextureMappingInternal::Either(x)) => TextureMapping::format(x),
             MultiTextureMapping::<A, B>(TextureMappingInternal::Or(x)) => TextureMapping::format(x),
         }
     }
@@ -3262,8 +3089,7 @@ where
                     .map_err(Error::Target)
             }
             MultiFramebufferInternal::Render(fb) => {
-                // SAFETY: We know this is fine, because target can only be `None` (and thus this
-                // framebuffer be of variant `Render`), if R == T.
+                // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
                 let fb = unsafe {
                     std::mem::transmute::<
                         &<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
@@ -3370,8 +3196,7 @@ where
             let MultiFramebufferInternal::Render(to_fb) = &mut to.0 else {
                 unreachable!()
             };
-            // SAFETY: We know this is fine, because target can only be `None` (and thus this
-            // framebuffer be of variant `Render`), if R == T.
+            // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
             let to_fb = unsafe {
                 std::mem::transmute::<
                     &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
@@ -3410,8 +3235,7 @@ where
             let MultiFramebufferInternal::Render(from_fb) = &from.0 else {
                 unreachable!()
             };
-            // SAFETY: We know this is fine, because target can only be `None` (and thus this
-            // framebuffer be of variant `Render`), if R == T.
+            // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
             let from_fb = unsafe {
                 std::mem::transmute::<
                     &<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
@@ -3470,16 +3294,14 @@ where
             let MultiFramebufferInternal::Render(to_fb) = &mut to.0 else {
                 unreachable!()
             };
-            // SAFETY: We know this is fine, because target can only be `None` (and thus this
-            // framebuffer be of variant `Render`), if R == T.
+            // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
             let from_fb = unsafe {
                 std::mem::transmute::<
                     &<<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
                     &<<R::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
                 >(from_fb)
             };
-            // SAFETY: We know this is fine, because target can only be `None` (and thus this
-            // framebuffer be of variant `Render`), if R == T.
+            // SAFETY: We know this is fine, because target can only be `None` (and thus this framebuffer be of variant `Render`), if R == T.
             let to_fb = unsafe {
                 std::mem::transmute::<
                     &mut <<T::Device as ApiDevice>::Renderer as RendererSuper>::Framebuffer<'_>,
@@ -3495,12 +3317,8 @@ where
 }
 
 impl<'a, 'render, 'target, 'frame, 'buffer, R: GraphicsApi, T: GraphicsApi>
-    FrameContext<
-        'a,
-        'frame,
-        'buffer,
-        LocalMultiRenderer<'a, 'render, 'target, 'frame, 'buffer, R, T>,
-    > for MultiFrame<'render, 'target, 'frame, 'buffer, R, T>
+    FrameContext<'a, 'frame, 'buffer, LocalMultiRenderer<'a, 'render, 'target, 'frame, 'buffer, R, T>>
+    for MultiFrame<'render, 'target, 'frame, 'buffer, R, T>
 where
     'frame: 'a,
     R: 'static,
@@ -3591,8 +3409,8 @@ where
 }
 
 /// Variant of a [`MultiRenderer`], that doesn't render to framebuffer of the target-node,
-/// but to framebuffers of the render-node for offscreen rendering via the use of the
-/// [`FrameContext`] trait on a [`MultiFrame`].
+/// but to framebuffers of the render-node for offscreen rendering via the use of the [`FrameContext`] trait
+/// on a [`MultiFrame`].
 pub struct LocalMultiRenderer<'a, 'render, 'target, 'frame, 'buffer, R: GraphicsApi, T: GraphicsApi>
 where
     'buffer: 'frame,
@@ -3680,10 +3498,7 @@ where
     }
 
     fn upscale_filter(&mut self, filter: TextureFilter) -> Result<(), Self::Error> {
-        self.guard
-            .as_mut()
-            .upscale_filter(filter)
-            .map_err(Error::Render)
+        self.guard.as_mut().upscale_filter(filter).map_err(Error::Render)
     }
 
     fn set_debug_flags(&mut self, flags: DebugFlags) {
@@ -3738,17 +3553,11 @@ where
     }
 
     fn cleanup_texture_cache(&mut self) -> Result<(), Self::Error> {
-        self.guard
-            .as_mut()
-            .cleanup_texture_cache()
-            .map_err(Error::Render)
+        self.guard.as_mut().cleanup_texture_cache().map_err(Error::Render)
     }
 
     fn invalidate_caches(&mut self) -> Result<(), Self::Error> {
-        self.guard
-            .as_mut()
-            .invalidate_caches()
-            .map_err(Error::Render)
+        self.guard.as_mut().invalidate_caches().map_err(Error::Render)
     }
 }
 
@@ -3961,9 +3770,7 @@ where
         );
         if res.is_ok() {
             if let Some(surface) = surface {
-                surface
-                    .data_map
-                    .insert_if_missing_threadsafe(|| texture_ref);
+                surface.data_map.insert_if_missing_threadsafe(|| texture_ref);
             }
         }
         res
@@ -4038,12 +3845,10 @@ where
         region: Rectangle<i32, BufferCoords>,
         format: Fourcc,
     ) -> Result<Self::TextureMapping, Self::Error> {
-        // because our `Framebuffer`-type is based on `R`, we cannot get a
-        // FramebufferInternal::Target variant, that isn't based on R. in other words the
-        // local multirenderer doesn't let you export a non-local framebuffer created from the
-        // non-local multirenderer through type bounds anyway.
-        let (MultiFramebufferInternal::Render(fb) | MultiFramebufferInternal::Target(fb)) =
-            &target.0;
+        // because our `Framebuffer`-type is based on `R`, we cannot get a FramebufferInternal::Target variant, that isn't based on R.
+        // in other words the local multirenderer doesn't let you export a non-local framebuffer created from the non-local multirenderer
+        // through type bounds anyway.
+        let (MultiFramebufferInternal::Render(fb) | MultiFramebufferInternal::Target(fb)) = &target.0;
 
         self.guard
             .as_mut()
@@ -4070,10 +3875,7 @@ where
         let tex = texture
             .get::<R>(&self.guard.as_ref().context_id())
             .ok_or_else(|| Error::MismatchedDevice(*unsafe { &*self.render }.node()))?;
-        self.guard
-            .as_mut()
-            .can_read_texture(&tex)
-            .map_err(Error::Render)
+        self.guard.as_mut().can_read_texture(&tex).map_err(Error::Render)
     }
 
     fn map_texture<'b>(
@@ -4112,14 +3914,11 @@ where
         dst: Rectangle<i32, Physical>,
         filter: TextureFilter,
     ) -> Result<SyncPoint, Self::Error> {
-        // because our `Framebuffer`-type is based on `R`, we cannot get a
-        // FramebufferInternal::Target variant, that isn't based on R. in other words the
-        // local multirenderer doesn't let you export a non-local framebuffer created from the
-        // non-local multirenderer through type bounds anyway.
-        let (MultiFramebufferInternal::Render(from_fb) | MultiFramebufferInternal::Target(from_fb)) =
-            &from.0;
-        let (MultiFramebufferInternal::Render(to_fb) | MultiFramebufferInternal::Target(to_fb)) =
-            &mut to.0;
+        // because our `Framebuffer`-type is based on `R`, we cannot get a FramebufferInternal::Target variant, that isn't based on R.
+        // in other words the local multirenderer doesn't let you export a non-local framebuffer created from the non-local multirenderer
+        // through type bounds anyway.
+        let (MultiFramebufferInternal::Render(from_fb) | MultiFramebufferInternal::Target(from_fb)) = &from.0;
+        let (MultiFramebufferInternal::Render(to_fb) | MultiFramebufferInternal::Target(to_fb)) = &mut to.0;
 
         self.guard
             .as_mut()

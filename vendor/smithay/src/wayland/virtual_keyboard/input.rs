@@ -7,9 +7,10 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::zwp_virtual_keyboar
 use wayland_server::protocol::wl_seat::WlSeat;
 use wayland_server::{Client, Resource};
 
-use super::VirtualKeyboardData;
 use crate::backend::input::{self, InputBackend, InputTime, UnusedEvent};
 use crate::input::keyboard::{KeyboardSource, KeymapFile};
+
+use super::VirtualKeyboardData;
 
 /// Backend type identifying events from `zwp_virtual_keyboard_v1`.
 ///

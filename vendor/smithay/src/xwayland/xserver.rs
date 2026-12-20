@@ -1,19 +1,24 @@
-use std::ffi::OsStr;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::io::{AsRawFd, RawFd};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
-use std::sync::{Arc, Mutex};
-use std::{env, thread};
+use std::{
+    env,
+    ffi::OsStr,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    os::unix::{
+        io::{AsRawFd, RawFd},
+        net::UnixStream,
+        process::CommandExt,
+    },
+    process::{Child, Command},
+    sync::{Arc, Mutex},
+    thread,
+};
 
 use tracing::{error, info, trace};
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use wayland_server::{Client, DisplayHandle};
 
+use crate::{utils::user_data::UserDataMap, wayland::compositor::CompositorClientState};
+
 use super::x11_sockets::{X11Lock, prepare_x11_sockets};
-use crate::utils::user_data::UserDataMap;
-use crate::wayland::compositor::CompositorClientState;
 
 /// A handle to a running XWayland process. Using XWayland as an xserver for
 /// X11-based clients requires two connections: one wayland socket, where
@@ -90,17 +95,20 @@ impl XWayland {
     ///
     /// ## Arguments
     ///
-    /// - `display` - if provided, only the given display number will be tested. If you wish smithay
-    ///   to choose a display for you, pass `None`.
-    /// - `envs` - Allows additionally environment variables to be set when launching XWayland.
-    /// - `extra_args` - Additional command-line arguments to pass to Xwayland (e.g.
-    ///   `-enable-ei-portal`).
-    /// - `open_abstract_socket` - Open an abstract socket as well as filesystem sockets (only on
-    ///   available on Linux).
-    /// - `stdout, stderr` - Allows redirecting stdout and stderr of the XWayland process. XWayland
-    ///   output is rarely useful, so `Stdio::null()` is a good choice if you're not sure.
-    /// - `user_data` - Allows mutating the `XWaylandClientData::user_data`-map before the client is
-    ///   added to the wayland display. Useful for initializing state for global filters.
+    /// - `display` - if provided, only the given display number will be tested.
+    ///   If you wish smithay to choose a display for you, pass `None`.
+    /// - `envs` - Allows additionally environment variables to be set when
+    ///   launching XWayland.
+    /// - `extra_args` - Additional command-line arguments to pass to Xwayland
+    ///   (e.g. `-enable-ei-portal`).
+    /// - `open_abstract_socket` - Open an abstract socket as well as filesystem
+    ///   sockets (only on available on Linux).
+    /// - `stdout, stderr` - Allows redirecting stdout and stderr of the
+    ///   XWayland process. XWayland output is rarely useful, so `Stdio::null()`
+    ///   is a good choice if you're not sure.
+    /// - `user_data` - Allows mutating the `XWaylandClientData::user_data`-map
+    ///   before the client is added to the wayland display. Useful for
+    ///   initializing state for global filters.
     ///
     /// Returns a handle to the XWayland instance and the
     /// [Client](wayland_server::Client) representing the XWayland server. The
@@ -210,9 +218,8 @@ impl XWayland {
         let display_number = lock.display_number();
 
         // XWayland writes the the display number and a newline to this pipe when it's ready.
-        let (displayfd_recv, displayfd_send) = rustix::pipe::pipe_with(
-            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-        )?;
+        let (displayfd_recv, displayfd_send) =
+            rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC)?;
 
         let mut command = Command::new("Xwayland");
 
@@ -253,10 +260,7 @@ impl XWayland {
             let wayland_socket_fd = wl_x11.as_raw_fd();
             let wm_socket_fd = x_wm_x11.as_raw_fd();
             let pipe_fd = displayfd_send.as_raw_fd();
-            let socket_fds: Vec<_> = listen_sockets
-                .iter()
-                .map(|socket| socket.as_raw_fd())
-                .collect();
+            let socket_fds: Vec<_> = listen_sockets.iter().map(|socket| socket.as_raw_fd()).collect();
 
             command.pre_exec(move || {
                 // unset the CLOEXEC flag from the sockets we need to pass
@@ -288,8 +292,7 @@ impl XWayland {
 
         // SAFETY: RawFd's AsRawFd impl is infallible.
         let wrapper = unsafe { calloop::generic::FdWrapper::new(displayfd_recv.as_raw_fd()) };
-        let source =
-            calloop::generic::Generic::new(wrapper, calloop::Interest::READ, calloop::Mode::Level);
+        let source = calloop::generic::Generic::new(wrapper, calloop::Interest::READ, calloop::Mode::Level);
         let inner = Instance {
             display_lock: lock,
             display_fd: displayfd_recv,

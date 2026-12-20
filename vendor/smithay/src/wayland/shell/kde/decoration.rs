@@ -110,11 +110,7 @@ impl KdeDecorationState {
     /// Create a new KDE server decoration global with a filter.
     ///
     /// Filters can be used to limit visibility of a global to certain clients.
-    pub fn new_with_filter<D, F>(
-        display: &DisplayHandle,
-        default_mode: DefaultMode,
-        filter: F,
-    ) -> Self
+    pub fn new_with_filter<D, F>(display: &DisplayHandle, default_mode: DefaultMode, filter: F) -> Self
     where
         D: GlobalDispatch<OrgKdeKwinServerDecorationManager, KdeDecorationManagerGlobalData>
             + Dispatch<OrgKdeKwinServerDecorationManager, GlobalData>

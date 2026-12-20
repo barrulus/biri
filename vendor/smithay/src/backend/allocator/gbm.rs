@@ -4,17 +4,17 @@
 //! and [`GbmBuffer`](gbm::BufferObject) satisfies the [`Buffer`] trait while also allowing
 //! conversions to and from [dmabufs](super::dmabuf).
 
-use std::os::unix::io::{AsFd, BorrowedFd};
-
+use super::{
+    Allocator, Buffer, Format, Fourcc, Modifier,
+    dmabuf::{AsDmabuf, Dmabuf, DmabufFlags, MAX_PLANES},
+};
+use crate::backend::drm::DrmNode;
+use crate::utils::{Buffer as BufferCoords, Size};
 use drm::buffer::PlanarBuffer;
 use gbm::BufferObject;
 pub use gbm::{BufferObjectFlags as GbmBufferFlags, Device as GbmDevice};
+use std::os::unix::io::{AsFd, BorrowedFd};
 use tracing::instrument;
-
-use super::dmabuf::{AsDmabuf, Dmabuf, DmabufFlags, MAX_PLANES};
-use super::{Allocator, Buffer, Format, Fourcc, Modifier};
-use crate::backend::drm::DrmNode;
-use crate::utils::{Buffer as BufferCoords, Size};
 
 /// A GBM buffer object
 #[derive(Debug)]
@@ -102,11 +102,7 @@ impl GbmBuffer {
     ///
     /// Gbm might otherwise give us the underlying or a non-sensical modifier,
     /// which can fail in various other apis.
-    pub fn from_bo_with_node(
-        bo: BufferObject<()>,
-        implicit: bool,
-        drm_node: Option<DrmNode>,
-    ) -> Self {
+    pub fn from_bo_with_node(bo: BufferObject<()>, implicit: bool, drm_node: Option<DrmNode>) -> Self {
         let size = (bo.width() as i32, bo.height() as i32).into();
         let format = Format {
             code: bo.format(),
@@ -202,25 +198,13 @@ impl<A: AsFd + 'static> GbmAllocator<A> {
         #[cfg(feature = "backend_gbm_has_create_with_modifiers2")]
         let result = self
             .device
-            .create_buffer_object_with_modifiers2(
-                width,
-                height,
-                fourcc,
-                modifiers.iter().copied(),
-                flags,
-            )
+            .create_buffer_object_with_modifiers2(width, height, fourcc, modifiers.iter().copied(), flags)
             .map(|bo| GbmBuffer::from_bo_with_node(bo, false, self.drm_node));
 
         #[cfg(not(feature = "backend_gbm_has_create_with_modifiers2"))]
-        let result = if (flags & !(GbmBufferFlags::SCANOUT | GbmBufferFlags::RENDERING)).is_empty()
-        {
+        let result = if (flags & !(GbmBufferFlags::SCANOUT | GbmBufferFlags::RENDERING)).is_empty() {
             self.device
-                .create_buffer_object_with_modifiers(
-                    width,
-                    height,
-                    fourcc,
-                    modifiers.iter().copied(),
-                )
+                .create_buffer_object_with_modifiers(width, height, fourcc, modifiers.iter().copied())
                 .map(|bo| GbmBuffer::from_bo_with_node(bo, false, self.drm_node))
         } else if modifiers.contains(&Modifier::Invalid) || modifiers.contains(&Modifier::Linear) {
             return self

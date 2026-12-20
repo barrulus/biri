@@ -1,24 +1,35 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use wayland_server::{
+    DataInit, Dispatch, DisplayHandle, New, Resource, WEnum,
+    protocol::{
+        wl_callback::{self, WlCallback},
+        wl_compositor::{self, WlCompositor},
+        wl_region::{self, WlRegion},
+        wl_subcompositor::{self, WlSubcompositor},
+        wl_subsurface::{self, WlSubsurface},
+        wl_surface::{self, WlSurface},
+    },
+};
+
+use crate::utils::{
+    Client, Logical, Point,
+    alive_tracker::{AliveTracker, IsAlive},
+};
+
+use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+
+use super::{
+    AlreadyHasRole, BufferAssignment, CompositorHandler, Damage, Rectangle, RectangleKind, RegionAttributes,
+    SurfaceAttributes,
+    cache::Cacheable,
+    tree::{Location, PrivateSurfaceData},
+};
 
 use tracing::trace;
-use wayland_server::protocol::wl_callback::{self, WlCallback};
-use wayland_server::protocol::wl_compositor::{self, WlCompositor};
-use wayland_server::protocol::wl_region::{self, WlRegion};
-use wayland_server::protocol::wl_subcompositor::{self, WlSubcompositor};
-use wayland_server::protocol::wl_subsurface::{self, WlSubsurface};
-use wayland_server::protocol::wl_surface::{self, WlSurface};
-use wayland_server::{DataInit, Dispatch, DisplayHandle, New, Resource, WEnum};
-
-use super::cache::Cacheable;
-use super::tree::{Location, PrivateSurfaceData};
-use super::{
-    AlreadyHasRole, BufferAssignment, CompositorHandler, Damage, Rectangle, RectangleKind,
-    RegionAttributes, SurfaceAttributes,
-};
-use crate::utils::alive_tracker::{AliveTracker, IsAlive};
-use crate::utils::{Client, Logical, Point};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 /*
  * wl_compositor
@@ -213,12 +224,7 @@ where
                     })
                 });
             }
-            wl_surface::Request::Damage {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            wl_surface::Request::Damage { x, y, width, height } => {
                 if width <= 0 || height <= 0 {
                     return;
                 }
@@ -314,12 +320,7 @@ where
                     surface.post_error(wl_surface::Error::InvalidScale, "Scale must be positive");
                 }
             }
-            wl_surface::Request::DamageBuffer {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            wl_surface::Request::DamageBuffer { x, y, width, height } => {
                 if width <= 0 || height <= 0 {
                     return;
                 }
@@ -358,14 +359,9 @@ where
         }
     }
 
-    fn destroyed(
-        &self,
-        state: &mut D,
-        _client_id: wayland_server::backend::ClientId,
-        surface: &WlSurface,
-    ) {
-        // We let the destruction hooks run first and then tell the compositor handler the surface
-        // was destroyed.
+    fn destroyed(&self, state: &mut D, _client_id: wayland_server::backend::ClientId, surface: &WlSurface) {
+        // We let the destruction hooks run first and then tell the compositor handler the surface was
+        // destroyed.
         self.alive_tracker.destroy_notify();
         state.destroyed(surface);
 
@@ -413,12 +409,7 @@ where
         let client_scale = state.client_compositor_state(client).client_scale();
 
         match request {
-            wl_region::Request::Add {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            wl_region::Request::Add { x, y, width, height } => {
                 if width > 0 && height > 0 {
                     guard.rects.push((
                         RectangleKind::Add,
@@ -429,12 +420,7 @@ where
                     ));
                 }
             }
-            wl_region::Request::Subtract {
-                x,
-                y,
-                width,
-                height,
-            } => {
+            wl_region::Request::Subtract { x, y, width, height } => {
                 if width > 0 && height > 0 {
                     guard.rects.push((
                         RectangleKind::Subtract,
@@ -492,16 +478,10 @@ where
         data_init: &mut DataInit<'_, D>,
     ) {
         match request {
-            wl_subcompositor::Request::GetSubsurface {
-                id,
-                surface,
-                parent,
-            } => {
+            wl_subcompositor::Request::GetSubsurface { id, surface, parent } => {
                 if let Err(AlreadyHasRole) = PrivateSurfaceData::set_parent(&surface, &parent) {
-                    subcompositor.post_error(
-                        wl_subcompositor::Error::BadSurface,
-                        "Surface already has a role.",
-                    );
+                    subcompositor
+                        .post_error(wl_subcompositor::Error::BadSurface, "Surface already has a role.");
                     return;
                 }
 
@@ -513,9 +493,7 @@ where
                 );
 
                 super::with_states(&surface, |states| {
-                    states
-                        .data_map
-                        .insert_if_missing_threadsafe(SubsurfaceState::new)
+                    states.data_map.insert_if_missing_threadsafe(SubsurfaceState::new)
                 });
 
                 state.new_subsurface(&surface, &parent);
@@ -630,9 +608,7 @@ where
                 })
             }
             wl_subsurface::Request::PlaceAbove { sibling } => {
-                if let Err(()) =
-                    PrivateSurfaceData::reorder(&self.surface, Location::After, &sibling)
-                {
+                if let Err(()) = PrivateSurfaceData::reorder(&self.surface, Location::After, &sibling) {
                     subsurface.post_error(
                         wl_subsurface::Error::BadSurface,
                         "Provided surface is not a sibling or parent.",
@@ -640,35 +616,29 @@ where
                 }
             }
             wl_subsurface::Request::PlaceBelow { sibling } => {
-                if let Err(()) =
-                    PrivateSurfaceData::reorder(&self.surface, Location::Before, &sibling)
-                {
+                if let Err(()) = PrivateSurfaceData::reorder(&self.surface, Location::Before, &sibling) {
                     subsurface.post_error(
                         wl_subsurface::Error::BadSurface,
                         "Provided surface is not a sibling or parent.",
                     )
                 }
             }
-            wl_subsurface::Request::SetSync => {
-                PrivateSurfaceData::with_states(&self.surface, |state| {
-                    state
-                        .data_map
-                        .get::<SubsurfaceState>()
-                        .unwrap()
-                        .sync
-                        .store(true, Ordering::Release);
-                })
-            }
-            wl_subsurface::Request::SetDesync => {
-                PrivateSurfaceData::with_states(&self.surface, |state| {
-                    state
-                        .data_map
-                        .get::<SubsurfaceState>()
-                        .unwrap()
-                        .sync
-                        .store(false, Ordering::Release);
-                })
-            }
+            wl_subsurface::Request::SetSync => PrivateSurfaceData::with_states(&self.surface, |state| {
+                state
+                    .data_map
+                    .get::<SubsurfaceState>()
+                    .unwrap()
+                    .sync
+                    .store(true, Ordering::Release);
+            }),
+            wl_subsurface::Request::SetDesync => PrivateSurfaceData::with_states(&self.surface, |state| {
+                state
+                    .data_map
+                    .get::<SubsurfaceState>()
+                    .unwrap()
+                    .sync
+                    .store(false, Ordering::Release);
+            }),
             wl_subsurface::Request::Destroy => {
                 // Our destructor already handles it
             }

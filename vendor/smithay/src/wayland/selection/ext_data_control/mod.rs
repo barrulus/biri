@@ -141,22 +141,24 @@ mod handlers {
     use std::cell::RefCell;
 
     use tracing::error;
-    use wayland_protocols::ext::data_control::v1::server::ext_data_control_device_v1::ExtDataControlDeviceV1;
-    use wayland_protocols::ext::data_control::v1::server::ext_data_control_manager_v1::{
-        self, ExtDataControlManagerV1,
+    use wayland_protocols::ext::data_control::v1::server::{
+        ext_data_control_device_v1::ExtDataControlDeviceV1,
+        ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
+        ext_data_control_source_v1::ExtDataControlSourceV1,
     };
-    use wayland_protocols::ext::data_control::v1::server::ext_data_control_source_v1::ExtDataControlSourceV1;
     use wayland_server::{Client, Dispatch, DisplayHandle};
 
-    use super::{
-        DataControlHandler, ExtDataControlDeviceUserData, ExtDataControlManagerGlobalData,
-        ExtDataControlManagerUserData, ExtDataControlSourceUserData,
-    };
     use crate::input::Seat;
     use crate::wayland::selection::SelectionTarget;
     use crate::wayland::selection::device::SelectionDevice;
     use crate::wayland::selection::seat_data::SeatData;
     use crate::wayland::{Dispatch2, GlobalDispatch2};
+
+    use super::DataControlHandler;
+    use super::ExtDataControlDeviceUserData;
+    use super::ExtDataControlManagerGlobalData;
+    use super::ExtDataControlManagerUserData;
+    use super::ExtDataControlSourceUserData;
 
     impl<D> GlobalDispatch2<ExtDataControlManagerV1, D> for ExtDataControlManagerGlobalData
     where
@@ -208,9 +210,8 @@ mod handlers {
                 ext_data_control_manager_v1::Request::GetDataDevice { id, seat: wl_seat } => {
                     match Seat::<D>::from_resource(&wl_seat) {
                         Some(seat) => {
-                            seat.user_data().insert_if_missing(|| {
-                                RefCell::new(SeatData::<D::SelectionUserData>::new())
-                            });
+                            seat.user_data()
+                                .insert_if_missing(|| RefCell::new(SeatData::<D::SelectionUserData>::new()));
 
                             let device = SelectionDevice::ExtDataControl(data_init.init(
                                 id,
@@ -230,19 +231,9 @@ mod handlers {
 
                             // NOTE: broadcast selection only to the newly created device.
                             let device = Some(&device);
-                            seat_data.send_selection::<D>(
-                                dh,
-                                SelectionTarget::Clipboard,
-                                device,
-                                true,
-                            );
+                            seat_data.send_selection::<D>(dh, SelectionTarget::Clipboard, device, true);
                             if self.primary {
-                                seat_data.send_selection::<D>(
-                                    dh,
-                                    SelectionTarget::Primary,
-                                    device,
-                                    true,
-                                );
+                                seat_data.send_selection::<D>(dh, SelectionTarget::Primary, device, true);
                             }
                         }
                         None => {

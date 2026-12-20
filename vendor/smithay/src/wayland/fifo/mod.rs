@@ -4,8 +4,7 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation create the [`FifoManagerState`] and store it inside your
-//! `State` struct.
+//! To initialize this implementation create the [`FifoManagerState`] and store it inside your `State` struct.
 //!
 //! ```
 //! use smithay::wayland::compositor;
@@ -28,14 +27,13 @@
 //!
 //! ### Use the fifo state
 //!
-//! Whenever the client commits a surface content update requesting to wait on a previously set
-//! barrier through [`wp_fifo_v1::Request::WaitBarrier`] the implementation will place a
-//! [`Blocker`](crate::wayland::compositor::Blocker) on the surface.
-//! A surface content update requesting to set a barrier through [`wp_fifo_v1::Request::SetBarrier`]
-//! will update the barrier a later commit can use to wait on.
+//! Whenever the client commits a surface content update requesting to wait on a previously set barrier
+//! through [`wp_fifo_v1::Request::WaitBarrier`] the implementation will place a [`Blocker`](crate::wayland::compositor::Blocker)
+//! on the surface.
+//! A surface content update requesting to set a barrier through [`wp_fifo_v1::Request::SetBarrier`] will update the barrier
+//! a later commit can use to wait on.
 //!
-//! It is your responsibility to query for a set barrier on a surface and signal it to allow clients
-//! to make forward progress.
+//! It is your responsibility to query for a set barrier on a surface and signal it to allow clients to make forward progress.
 //!
 //! You can query the current barrier and signal it as shown in the following example:
 //!
@@ -82,15 +80,21 @@
 //! ```
 use std::cell::RefCell;
 
-use wayland_protocols::wp::fifo::v1::server::wp_fifo_manager_v1::{self, WpFifoManagerV1};
-use wayland_protocols::wp::fifo::v1::server::wp_fifo_v1::{self, WpFifoV1};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak};
+use wayland_protocols::wp::fifo::v1::server::{
+    wp_fifo_manager_v1::{self, WpFifoManagerV1},
+    wp_fifo_v1::{self, WpFifoV1},
+};
+use wayland_server::{
+    DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
+};
+
+use crate::wayland::{
+    Dispatch2, GlobalDispatch2,
+    compositor::{add_blocker, add_pre_commit_hook},
+};
 
 use super::compositor::{Barrier, Cacheable, is_sync_subsurface, with_states};
-use crate::wayland::compositor::{add_blocker, add_pre_commit_hook};
-use crate::wayland::{Dispatch2, GlobalDispatch2};
 
 /// State for the [`WpFifoManagerV1`] global
 #[derive(Debug)]
@@ -131,8 +135,7 @@ impl FifoManagerState {
         D: GlobalDispatch<WpFifoManagerV1, FifoManagerData>,
         D: 'static,
     {
-        let global =
-            display.create_global::<D, WpFifoManagerV1, _>(1, FifoManagerData { is_managed });
+        let global = display.create_global::<D, WpFifoManagerV1, _>(1, FifoManagerData { is_managed });
 
         Self { global, is_managed }
     }
@@ -195,8 +198,7 @@ where
                     )
                 });
 
-                // The protocol mandates that only a single fifo object is associated with a surface
-                // at all times
+                // The protocol mandates that only a single fifo object is associated with a surface at all times
                 if has_active_fifo {
                     surface.post_error(
                         wp_fifo_manager_v1::Error::AlreadyExists,
@@ -205,20 +207,16 @@ where
                     return;
                 }
 
-                // Make sure we do not install the hook more then once in case the surface is being
-                // reused
+                // Make sure we do not install the hook more then once in case the surface is being reused
                 if self.is_managed && is_initial {
                     add_pre_commit_hook::<D, _>(&surface, |_, _, surface| {
                         let fifo_barrier = with_states(surface, |states| {
-                            let fifo_state =
-                                *states.cached_state.get::<FifoCachedState>().pending();
+                            let fifo_state = *states.cached_state.get::<FifoCachedState>().pending();
 
-                            // The pending state will contain any previously set barrier on this
-                            // surface In case this commit updates the
-                            // barrier with `set_barrier`, but also mandates to
-                            // wait for a previously set barrier it is important to first retrieve
-                            // the previously set barrier to not
-                            // overwrite it with our own.
+                            // The pending state will contain any previously set barrier on this surface
+                            // In case this commit updates the barrier with `set_barrier`, but also mandates to
+                            // wait for a previously set barrier it is important to first retrieve the previously
+                            // set barrier to not overwrite it with our own.
                             let fifo_barrier = fifo_state
                                 .wait_barrier
                                 .then(|| {
@@ -232,11 +230,10 @@ where
                                 .flatten();
 
                             // If requested set the barrier for this commit.
-                            // The barrier will be available for the next commit requesting to wait
-                            // on it in the pending state.
-                            // The barrier will also be either put in the current state in case this
-                            // commit is not blocked or into a
-                            // transaction otherwise eventually ending in the current
+                            // The barrier will be available for the next commit requesting to wait on it
+                            // in the pending state.
+                            // The barrier will also be either put in the current state in case this commit
+                            // is not blocked or into a transaction otherwise eventually ending in the current
                             // state when it is unblocked.
                             if fifo_state.set_barrier {
                                 states
@@ -250,14 +247,13 @@ where
                         });
 
                         if let Some(barrier) = fifo_barrier {
-                            // If multiple consecutive commits only call wait_barrier, but not
-                            // set_barrier we might end up with the same
-                            // barrier in multiple commits. It could happen
-                            // that the barrier is already signaled in which case there is no need
-                            // to further delay this commit
+                            // If multiple consecutive commits only call wait_barrier, but not set_barrier
+                            // we might end up with the same barrier in multiple commits. It could happen
+                            // that the barrier is already signaled in which case there is no need to
+                            // further delay this commit
                             //
-                            // In addition the spec also defines that the constraint must be ignored
-                            // for sync subsurfaces
+                            // In addition the spec also defines that the constraint must be ignored for
+                            // sync subsurfaces
                             let skip = barrier.is_signaled() || is_sync_subsurface(surface);
                             if !skip {
                                 add_blocker(surface, barrier);
@@ -313,11 +309,7 @@ where
                     return;
                 };
                 with_states(&surface, move |states| {
-                    states
-                        .cached_state
-                        .get::<FifoCachedState>()
-                        .pending()
-                        .set_barrier = true;
+                    states.cached_state.get::<FifoCachedState>().pending().set_barrier = true;
                 });
             }
             wp_fifo_v1::Request::WaitBarrier => {

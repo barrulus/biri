@@ -28,13 +28,7 @@ pub struct Raw;
 
 /// Trait for types serving as a coordinate for other geometry utils
 pub trait Coordinate:
-    Sized
-    + Add<Self, Output = Self>
-    + Sub<Self, Output = Self>
-    + PartialOrd
-    + Default
-    + Copy
-    + fmt::Debug
+    Sized + Add<Self, Output = Self> + Sub<Self, Output = Self> + PartialOrd + Default + Copy + fmt::Debug
 {
     /// A Coordinate that is 0
     const ZERO: Self;
@@ -65,16 +59,13 @@ pub trait Coordinate:
     #[must_use = "this returns the result of the operation, without modifying the original"]
     fn abs(self) -> Self;
 
-    /// Saturating integer addition. Computes self + other, saturating at the numeric bounds instead
-    /// of overflowing.
+    /// Saturating integer addition. Computes self + other, saturating at the numeric bounds instead of overflowing.
     #[must_use = "this returns the result of the operation, without modifying the original"]
     fn saturating_add(self, other: Self) -> Self;
-    /// Saturating integer subtraction. Computes self - other, saturating at the numeric bounds
-    /// instead of overflowing.
+    /// Saturating integer subtraction. Computes self - other, saturating at the numeric bounds instead of overflowing.
     #[must_use = "this returns the result of the operation, without modifying the original"]
     fn saturating_sub(self, other: Self) -> Self;
-    /// Saturating integer multiplication. Computes self * other, saturating at the numeric bounds
-    /// instead of overflowing.
+    /// Saturating integer multiplication. Computes self * other, saturating at the numeric bounds instead of overflowing.
     #[must_use = "this returns the result of the operation, without modifying the original"]
     fn saturating_mul(self, other: Self) -> Self;
 }
@@ -560,9 +551,7 @@ impl<N: Coordinate> Point<N, Logical> {
         self,
         scale: impl Into<Scale<S>>,
     ) -> Point<R, Client> {
-        self.to_f64()
-            .to_client(scale.into().to_f64())
-            .to_i32_round()
+        self.to_f64().to_client(scale.into().to_f64()).to_i32_round()
     }
 
     /// Convert this logical point to physical coordinate space according to given scale factor
@@ -585,9 +574,7 @@ impl<N: Coordinate> Point<N, Logical> {
         self,
         scale: impl Into<Scale<S>>,
     ) -> Point<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_round()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_round()
     }
 
     /// Convert this logical point to physical coordinate space according to given scale factor
@@ -598,9 +585,7 @@ impl<N: Coordinate> Point<N, Logical> {
         &self,
         scale: impl Into<Scale<S>>,
     ) -> Point<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_ceil()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_ceil()
     }
 
     /// Convert this logical point to physical coordinate space according to given scale factor
@@ -611,9 +596,7 @@ impl<N: Coordinate> Point<N, Logical> {
         &self,
         scale: impl Into<Scale<S>>,
     ) -> Point<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_floor()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_floor()
     }
 
     /// Convert this logical point to buffer coordinate space according to given scale factor
@@ -822,11 +805,7 @@ impl<N: Coordinate, Kind> Size<N, Kind> {
 impl<N: Coordinate, Kind> Size<N, Kind> {
     /// Restrict this [`Size`] to min and max [`Size`] with the same coordinates
     #[must_use = "this returns the result of the operation, without modifying the original"]
-    pub fn clamp(
-        self,
-        min: impl Into<Size<N, Kind>>,
-        max: impl Into<Size<N, Kind>>,
-    ) -> Size<N, Kind> {
+    pub fn clamp(self, min: impl Into<Size<N, Kind>>, max: impl Into<Size<N, Kind>>) -> Size<N, Kind> {
         let min = min.into();
         let max = max.into();
 
@@ -962,9 +941,7 @@ impl<N: Coordinate> Size<N, Logical> {
         self,
         scale: impl Into<Scale<S>>,
     ) -> Size<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_round()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_round()
     }
 
     /// Convert this logical size to physical coordinate space according to given scale factor
@@ -975,9 +952,7 @@ impl<N: Coordinate> Size<N, Logical> {
         &self,
         scale: impl Into<Scale<S>>,
     ) -> Size<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_ceil()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_ceil()
     }
 
     /// Convert this logical size to physical coordinate space according to given scale factor
@@ -988,19 +963,13 @@ impl<N: Coordinate> Size<N, Logical> {
         &self,
         scale: impl Into<Scale<S>>,
     ) -> Size<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_floor()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_floor()
     }
 
     /// Convert this logical size to buffer coordinate space according to given scale factor
     #[inline]
     #[must_use = "this returns the result of the operation, without modifying the original"]
-    pub fn to_buffer(
-        self,
-        scale: impl Into<Scale<N>>,
-        transformation: Transform,
-    ) -> Size<N, Buffer> {
+    pub fn to_buffer(self, scale: impl Into<Scale<N>>, transformation: Transform) -> Size<N, Buffer> {
         let scale = scale.into();
         transformation.transform_size(Size {
             w: self.w.upscale(scale.x),
@@ -1042,11 +1011,7 @@ impl<N: Coordinate> Size<N, Buffer> {
     /// Convert this physical point to logical coordinate space according to given scale factor
     #[inline]
     #[must_use = "this returns the result of the operation, without modifying the original"]
-    pub fn to_logical(
-        self,
-        scale: impl Into<Scale<N>>,
-        transformation: Transform,
-    ) -> Size<N, Logical> {
+    pub fn to_logical(self, scale: impl Into<Scale<N>>, transformation: Transform) -> Size<N, Logical> {
         let scale = scale.into();
         transformation.invert().transform_size(Size {
             w: self.w.downscale(scale.x),
@@ -1268,26 +1233,18 @@ impl<Kind> Rectangle<f64, Kind> {
         }
     }
 
-    /// Convert to i32 by returning the largest integer-space rectangle fitting into the float-based
-    /// rectangle
+    /// Convert to i32 by returning the largest integer-space rectangle fitting into the float-based rectangle
     #[inline]
     #[must_use = "this returns the result of the operation, without modifying the original"]
     pub fn to_i32_down<N: Coordinate>(self) -> Rectangle<N, Kind> {
-        Rectangle::from_extremities(
-            self.loc.to_i32_ceil(),
-            (self.loc + self.size).to_i32_floor(),
-        )
+        Rectangle::from_extremities(self.loc.to_i32_ceil(), (self.loc + self.size).to_i32_floor())
     }
 
-    /// Convert to i32 by returning the smallest integet-space rectangle encapsulating the
-    /// float-based rectangle
+    /// Convert to i32 by returning the smallest integet-space rectangle encapsulating the float-based rectangle
     #[inline]
     #[must_use = "this returns the result of the operation, without modifying the original"]
     pub fn to_i32_up<N: Coordinate>(self) -> Rectangle<N, Kind> {
-        Rectangle::from_extremities(
-            self.loc.to_i32_floor(),
-            (self.loc + self.size).to_i32_ceil(),
-        )
+        Rectangle::from_extremities(self.loc.to_i32_floor(), (self.loc + self.size).to_i32_ceil())
     }
 }
 
@@ -1295,10 +1252,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
     /// Create a new [`Rectangle`] from the coordinates of its top-left corner and its dimensions
     #[deprecated(note = "use new or from_size")]
     #[inline]
-    pub fn from_loc_and_size(
-        loc: impl Into<Point<N, Kind>>,
-        size: impl Into<Size<N, Kind>>,
-    ) -> Self {
+    pub fn from_loc_and_size(loc: impl Into<Point<N, Kind>>, size: impl Into<Size<N, Kind>>) -> Self {
         Rectangle {
             loc: loc.into(),
             size: size.into(),
@@ -1329,8 +1283,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
         }
     }
 
-    /// Create a new [`Rectangle`] from the coordinates of its top-left corner and its bottom-right
-    /// corner
+    /// Create a new [`Rectangle`] from the coordinates of its top-left corner and its bottom-right corner
     #[inline]
     #[deprecated = "use Rectangle::from_extremities instead"]
     #[doc(hidden)]
@@ -1341,8 +1294,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
         Rectangle::from_extremities(topleft, bottomright)
     }
 
-    /// Create a new [`Rectangle`] from the coordinates of its top-left corner and its bottom-right
-    /// corner
+    /// Create a new [`Rectangle`] from the coordinates of its top-left corner and its bottom-right corner
     #[inline]
     pub fn from_extremities(
         topleft: impl Into<Point<N, Kind>>,
@@ -1422,10 +1374,8 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
         Some(Rectangle::from_extremities(
             (self.loc.x.max(other.loc.x), self.loc.y.max(other.loc.y)),
             (
-                (self.loc.x.saturating_add(self.size.w))
-                    .min(other.loc.x.saturating_add(other.size.w)),
-                (self.loc.y.saturating_add(self.size.h))
-                    .min(other.loc.y.saturating_add(other.size.h)),
+                (self.loc.x.saturating_add(self.size.w)).min(other.loc.x.saturating_add(other.size.w)),
+                (self.loc.y.saturating_add(self.size.h)).min(other.loc.y.saturating_add(other.size.h)),
             ),
         ))
     }
@@ -1450,12 +1400,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
     #[inline]
     #[must_use = "this returns the result of the operation, without modifying the original"]
     pub fn merge(self, other: Self) -> Self {
-        Self::bounding_box([
-            self.loc,
-            self.loc + self.size,
-            other.loc,
-            other.loc + other.size,
-        ])
+        Self::bounding_box([self.loc, self.loc + self.size, other.loc, other.loc + other.size])
     }
 
     /// Subtract another [`Rectangle`] from this [`Rectangle`]
@@ -1523,11 +1468,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
                 );
                 let left_rect: Rectangle<N, Kind> = Rectangle::new(
                     (item.loc.x, intersection.loc.y).into(),
-                    (
-                        intersection.loc.x.saturating_sub(item.loc.x),
-                        intersection.size.h,
-                    )
-                        .into(),
+                    (intersection.loc.x.saturating_sub(item.loc.x), intersection.size.h).into(),
                 );
                 let right_rect: Rectangle<N, Kind> = Rectangle::new(
                     (
@@ -1543,11 +1484,7 @@ impl<N: Coordinate, Kind> Rectangle<N, Kind> {
                         .into(),
                 );
                 let bottom_rect: Rectangle<N, Kind> = Rectangle::new(
-                    (
-                        item.loc.x,
-                        intersection.loc.y.saturating_add(intersection.size.h),
-                    )
-                        .into(),
+                    (item.loc.x, intersection.loc.y.saturating_add(intersection.size.h)).into(),
                     (
                         item.size.w,
                         (item.loc.y.saturating_add(item.size.h))
@@ -1595,9 +1532,7 @@ impl<N: Coordinate> Rectangle<N, Logical> {
         self,
         scale: impl Into<Scale<S>>,
     ) -> Rectangle<R, Client> {
-        self.to_f64()
-            .to_client(scale.into().to_f64())
-            .to_i32_round()
+        self.to_f64().to_client(scale.into().to_f64()).to_i32_round()
     }
 
     /// Convert this logical rectangle to physical coordinate space according to given scale factor
@@ -1619,9 +1554,7 @@ impl<N: Coordinate> Rectangle<N, Logical> {
         self,
         scale: impl Into<Scale<S>>,
     ) -> Rectangle<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_round()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_round()
     }
 
     /// Convert this logical rectangle to physical coordinate space according to given scale factor,
@@ -1634,9 +1567,7 @@ impl<N: Coordinate> Rectangle<N, Logical> {
         &self,
         scale: impl Into<Scale<S>>,
     ) -> Rectangle<R, Physical> {
-        self.to_f64()
-            .to_physical(scale.into().to_f64())
-            .to_i32_down()
+        self.to_f64().to_physical(scale.into().to_f64()).to_i32_down()
     }
 
     /// Convert this logical rectangle to physical coordinate space according to given scale factor,
@@ -2057,10 +1988,7 @@ impl std::ops::Add for Transform {
 
     #[inline]
     fn add(self, other: Self) -> Self {
-        let flipped = matches!(
-            (self.flipped(), other.flipped()),
-            (true, false) | (false, true)
-        );
+        let flipped = matches!((self.flipped(), other.flipped()), (true, false) | (false, true));
         let degrees = (self.degrees() + other.degrees()) % 360;
         match (flipped, degrees) {
             (false, 0) => Transform::Normal,

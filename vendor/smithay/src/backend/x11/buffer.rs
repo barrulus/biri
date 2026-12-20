@@ -29,15 +29,18 @@
 
 use std::sync::atomic::Ordering;
 
-use drm_fourcc::DrmFourcc;
-use x11rb::connection::Connection;
-use x11rb::protocol::dri3::ConnectionExt as _;
-use x11rb::protocol::present::{self, ConnectionExt};
-use x11rb::protocol::xproto::PixmapWrapper;
-
 use super::{PresentError, Window, X11Error};
-use crate::backend::allocator::Buffer;
-use crate::backend::allocator::dmabuf::Dmabuf;
+use drm_fourcc::DrmFourcc;
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        dri3::ConnectionExt as _,
+        present::{self, ConnectionExt},
+        xproto::PixmapWrapper,
+    },
+};
+
+use crate::backend::allocator::{Buffer, dmabuf::Dmabuf};
 
 // Shm can be easily supported in the future using, xcb_shm_create_pixmap.
 
@@ -48,11 +51,7 @@ where
     /// Creates a new Pixmap using the supplied Dmabuf.
     ///
     /// The returned Pixmap is freed when dropped.
-    fn with_dmabuf(
-        connection: C,
-        window: &Window,
-        dmabuf: &Dmabuf,
-    ) -> Result<PixmapWrapper<C>, X11Error>;
+    fn with_dmabuf(connection: C, window: &Window, dmabuf: &Dmabuf) -> Result<PixmapWrapper<C>, X11Error>;
 
     /// Presents the pixmap to the window.
     ///
@@ -69,11 +68,7 @@ where
     C: Connection,
 {
     #[profiling::function]
-    fn with_dmabuf(
-        connection: C,
-        window: &Window,
-        dmabuf: &Dmabuf,
-    ) -> Result<PixmapWrapper<C>, X11Error> {
+    fn with_dmabuf(connection: C, window: &Window, dmabuf: &Dmabuf) -> Result<PixmapWrapper<C>, X11Error> {
         if dmabuf.format().code != window.format() {
             return Err(PresentError::IncorrectFormat(window.format()).into());
         }
@@ -107,8 +102,7 @@ where
                 dmabuf.height() as u16,
                 strides.next().unwrap(), // there must be at least one plane and stride.
                 offsets.next().unwrap(),
-                // The other planes are optional, so unwrap_or to `NONE` if those planes are not
-                // available.
+                // The other planes are optional, so unwrap_or to `NONE` if those planes are not available.
                 strides.next().unwrap_or(x11rb::NONE),
                 offsets.next().unwrap_or(x11rb::NONE),
                 strides.next().unwrap_or(x11rb::NONE),
@@ -163,8 +157,7 @@ where
     #[profiling::function]
     fn present(self, connection: C, window: &Window) -> Result<u32, X11Error> {
         let next_serial = window.0.next_serial.fetch_add(1, Ordering::SeqCst);
-        // We want to present as soon as possible, so wait 1ms so the X server will present when
-        // next convenient.
+        // We want to present as soon as possible, so wait 1ms so the X server will present when next convenient.
         let msc = window.0.last_msc.load(Ordering::SeqCst) + 1;
 
         // options parameter does not take the enum but a u32.
@@ -180,8 +173,7 @@ where
             0,
             x11rb::NONE,    // Let the X server pick the most suitable crtc
             x11rb::NONE,    // Do not wait to present
-            x11rb::NONE,    /* We will wait for the X server to tell us when it is done with the
-                             * pixmap. */
+            x11rb::NONE,    // We will wait for the X server to tell us when it is done with the pixmap.
             OPTIONS.into(), // No special presentation options.
             msc,
             0,

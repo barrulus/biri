@@ -1,58 +1,69 @@
-use std::borrow::Cow;
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
-
-use encoding_rs::WINDOWS_1252;
-use portable_atomic::AtomicF64;
-use tracing::warn;
-use wayland_server::protocol::wl_surface::WlSurface;
-use x11rb::connection::Connection as _;
-use x11rb::errors::{ReplyError, ReplyOrIdError};
-use x11rb::properties::{WmClass, WmHints, WmSizeHints};
-use x11rb::protocol::res::{ClientIdSpec, query_client_ids};
-use x11rb::protocol::sync::{
-    Alarm, ConnectionExt as _, Counter, CreateAlarmAux, Int64, TESTTYPE, VALUETYPE,
+use crate::{
+    backend::{
+        input::{InputTime, KeyState},
+        renderer::utils::RendererSurfaceStateUserData,
+    },
+    input::{
+        Seat, SeatHandler,
+        keyboard::{KeyboardTarget, KeysymHandle, ModifiersState},
+        pointer::{
+            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+            GestureSwipeUpdateEvent, MotionEvent, PointerTarget, RelativeMotionEvent,
+        },
+        tablet::{TabletSeatHandler, tool::TabletToolTarget},
+        touch::{FrameMarker, TouchTarget},
+    },
+    utils::{
+        Client, FrameExtents, HookId, IsAlive, Logical, Physical, Rectangle, Serial, Size,
+        user_data::UserDataMap,
+    },
+    wayland::{
+        compositor::{self, CompositorHandler, RectangleKind, RegionAttributes, SurfaceAttributes},
+        pointer_constraints::PointerConstraintsHandler,
+        seat::{WaylandFocus, keyboard::enter_internal},
+    },
+    xwayland::xwm::MwmHints,
 };
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    InputFocus, PropMode, Window as X11Window,
-};
-use x11rb::rust_connection::{ConnectionError, RustConnection};
-use x11rb::wrapper::ConnectionExt;
-use x11rb::x11_utils::X11Error;
-use xkbcommon::xkb::Keycode;
-
-use super::{X11Wm, XwmId, send_configure_notify};
-use crate::backend::input::{InputTime, KeyState};
-use crate::backend::renderer::utils::RendererSurfaceStateUserData;
-use crate::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
-use crate::input::pointer::{
-    AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
-    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-    GestureSwipeUpdateEvent, MotionEvent, PointerTarget, RelativeMotionEvent,
-};
-use crate::input::tablet::TabletSeatHandler;
-use crate::input::tablet::tool::TabletToolTarget;
-use crate::input::touch::{FrameMarker, TouchTarget};
-use crate::input::{Seat, SeatHandler};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{
-    Client, FrameExtents, HookId, IsAlive, Logical, Physical, Rectangle, Serial, Size,
-};
-use crate::wayland::compositor::{
-    self, CompositorHandler, RectangleKind, RegionAttributes, SurfaceAttributes,
-};
-use crate::wayland::pointer_constraints::PointerConstraintsHandler;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::seat::keyboard::enter_internal;
-use crate::xwayland::xwm::MwmHints;
 #[cfg(feature = "desktop")]
 use crate::{
     desktop::{WindowSurfaceType, utils::under_from_surface_tree},
     utils::Point,
 };
+
+use encoding_rs::WINDOWS_1252;
+use portable_atomic::AtomicF64;
+use std::{
+    borrow::Cow,
+    collections::HashSet,
+    sync::{
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tracing::warn;
+use wayland_server::protocol::wl_surface::WlSurface;
+use xkbcommon::xkb::Keycode;
+
+use x11rb::{
+    connection::Connection as _,
+    errors::{ReplyError, ReplyOrIdError},
+    properties::{WmClass, WmHints, WmSizeHints},
+    protocol::{
+        res::{ClientIdSpec, query_client_ids},
+        sync::{Alarm, ConnectionExt as _, Counter, CreateAlarmAux, Int64, TESTTYPE, VALUETYPE},
+        xproto::{
+            Atom, AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
+            InputFocus, PropMode, Window as X11Window,
+        },
+    },
+    rust_connection::{ConnectionError, RustConnection},
+    wrapper::ConnectionExt,
+    x11_utils::X11Error,
+};
+
+use super::{X11Wm, XwmId, send_configure_notify};
 
 /// X11 window managed by an [`X11Wm`](super::X11Wm)
 #[derive(Debug, Clone)]
@@ -430,7 +441,7 @@ impl X11Surface {
                     self.window,
                     self.atoms.WM_STATE,
                     self.atoms.WM_STATE,
-                    &[wm_state, 0 /* WINDOW_NONE */],
+                    &[wm_state, 0 /*WINDOW_NONE*/],
                 )?;
                 conn.flush()?;
             }
@@ -503,10 +514,7 @@ impl X11Surface {
     ///
     /// If a pending request sync is in progress (see [`X11Surface::configure_with_sync`]), this
     /// will cancel the sync and send a configure immediately.
-    pub fn configure(
-        &self,
-        rect: impl Into<Option<Rectangle<i32, Logical>>>,
-    ) -> Result<(), X11SurfaceError> {
+    pub fn configure(&self, rect: impl Into<Option<Rectangle<i32, Logical>>>) -> Result<(), X11SurfaceError> {
         let rect = rect.into();
         if self.is_override_redirect() && rect.is_some() {
             Err(X11SurfaceError::UnsupportedForOverrideRedirect)
@@ -574,9 +582,7 @@ impl X11Surface {
                 drop(state);
                 self.configure(rect)
             } else {
-                match self
-                    .send_sync_request(&mut state, timeout.unwrap_or(DEFAULT_SYNC_REQUEST_TIMEOUT))
-                {
+                match self.send_sync_request(&mut state, timeout.unwrap_or(DEFAULT_SYNC_REQUEST_TIMEOUT)) {
                     Err(SyncRequestError::NotSupported) => {
                         drop(state);
                         self.configure(rect)
@@ -655,8 +661,7 @@ impl X11Surface {
                     next.hi as u32,
                     if is_extended { 1 } else { 0 },
                 ];
-                let event =
-                    ClientMessageEvent::new(32, self.window, self.atoms.WM_PROTOCOLS, msg_data);
+                let event = ClientMessageEvent::new(32, self.window, self.atoms.WM_PROTOCOLS, msg_data);
                 conn.send_event(false, self.window, EventMask::NO_EVENT, event)?;
 
                 self.init_sync_timeout(state, timeout)?;
@@ -702,10 +707,7 @@ impl X11Surface {
     ///
     /// This causes the X server to send us an X event every time the client increments the
     /// counter by at least +1.
-    fn init_sync_alarm(
-        &self,
-        state: &mut MutexGuard<'_, SharedSurfaceState>,
-    ) -> Result<(), ReplyOrIdError> {
+    fn init_sync_alarm(&self, state: &mut MutexGuard<'_, SharedSurfaceState>) -> Result<(), ReplyOrIdError> {
         if let Some(counter) = &state.sync_counter {
             if state.sync_alarm.is_none() {
                 let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
@@ -769,8 +771,7 @@ impl X11Surface {
 
         let mut state = self.state.lock().unwrap();
         state.counter_value = new_value;
-        state.next_counter_value =
-            value_to_xsync(new_value_raw.max(xsync_value(state.next_counter_value)));
+        state.next_counter_value = value_to_xsync(new_value_raw.max(xsync_value(state.next_counter_value)));
 
         if self.take_pending_sync_ack(&mut state, new_value_raw) {
             self.finish_pending_sync(&mut state);
@@ -881,7 +882,8 @@ impl X11Surface {
     /// This will only return `Some` once:
     ///   - The `WL_SURFACE_SERIAL` has been set on the x11 window, and
     ///   - The wl_surface has been assigned the same serial using the [xwayland
-    ///     shell](crate::wayland::xwayland_shell) protocol on the wayland side, and then committed.
+    ///     shell](crate::wayland::xwayland_shell) protocol on the wayland side,
+    ///     and then committed.
     #[inline]
     pub fn wl_surface(&self) -> Option<WlSurface> {
         self.state.lock().unwrap().wl_surface.clone()
@@ -908,11 +910,7 @@ impl X11Surface {
         self.state.lock().unwrap().wl_surface_serial
     }
 
-    pub(crate) fn set_wl_surface<D: SeatHandler + 'static>(
-        &self,
-        data: &mut D,
-        surface: Option<WlSurface>,
-    ) {
+    pub(crate) fn set_wl_surface<D: SeatHandler + 'static>(&self, data: &mut D, surface: Option<WlSurface>) {
         let mut state = self.state.lock().unwrap();
 
         if let Some(hook_id) = state.opaque_regions_hook_id.take() {
@@ -962,12 +960,9 @@ impl X11Surface {
                     let update_opaque_region_if_needed = || {
                         if state.lock().unwrap().opaque_region_dirty {
                             if let Some(conn) = conn.upgrade() {
-                                if let Ok(opaque_region) = fetch_opaque_regions(
-                                    &conn,
-                                    window,
-                                    property_atom,
-                                    client_scale.as_ref(),
-                                ) {
+                                if let Ok(opaque_region) =
+                                    fetch_opaque_regions(&conn, window, property_atom, client_scale.as_ref())
+                                {
                                     let mut state = state.lock().unwrap();
                                     state.opaque_region = opaque_region;
                                     state.opaque_region_dirty = false;
@@ -1019,8 +1014,7 @@ impl X11Surface {
                 };
 
                 if let Some(buffered_configure) = buffered_configure {
-                    if let Err(err) = surface.configure_with_sync(buffered_configure, Some(timeout))
-                    {
+                    if let Err(err) = surface.configure_with_sync(buffered_configure, Some(timeout)) {
                         tracing::info!(
                             "Failed to send buffered surface configure/sync for window 0x{:08x}: {err}",
                             surface.window
@@ -1211,12 +1205,8 @@ impl X11Surface {
     /// Returns if the window is in the maximized state
     pub fn is_maximized(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state
-            .net_state
-            .contains(&self.atoms._NET_WM_STATE_MAXIMIZED_HORZ)
-            && state
-                .net_state
-                .contains(&self.atoms._NET_WM_STATE_MAXIMIZED_VERT)
+        state.net_state.contains(&self.atoms._NET_WM_STATE_MAXIMIZED_HORZ)
+            && state.net_state.contains(&self.atoms._NET_WM_STATE_MAXIMIZED_VERT)
     }
 
     /// Returns if the window is in the fullscreen state
@@ -1394,7 +1384,7 @@ impl X11Surface {
                     self.window,
                     self.atoms.WM_STATE,
                     self.atoms.WM_STATE,
-                    &[wm_state, 0 /* WINDOW_NONE */],
+                    &[wm_state, 0 /*WINDOW_NONE*/],
                 )?;
             }
         }
@@ -1486,10 +1476,7 @@ impl X11Surface {
     }
 
     /// Sets which space the window is on, or `None` to unset.
-    pub fn set_space_assignment(
-        &self,
-        assignment: Option<SpaceAssignment>,
-    ) -> Result<(), ConnectionError> {
+    pub fn set_space_assignment(&self, assignment: Option<SpaceAssignment>) -> Result<(), ConnectionError> {
         if let Some(conn) = self.conn.upgrade() {
             if let Some(assignment) = assignment {
                 let val = match assignment {
@@ -1529,18 +1516,12 @@ impl X11Surface {
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_DESKTOP => Some(WmWindowType::Desktop),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_DND => Some(WmWindowType::Dnd),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_DOCK => Some(WmWindowType::Dock),
-                x if *x == self.atoms._NET_WM_WINDOW_TYPE_DROPDOWN_MENU => {
-                    Some(WmWindowType::DropdownMenu)
-                }
+                x if *x == self.atoms._NET_WM_WINDOW_TYPE_DROPDOWN_MENU => Some(WmWindowType::DropdownMenu),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_DIALOG => Some(WmWindowType::Dialog),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_MENU => Some(WmWindowType::Menu),
-                x if *x == self.atoms._NET_WM_WINDOW_TYPE_NOTIFICATION => {
-                    Some(WmWindowType::Notification)
-                }
+                x if *x == self.atoms._NET_WM_WINDOW_TYPE_NOTIFICATION => Some(WmWindowType::Notification),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_NORMAL => Some(WmWindowType::Normal),
-                x if *x == self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU => {
-                    Some(WmWindowType::PopupMenu)
-                }
+                x if *x == self.atoms._NET_WM_WINDOW_TYPE_POPUP_MENU => Some(WmWindowType::PopupMenu),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_SPLASH => Some(WmWindowType::Splash),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_TOOLBAR => Some(WmWindowType::Toolbar),
                 x if *x == self.atoms._NET_WM_WINDOW_TYPE_TOOLTIP => Some(WmWindowType::Tooltip),
@@ -1588,11 +1569,7 @@ impl X11Surface {
     pub fn input_model(&self) -> WmInputModel {
         let state = self.state.lock().unwrap();
         match (
-            state
-                .hints
-                .as_ref()
-                .and_then(|hints| hints.input)
-                .unwrap_or(true),
+            state.hints.as_ref().and_then(|hints| hints.input).unwrap_or(true),
             state.protocols.contains(&WMProtocol::TakeFocus),
         ) {
             (false, false) => WmInputModel::None,
@@ -1629,10 +1606,7 @@ impl X11Surface {
         Ok(())
     }
 
-    pub(super) fn update_property(
-        &self,
-        atom: Atom,
-    ) -> Result<Option<WmWindowProperty>, ConnectionError> {
+    pub(super) fn update_property(&self, atom: Atom) -> Result<Option<WmWindowProperty>, ConnectionError> {
         match atom {
             atom if atom == self.atoms._NET_WM_NAME || atom == AtomEnum::WM_NAME.into() => {
                 self.update_title()?;
@@ -1700,9 +1674,7 @@ impl X11Surface {
                 WINDOWS_1252.decode(wm_class.class()).0.to_string(),
                 WINDOWS_1252.decode(wm_class.instance()).0.to_string(),
             ),
-            Ok(None) | Err(ConnectionError::ParseError(_)) => {
-                (Default::default(), Default::default())
-            } // Getting the property failed
+            Ok(None) | Err(ConnectionError::ParseError(_)) => (Default::default(), Default::default()), // Getting the property failed
             Err(err) => return Err(err),
         };
 
@@ -1727,12 +1699,11 @@ impl X11Surface {
     fn update_normal_hints(&self) -> Result<(), ConnectionError> {
         let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
         let mut state = self.state.lock().unwrap();
-        state.normal_hints =
-            match WmSizeHints::get_normal_hints(&*conn, self.window)?.reply_unchecked() {
-                Ok(hints) => hints,
-                Err(ConnectionError::ParseError(_)) => None,
-                Err(err) => return Err(err),
-            };
+        state.normal_hints = match WmSizeHints::get_normal_hints(&*conn, self.window)?.reply_unchecked() {
+            Ok(hints) => hints,
+            Err(ConnectionError::ParseError(_)) => None,
+            Err(err) => return Err(err),
+        };
         Ok(())
     }
 
@@ -1787,9 +1758,7 @@ impl X11Surface {
         Ok(())
     }
 
-    fn fetch_gtk_frame_extents(
-        &self,
-    ) -> Result<Option<FrameExtents<i32, Physical>>, ConnectionError> {
+    fn fetch_gtk_frame_extents(&self) -> Result<Option<FrameExtents<i32, Physical>>, ConnectionError> {
         let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
         conn.get_property(
             false,
@@ -1995,10 +1964,7 @@ impl X11Surface {
         Ok(())
     }
 
-    fn read_window_property_string(
-        &self,
-        atom: impl Into<Atom>,
-    ) -> Result<Option<String>, ConnectionError> {
+    fn read_window_property_string(&self, atom: impl Into<Atom>) -> Result<Option<String>, ConnectionError> {
         let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
         let reply = match conn
             .get_property(false, self.window, atom, AtomEnum::ANY, 0, 2048)?
@@ -2014,18 +1980,13 @@ impl X11Surface {
         let bytes = bytes.collect::<Vec<u8>>();
 
         match reply.type_ {
-            x if x == AtomEnum::STRING.into() => {
-                Ok(Some(WINDOWS_1252.decode(&bytes).0.to_string()))
-            }
+            x if x == AtomEnum::STRING.into() => Ok(Some(WINDOWS_1252.decode(&bytes).0.to_string())),
             x if x == self.atoms.UTF8_STRING => Ok(String::from_utf8(bytes).ok()),
             _ => Ok(None),
         }
     }
 
-    fn read_window_property_u32(
-        &self,
-        atom: impl Into<Atom>,
-    ) -> Result<Option<u32>, ConnectionError> {
+    fn read_window_property_u32(&self, atom: impl Into<Atom>) -> Result<Option<u32>, ConnectionError> {
         let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
         let reply = match conn
             .get_property(false, self.window, atom, AtomEnum::CARDINAL, 0, 1)?
@@ -2068,9 +2029,7 @@ impl X11Surface {
                 Err(PingError::PingAlreadyPending(*timestamp))
             } else {
                 let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
-                if state.protocols.contains(&WMProtocol::NetWmPing)
-                    && timestamp != x11rb::CURRENT_TIME
-                {
+                if state.protocols.contains(&WMProtocol::NetWmPing) && timestamp != x11rb::CURRENT_TIME {
                     let event = ClientMessageEvent::new(
                         32,
                         self.window,
@@ -2144,11 +2103,9 @@ impl X11Surface {
 
     /// Returns the topmost (sub-)surface under a given position of the surface.
     ///
-    /// In case the window is not mapped or is unmanaged while an XDND operation is ongoing [`None`]
-    /// is returned.
+    /// In case the window is not mapped or is unmanaged while an XDND operation is ongoing [`None`] is returned.
     ///
-    /// - `point` has to be the position to query, relative to (0, 0) of the given surface +
-    ///   `location`.
+    /// - `point` has to be the position to query, relative to (0, 0) of the given surface + `location`.
     /// - `location` can be used to offset the returned point.
     /// - `surface_type` can be used to filter the underlying surface tree
     #[cfg(feature = "desktop")]
@@ -2262,13 +2219,8 @@ impl<D: SeatHandler + 'static> KeyboardTarget<D> for X11Surface {
 
         if let Some(conn) = self.conn.upgrade() {
             if set_input_focus {
-                if let Err(err) =
-                    conn.set_input_focus(InputFocus::NONE, self.window, x11rb::CURRENT_TIME)
-                {
-                    warn!(
-                        "Unable to set focus for X11Surface ({:?}): {}",
-                        self.window, err
-                    );
+                if let Err(err) = conn.set_input_focus(InputFocus::NONE, self.window, x11rb::CURRENT_TIME) {
+                    warn!("Unable to set focus for X11Surface ({:?}): {}", self.window, err);
                 }
             }
 
@@ -2361,8 +2313,7 @@ impl<D: SeatHandler + 'static> KeyboardTarget<D> for X11Surface {
         let mut state = self.state.lock().unwrap();
         if let Some(surface) = state.wl_surface.as_ref() {
             KeyboardTarget::modifiers(surface, seat, data, modifiers, serial);
-        } else if let Some((_, _, pending_modifiers, pending_serial)) = state.pending_enter.as_mut()
-        {
+        } else if let Some((_, _, pending_modifiers, pending_serial)) = state.pending_enter.as_mut() {
             *pending_modifiers = Some(modifiers);
             *pending_serial = serial;
         }
@@ -2498,12 +2449,7 @@ impl<D: SeatHandler + CompositorHandler + 'static> TouchTarget<D> for X11Surface
         }
     }
 
-    fn orientation(
-        &self,
-        seat: &Seat<D>,
-        data: &mut D,
-        event: &crate::input::touch::OrientationEvent,
-    ) {
+    fn orientation(&self, seat: &Seat<D>, data: &mut D, event: &crate::input::touch::OrientationEvent) {
         if let Some(surface) = self.state.lock().unwrap().wl_surface.as_ref() {
             TouchTarget::orientation(surface, seat, data, event)
         }
@@ -2629,14 +2575,7 @@ fn fetch_opaque_regions(
     client_scale: Option<&Arc<AtomicF64>>,
 ) -> Result<Option<RegionAttributes>, ConnectionError> {
     let reply = conn
-        .get_property(
-            false,
-            window,
-            property_atom,
-            AtomEnum::CARDINAL,
-            0,
-            u32::MAX,
-        )?
+        .get_property(false, window, property_atom, AtomEnum::CARDINAL, 0, u32::MAX)?
         .reply_unchecked()?;
 
     let opaque_region = reply
@@ -2655,21 +2594,14 @@ fn fetch_opaque_regions(
                     .flat_map(|rect_values| {
                         let phys_rect = Rectangle::<i32, Physical>::new(
                             (rect_values[0] as i32, rect_values[1] as i32).into(),
-                            (
-                                (rect_values[2] as i32).max(0),
-                                (rect_values[3] as i32).max(0),
-                            )
-                                .into(),
+                            ((rect_values[2] as i32).max(0), (rect_values[3] as i32).max(0)).into(),
                         );
                         if phys_rect.is_empty() {
                             None
                         } else {
                             Some((
                                 RectangleKind::Add,
-                                phys_rect
-                                    .to_f64()
-                                    .to_logical(client_scale)
-                                    .to_i32_round::<i32>(),
+                                phys_rect.to_f64().to_logical(client_scale).to_i32_round::<i32>(),
                             ))
                         }
                     })

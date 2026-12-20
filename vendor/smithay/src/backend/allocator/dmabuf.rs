@@ -10,14 +10,6 @@
 //! This can be especially useful in resources where other parts of the stack should decide upon
 //! the lifetime of the buffer. E.g. when you are only caching associated resources for a dmabuf.
 
-use std::hash::{Hash, Hasher};
-use std::os::unix::io::{AsFd, BorrowedFd, OwnedFd};
-#[cfg(feature = "backend_drm")]
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
-use std::{error, fmt};
-
 use calloop::generic::Generic;
 use calloop::{EventSource, Interest, Mode, PostAction};
 use rustix::ioctl::Setter;
@@ -28,6 +20,13 @@ use crate::backend::drm::DrmNode;
 use crate::utils::{Buffer as BufferCoords, Size};
 #[cfg(feature = "wayland_frontend")]
 use crate::wayland::compositor::{Blocker, BlockerState};
+use std::hash::{Hash, Hasher};
+use std::os::unix::io::{AsFd, BorrowedFd, OwnedFd};
+#[cfg(feature = "backend_drm")]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+use std::{error, fmt};
 
 /// Maximum amount of planes this implementation supports
 pub const MAX_PLANES: usize = 4;
@@ -48,8 +47,7 @@ pub(crate) struct DmabufInternal {
     pub flags: DmabufFlags,
     /// Presumably compatible device for buffer import
     ///
-    /// This is inferred from client apis, however there is no kernel api or guarantee this is
-    /// correct
+    /// This is inferred from client apis, however there is no kernel api or guarantee this is correct
     #[cfg(feature = "backend_drm")]
     node: Mutex<Option<DrmNode>>,
 }
@@ -179,6 +177,7 @@ impl DmabufBuilder {
 
 impl Dmabuf {
     /// Create a new Dmabuf by initializing with values from an existing buffer
+    ///
     // Note: the `src` Buffer is only used a reference for size and format.
     // The contents are determined by the provided file descriptors, which
     // do not need to refer to the same buffer `src` does.
@@ -250,8 +249,8 @@ impl Dmabuf {
 
     /// Presumably compatible device for buffer import
     ///
-    /// This is inferred from client apis, as there is no kernel api or other guarantee this is
-    /// correct, so it should only be treated as a hint.
+    /// This is inferred from client apis, as there is no kernel api or other guarantee this is correct,
+    /// so it should only be treated as a hint.
     #[cfg(feature = "backend_drm")]
     pub fn node(&self) -> Option<DrmNode> {
         *self.0.node.lock().unwrap()
@@ -294,10 +293,8 @@ impl Dmabuf {
             .get(idx)
             .ok_or(DmabufMappingFailed::PlaneIndexOutOfBound)?;
 
-        let size = rustix::fs::seek(&plane.fd, rustix::fs::SeekFrom::End(0))
-            .map_err(std::io::Error::from)?;
-        rustix::fs::seek(&plane.fd, rustix::fs::SeekFrom::Start(0))
-            .map_err(std::io::Error::from)?;
+        let size = rustix::fs::seek(&plane.fd, rustix::fs::SeekFrom::End(0)).map_err(std::io::Error::from)?;
+        rustix::fs::seek(&plane.fd, rustix::fs::SeekFrom::Start(0)).map_err(std::io::Error::from)?;
 
         let len = (size - plane.offset as u64) as usize;
         let ptr = unsafe {
@@ -324,13 +321,8 @@ impl Dmabuf {
             .planes
             .get(idx)
             .ok_or(DmabufSyncFailed::PlaneIndexOutOfBound)?;
-        unsafe {
-            rustix::ioctl::ioctl(
-                &plane.fd,
-                Setter::<DMA_BUF_SYNC, _>::new(dma_buf_sync { flags }),
-            )
-        }
-        .map_err(std::io::Error::from)?;
+        unsafe { rustix::ioctl::ioctl(&plane.fd, Setter::<DMA_BUF_SYNC, _>::new(dma_buf_sync { flags })) }
+            .map_err(std::io::Error::from)?;
         Ok(())
     }
 }
@@ -579,16 +571,13 @@ impl DmabufSource {
     /// Creates a new [`DmabufSource`] from a [`Dmabuf`] and interest.
     ///
     /// This event source will monitor the implicit fences of the given dmabuf.
-    /// Monitoring for READ-access will monitor the state of the most recent write or exclusive
-    /// fence. Monitoring for WRITE-access, will monitor state of all attached fences, shared
-    /// and exclusive ones.
+    /// Monitoring for READ-access will monitor the state of the most recent write or exclusive fence.
+    /// Monitoring for WRITE-access, will monitor state of all attached fences, shared and exclusive ones.
     ///
-    /// The event source is a one shot event source and will remove itself from the event loop after
-    /// being triggered once. To monitor for new fences added at a later time a new DmabufSource
-    /// needs to be created.
+    /// The event source is a one shot event source and will remove itself from the event loop after being triggered once.
+    /// To monitor for new fences added at a later time a new DmabufSource needs to be created.
     ///
-    /// Returns `AlreadyReady` if all corresponding fences are already signalled or if `interest` is
-    /// empty.
+    /// Returns `AlreadyReady` if all corresponding fences are already signalled or if `interest` is empty.
     #[profiling::function]
     pub fn new(dmabuf: Dmabuf, interest: Interest) -> Result<Self, AlreadyReady> {
         if !interest.readable && !interest.writable {

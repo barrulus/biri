@@ -24,8 +24,8 @@ pub struct XkbConfig<'a> {
     /// respective layout in various ways.
     pub variant: &'a str,
     /// A comma separated list of options, through which the user specifies non-layout related
-    /// preferences, like which key combinations are used for switching layouts, or which key is
-    /// the Compose key.
+    /// preferences, like which key combinations are used for switching layouts, or which key is the
+    /// Compose key.
     pub options: Option<String>,
 }
 

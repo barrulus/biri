@@ -1,23 +1,28 @@
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Weak, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_touch::{self, WlTouch};
-use wayland_server::{Client, DisplayHandle, Resource};
+use wayland_server::{
+    Client, DisplayHandle, Resource,
+    backend::ClientId,
+    protocol::wl_touch::{self, WlTouch},
+};
 
 use super::SeatHandler;
-use crate::input::Seat;
-use crate::input::touch::{
-    DownEvent, FrameMarker, MotionEvent, OrientationEvent, ShapeEvent, TouchHandle, TouchRc,
-    TouchTarget, UpEvent,
-};
-use crate::utils::iter::new_locked_obj_iter_from_vec;
-use crate::utils::{Clock, Monotonic};
 use crate::wayland::Dispatch2;
 use crate::wayland::compositor::CompositorHandler;
-use crate::wayland::seat::WaylandFocus;
 use crate::wayland::seat::wl_surface::WlSurface;
+use crate::{input::touch::TouchHandle, wayland::seat::WaylandFocus};
+use crate::{
+    input::touch::{TouchRc, TouchTarget},
+    utils::{Clock, Monotonic},
+};
+use crate::{
+    input::{
+        Seat,
+        touch::{DownEvent, FrameMarker, MotionEvent, OrientationEvent, ShapeEvent, UpEvent},
+    },
+    utils::iter::new_locked_obj_iter_from_vec,
+};
 
 impl<D: SeatHandler> TouchHandle<D>
 where
@@ -37,8 +42,8 @@ where
                     if let Some(surface) = focus.wl_surface() {
                         if let Some(arc) = data.arc.upgrade() {
                             let serial = arc.last_down.lock().unwrap()[slot];
-                            let time = *time
-                                .get_or_insert_with(|| Clock::<Monotonic>::new().now().as_millis());
+                            let time =
+                                *time.get_or_insert_with(|| Clock::<Monotonic>::new().now().as_millis());
                             let client_scale = data.client_scale.load(Ordering::Acquire);
                             let location = (state.location - *location).to_client(client_scale);
 
@@ -108,8 +113,7 @@ fn set_touch_frame_marker<D: CompositorHandler + 'static>(
     marker: FrameMarker,
 ) {
     if let Some(client) = surface.client().as_ref() {
-        data.client_compositor_state(client)
-            .set_last_touch_frame(marker);
+        data.client_compositor_state(client).set_last_touch_frame(marker);
     }
 }
 

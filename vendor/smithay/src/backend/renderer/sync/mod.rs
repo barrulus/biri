@@ -1,8 +1,5 @@
 //! Helper for synchronizing rendering operations
-use std::error::Error;
-use std::fmt;
-use std::os::unix::io::OwnedFd;
-use std::sync::Arc;
+use std::{error::Error, fmt, os::unix::io::OwnedFd, sync::Arc};
 
 use downcast_rs::{Downcast, impl_downcast};
 
@@ -97,10 +94,7 @@ impl SyncPoint {
     ///
     /// Will always return `false` in case the sync point does not contain a fence
     pub fn is_exportable(&self) -> bool {
-        self.fence
-            .as_ref()
-            .map(|f| f.is_exportable())
-            .unwrap_or(false)
+        self.fence.as_ref().map(|f| f.is_exportable()).unwrap_or(false)
     }
 
     /// Export this [`SyncPoint`] as a native fence fd

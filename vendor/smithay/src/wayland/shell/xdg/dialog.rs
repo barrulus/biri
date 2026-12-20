@@ -1,7 +1,6 @@
 //! XDG Dialog Windows
 //!
-//! This interface allows a compositor to announce support for xdg-dialog toplevel hints, eg. modal
-//! hint.
+//! This interface allows a compositor to announce support for xdg-dialog toplevel hints, eg. modal hint.
 //!
 //! ```no_run
 //! # extern crate wayland_server;
@@ -82,15 +81,20 @@
 //!
 //! // You are ready to go!
 
-use wayland_protocols::xdg::dialog::v1::server::xdg_dialog_v1::{self, XdgDialogV1};
-use wayland_protocols::xdg::dialog::v1::server::xdg_wm_dialog_v1::{self, XdgWmDialogV1};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+use wayland_protocols::xdg::dialog::v1::server::{
+    xdg_dialog_v1::{self, XdgDialogV1},
+    xdg_wm_dialog_v1::{self, XdgWmDialogV1},
+};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
+};
 
 use super::{ToplevelSurface, XdgShellHandler};
-use crate::wayland::shell::xdg::{XdgShellSurfaceUserData, XdgToplevelSurfaceData};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2, compositor,
+    shell::xdg::{XdgShellSurfaceUserData, XdgToplevelSurfaceData},
+};
 
 /// Delegate type for handling xdg dialog events.
 #[derive(Debug)]
@@ -104,9 +108,7 @@ impl XdgDialogState {
     /// A global id is also returned to allow destroying the global in the future.
     pub fn new<D>(display: &DisplayHandle) -> XdgDialogState
     where
-        D: GlobalDispatch<XdgWmDialogV1, GlobalData>
-            + Dispatch<XdgWmDialogV1, GlobalData>
-            + 'static,
+        D: GlobalDispatch<XdgWmDialogV1, GlobalData> + Dispatch<XdgWmDialogV1, GlobalData> + 'static,
     {
         let global = display.create_global::<D, XdgWmDialogV1, _>(1, GlobalData);
         XdgDialogState { global }

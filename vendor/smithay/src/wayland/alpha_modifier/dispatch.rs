@@ -1,15 +1,11 @@
-use wayland_protocols::wp::alpha_modifier::v1::server::wp_alpha_modifier_surface_v1::{
-    self, WpAlphaModifierSurfaceV1,
+use wayland_protocols::wp::alpha_modifier::v1::server::{
+    wp_alpha_modifier_surface_v1::{self, WpAlphaModifierSurfaceV1},
+    wp_alpha_modifier_v1::{self, WpAlphaModifierV1},
 };
-use wayland_protocols::wp::alpha_modifier::v1::server::wp_alpha_modifier_v1::{
-    self, WpAlphaModifierV1,
-};
-use wayland_server::backend::ClientId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource};
 
-use super::{
-    AlphaModifierSurfaceCachedState, AlphaModifierSurfaceData, AlphaModifierSurfaceUserData,
-};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, New, Resource, backend::ClientId};
+
+use super::{AlphaModifierSurfaceCachedState, AlphaModifierSurfaceData, AlphaModifierSurfaceUserData};
 use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
 
 impl<D> GlobalDispatch2<WpAlphaModifierV1, D> for GlobalData

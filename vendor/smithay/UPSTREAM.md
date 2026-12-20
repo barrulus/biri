@@ -14,8 +14,9 @@ The local delta changes DRM connector color state, the GLES renderer, and Waylan
 color-management/representation protocols. `protocols/color-representation-v1.xml`
 is included. The manifest adds wayland-scanner and enables wayland-backend for
 wayland_frontend; workspace members, example/bench targets and the release-with-debug
-profile are omitted because only the library is vendored. All other library source
-files come from the pinned upstream revision. The upstream MIT license is retained.
+profile are omitted because only the library is vendored. Other library source files come from the pinned upstream revision, apart from
+removing trailing whitespace in one DRM output doc comment. The upstream rustfmt
+configuration is retained to avoid reformatting the vendored library. The upstream MIT license is retained.
 
 Keep smithay-drm-extras pinned to this same upstream revision. When refreshing,
 compare the local delta against this base and apply it to the new upstream tree;

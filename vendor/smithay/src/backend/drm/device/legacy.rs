@@ -1,13 +1,16 @@
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use drm::control::{Device as ControlDevice, connector, crtc};
-use tracing::{debug, error, info_span, trace};
 
 use super::DrmDeviceFd;
 use crate::backend::drm::error::{AccessError, Error};
 use crate::utils::DevPath;
+
+use tracing::{debug, error, info_span, trace};
 
 #[derive(Debug)]
 pub struct LegacyDrmDevice {
@@ -18,11 +21,7 @@ pub struct LegacyDrmDevice {
 }
 
 impl LegacyDrmDevice {
-    pub fn new(
-        fd: DrmDeviceFd,
-        active: Arc<AtomicBool>,
-        disable_connectors: bool,
-    ) -> Result<Self, Error> {
+    pub fn new(fd: DrmDeviceFd, active: Arc<AtomicBool>, disable_connectors: bool) -> Result<Self, Error> {
         let span = info_span!("drm_legacy");
         let mut dev = LegacyDrmDevice {
             fd,

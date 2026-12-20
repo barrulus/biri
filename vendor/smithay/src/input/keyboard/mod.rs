@@ -1,23 +1,26 @@
 //! Keyboard-related types for smithay's input abstraction
 
+use crate::backend::input::{InputTime, KeyState};
+use crate::utils::{IsAlive, SERIAL_COUNTER, Serial};
+use downcast_rs::{Downcast, impl_downcast};
 use std::collections::{HashMap, HashSet};
-use std::default::Default;
 #[cfg(feature = "wayland_frontend")]
 use std::sync::RwLock;
-use std::sync::{Arc, Mutex};
-use std::{fmt, io};
-
-use downcast_rs::{Downcast, impl_downcast};
+use std::{
+    default::Default,
+    fmt, io,
+    sync::{Arc, Mutex},
+};
 use thiserror::Error;
 use tracing::{debug, info, info_span, instrument, trace};
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::{Resource, Weak};
+
 use xkbcommon::xkb::ffi::XKB_STATE_LAYOUT_EFFECTIVE;
 pub use xkbcommon::xkb::{self, ContextFlags, Keycode, Keysym, keysyms};
 
 use super::{Grab, GrabOp, Seat, SeatHandler};
-use crate::backend::input::{InputTime, KeyState};
-use crate::utils::{IsAlive, SERIAL_COUNTER, Serial};
+
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::{Resource, Weak};
 #[cfg(feature = "wayland_frontend")]
 mod keymap_file;
 #[cfg(feature = "wayland_frontend")]
@@ -183,10 +186,7 @@ impl Xkb {
     /// Get the active layout of the keyboard.
     pub fn active_layout(&self) -> Layout {
         (0..self.keymap.num_layouts())
-            .find(|&idx| {
-                self.state
-                    .layout_index_is_active(idx, XKB_STATE_LAYOUT_EFFECTIVE)
-            })
+            .find(|&idx| self.state.layout_index_is_active(idx, XKB_STATE_LAYOUT_EFFECTIVE))
             .map(Layout)
             .unwrap_or_default()
     }
@@ -239,9 +239,7 @@ impl KeyboardSource {
     /// Mint a fresh, process-unique auxiliary source.
     pub fn new_auxiliary() -> Self {
         static NEXT_AUX_SOURCE: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(1);
-        KeyboardSource::Auxiliary(
-            NEXT_AUX_SOURCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        )
+        KeyboardSource::Auxiliary(NEXT_AUX_SOURCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 }
 
@@ -339,12 +337,7 @@ impl<D: SeatHandler + 'static> KbdInternal<D> {
     //
     // `is_transition` is `true` only when this event actually changes the combined pressed set
     // i.e. the first source to press a keycode, or the last source to release it.
-    fn key_input(
-        &mut self,
-        source: KeyboardSource,
-        keycode: Keycode,
-        state: KeyState,
-    ) -> (bool, bool, bool) {
+    fn key_input(&mut self, source: KeyboardSource, keycode: Keycode, state: KeyState) -> (bool, bool, bool) {
         // track pressed keys per source, the seat xkb only follows the *combined* set
         let direction = match state {
             KeyState::Pressed => {
@@ -501,30 +494,22 @@ impl<'a> KeysymHandle<'a> {
         self.xkb
     }
 
-    /// Returns the sym for the underlying keycode with all modifications by the current keymap
-    /// state applied.
+    /// Returns the sym for the underlying keycode with all modifications by the current keymap state applied.
     ///
-    /// This function is similar to [`KeysymHandle::modified_syms`], but is intended for cases where
-    /// the user does not want to or cannot handle multiple keysyms.
+    /// This function is similar to [`KeysymHandle::modified_syms`], but is intended for cases where the user
+    /// does not want to or cannot handle multiple keysyms.
     ///
     /// If the key does not have exactly one keysym, returns [`keysyms::KEY_NoSymbol`].
     pub fn modified_sym(&self) -> Keysym {
         self.xkb.lock().unwrap().state.key_get_one_sym(self.keycode)
     }
 
-    /// Returns the syms for the underlying keycode with all modifications by the current keymap
-    /// state applied.
+    /// Returns the syms for the underlying keycode with all modifications by the current keymap state applied.
     pub fn modified_syms(&self) -> Vec<Keysym> {
-        self.xkb
-            .lock()
-            .unwrap()
-            .state
-            .key_get_syms(self.keycode)
-            .to_vec()
+        self.xkb.lock().unwrap().state.key_get_syms(self.keycode).to_vec()
     }
 
-    /// Returns the syms for the underlying keycode without any modifications by the current keymap
-    /// state applied.
+    /// Returns the syms for the underlying keycode without any modifications by the current keymap state applied.
     pub fn raw_syms(&self) -> Vec<Keysym> {
         let xkb = self.xkb.lock().unwrap();
         xkb.keymap
@@ -545,11 +530,9 @@ impl<'a> KeysymHandle<'a> {
 
         // don't call `self.raw_syms()` to avoid a deadlock
         // and an unnecessary allocation into a Vec
-        let raw_syms = xkb.keymap.key_get_syms_by_level(
-            self.keycode,
-            xkb.state.key_get_layout(self.keycode),
-            0,
-        );
+        let raw_syms =
+            xkb.keymap
+                .key_get_syms_by_level(self.keycode, xkb.state.key_get_layout(self.keycode), 0);
         // NOTE: There's always a keysym in the current layout given that we have modified_sym.
         let base_sym = *raw_syms.first()?;
 
@@ -722,12 +705,12 @@ impl<D: SeatHandler + 'static> Clone for GrabStartData<D> {
 /// This trait is the interface to intercept regular keyboard events and change them as needed, its
 /// interface mimics the [`KeyboardHandle`] interface.
 ///
-/// If your logic decides that the grab should end, both [`KeyboardInnerHandle`] and
-/// [`KeyboardHandle`] have a method to change it.
+/// If your logic decides that the grab should end, both [`KeyboardInnerHandle`] and [`KeyboardHandle`] have
+/// a method to change it.
 ///
-/// When your grab ends (either as you requested it or if it was forcefully cancelled by the
-/// server), the struct implementing this trait will be dropped. As such you should put clean-up
-/// logic in the destructor, rather than trying to guess when the grab will end.
+/// When your grab ends (either as you requested it or if it was forcefully cancelled by the server),
+/// the struct implementing this trait will be dropped. As such you should put clean-up logic in the destructor,
+/// rather than trying to guess when the grab will end.
 pub trait KeyboardGrab<D: SeatHandler>: Send + Downcast {
     /// An input was reported.
     ///
@@ -783,8 +766,8 @@ impl_downcast!(KeyboardGrab<D> where D: SeatHandler);
 ///
 /// This handle gives you 2 main ways to interact with the keyboard handling:
 ///
-/// - set the current focus for this keyboard: designing the surface that will receive the key
-///   inputs using the [`KeyboardHandle::set_focus`] method.
+/// - set the current focus for this keyboard: designing the surface that will receive the key inputs
+///   using the [`KeyboardHandle::set_focus`] method.
 /// - process key inputs from the input backend, allowing them to be caught at the compositor-level
 ///   or forwarded to the client. See the documentation of the [`KeyboardHandle::input`] method for
 ///   details.
@@ -794,9 +777,7 @@ pub struct KeyboardHandle<D: SeatHandler> {
 
 impl<D: SeatHandler> fmt::Debug for KeyboardHandle<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeyboardHandle")
-            .field("arc", &self.arc)
-            .finish()
+        f.debug_struct("KeyboardHandle").field("arc", &self.arc).finish()
     }
 }
 
@@ -828,8 +809,8 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
         let _guard = span.enter();
 
         info!("Initializing a xkbcommon handler with keymap query");
-        let internal = KbdInternal::new(xkb_config, repeat_rate, repeat_delay, context_flags)
-            .map_err(|_| {
+        let internal =
+            KbdInternal::new(xkb_config, repeat_rate, repeat_delay, context_flags).map_err(|_| {
                 debug!("Loading keymap failed");
                 Error::BadKeymap
             })?;
@@ -890,10 +871,8 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
         mods: ModifiersState,
     ) -> bool {
         use std::os::unix::io::AsFd;
-
         use tracing::warn;
-        use wayland_server::Resource;
-        use wayland_server::protocol::wl_keyboard::KeymapFormat;
+        use wayland_server::{Resource, protocol::wl_keyboard::KeymapFormat};
 
         // Ignore request which do not change the keymap.
         let new_id = keymap_file.id();
@@ -981,15 +960,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
         // Construct the Keymap internally instead of accepting one as input
         // because libxkbcommon is not thread-safe.
         let keymap = xkb::Keymap::new_from_string(
-            &self
-                .arc
-                .internal
-                .lock()
-                .unwrap()
-                .xkb
-                .lock()
-                .unwrap()
-                .context,
+            &self.arc.internal.lock().unwrap().xkb.lock().unwrap().context,
             keymap,
             xkb::KEYMAP_FORMAT_TEXT_V1,
             xkb::KEYMAP_COMPILE_NO_FLAGS,
@@ -1011,23 +982,11 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     ///
     /// The input is a [`KeymapFile`] in XKB_KEYMAP_FORMAT_TEXT_V1 format.
     #[cfg(feature = "wayland_frontend")]
-    pub fn set_keymap_from_keymap_file(
-        &self,
-        data: &mut D,
-        keymap_file: KeymapFile,
-    ) -> Result<(), Error> {
+    pub fn set_keymap_from_keymap_file(&self, data: &mut D, keymap_file: KeymapFile) -> Result<(), Error> {
         // Construct the Keymap internally instead of accepting one as input
         // because libxkbcommon is not thread-safe.
         let keymap = xkb::Keymap::new_from_string(
-            &self
-                .arc
-                .internal
-                .lock()
-                .unwrap()
-                .xkb
-                .lock()
-                .unwrap()
-                .context,
+            &self.arc.internal.lock().unwrap().xkb.lock().unwrap().context,
             // TODO: Shouldn't require cloning allocation: https://github.com/rust-x-bindings/xkbcommon-rs/pull/75
             keymap_file.as_str().to_owned(),
             xkb::KEYMAP_FORMAT_TEXT_V1,
@@ -1044,17 +1003,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     /// Change the [`XkbConfig`] used by the keyboard.
     pub fn set_xkb_config(&self, data: &mut D, xkb_config: XkbConfig<'_>) -> Result<(), Error> {
         let keymap = xkb_config
-            .compile_keymap(
-                &self
-                    .arc
-                    .internal
-                    .lock()
-                    .unwrap()
-                    .xkb
-                    .lock()
-                    .unwrap()
-                    .context,
-            )
+            .compile_keymap(&self.arc.internal.lock().unwrap().xkb.lock().unwrap().context)
             .map_err(|_| {
                 debug!("Loading keymap from XkbConfig failed");
                 Error::BadKeymap
@@ -1094,12 +1043,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
             if mods_changed {
                 if let Some((focus, _)) = internal.focus.as_mut() {
                     let seat = self.get_seat(data);
-                    focus.modifiers(
-                        &seat,
-                        data,
-                        internal.mods_state,
-                        SERIAL_COUNTER.next_serial(),
-                    );
+                    focus.modifiers(&seat, data, internal.mods_state, SERIAL_COUNTER.next_serial());
                 };
             }
 
@@ -1222,15 +1166,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     where
         F: FnOnce(&mut D, &ModifiersState, KeysymHandle<'_>) -> FilterResult<T>,
     {
-        self.input_from_source(
-            KeyboardSource::MAIN,
-            data,
-            keycode,
-            state,
-            serial,
-            time,
-            filter,
-        )
+        self.input_from_source(KeyboardSource::MAIN, data, keycode, state, serial, time, filter)
     }
 
     /// Like [`KeyboardHandle::input`], but attributes the event to a specific [`KeyboardSource`].
@@ -1248,8 +1184,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     where
         F: FnOnce(&mut D, &ModifiersState, KeysymHandle<'_>) -> FilterResult<T>,
     {
-        let (filter_result, mods_changed) =
-            self.input_intercept(source, data, keycode, state, filter)?;
+        let (filter_result, mods_changed) = self.input_intercept(source, data, keycode, state, filter)?;
         if let FilterResult::Intercept(val) = filter_result {
             trace!("Input was intercepted by filter");
             return Some(val);
@@ -1441,9 +1376,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
 
         let guard = self.arc.internal.lock().unwrap();
         if !guard.compositor_side_repeat {
-            tracing::warn!(
-                "Key repeat ignored, compositor-side repeat is not enabled on this keyboard"
-            );
+            tracing::warn!("Key repeat ignored, compositor-side repeat is not enabled on this keyboard");
             return None;
         }
 
@@ -1470,25 +1403,13 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     /// Set the current focus of this keyboard
     ///
     /// If the new focus is different from the previous one, any previous focus
-    /// will be sent a
-    /// [`wl_keyboard::Event::Leave`](wayland_server::protocol::wl_keyboard::Event::Leave)
+    /// will be sent a [`wl_keyboard::Event::Leave`](wayland_server::protocol::wl_keyboard::Event::Leave)
     /// event, and if the new focus is not `None`,
-    /// a [`wl_keyboard::Event::Enter`](wayland_server::protocol::wl_keyboard::Event::Enter) event
-    /// will be sent.
+    /// a [`wl_keyboard::Event::Enter`](wayland_server::protocol::wl_keyboard::Event::Enter) event will be sent.
     #[instrument(level = "debug", parent = &self.arc.span, skip(self, data, focus), fields(focus = focus.is_some()))]
-    pub fn set_focus(
-        &self,
-        data: &mut D,
-        focus: Option<<D as SeatHandler>::KeyboardFocus>,
-        serial: Serial,
-    ) {
+    pub fn set_focus(&self, data: &mut D, focus: Option<<D as SeatHandler>::KeyboardFocus>, serial: Serial) {
         self.run_grab_with_inner_handle(data, |data, handle, grab| {
-            handle
-                .inner
-                .lock()
-                .unwrap()
-                .pending_focus
-                .clone_from(&focus);
+            handle.inner.lock().unwrap().pending_focus.clone_from(&focus);
             grab.set_focus(data, handle, focus, serial);
         });
     }
@@ -1528,8 +1449,8 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     /// layout, if any.
     ///
     /// Intended for injecting a keysym as a real key through the shared seat *while modifiers are
-    /// held* (e.g. a libei `ei_text.keysym` `c` arriving while Ctrl is down, or an uppercase `Y`
-    /// while Super is down)
+    /// held* (e.g. a libei `ei_text.keysym` `c` arriving while Ctrl is down, or an uppercase `Y` while
+    /// Super is down)
     pub fn keycode_for_keysym(&self, keysym: Keysym) -> Option<Keycode> {
         let guard = self.arc.internal.lock().unwrap();
         let xkb = guard.xkb.lock().unwrap();
@@ -1596,12 +1517,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
 
         if let Some((focus, _)) = internal.focus.as_mut() {
             let seat = self.get_seat(data);
-            focus.modifiers(
-                &seat,
-                data,
-                internal.mods_state,
-                SERIAL_COUNTER.next_serial(),
-            );
+            focus.modifiers(&seat, data, internal.mods_state, SERIAL_COUNTER.next_serial());
         };
     }
 
@@ -1642,8 +1558,8 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
     ///
     /// Disabled by default
     ///
-    /// When enabled the compositor has to drive repeats by calling
-    /// [`KeyboardHandle::input_repeat`], for example with [`repeat::KeyRepeat`] helper.
+    /// When enabled the compositor has to drive repeats by calling [`KeyboardHandle::input_repeat`],
+    /// for example with [`repeat::KeyRepeat`] helper.
     #[instrument(parent = &self.arc.span, skip(self))]
     pub fn set_compositor_side_repeat(&self, enabled: bool) {
         let mut guard = self.arc.internal.lock().unwrap();
@@ -1867,12 +1783,7 @@ impl<D: SeatHandler + 'static> KeyboardInnerHandle<'_, D> {
 
     /// Access the current focus of this keyboard
     pub fn current_focus(&self) -> Option<<D as SeatHandler>::KeyboardFocus> {
-        self.inner
-            .lock()
-            .unwrap()
-            .focus
-            .as_ref()
-            .map(|f| f.0.clone())
+        self.inner.lock().unwrap().focus.as_ref().map(|f| f.0.clone())
     }
 
     /// Access the keymap file currently used by this keyboard.
@@ -1971,11 +1882,9 @@ impl<D: SeatHandler + 'static> KeyboardInnerHandle<'_, D> {
     /// Set the current focus of this keyboard
     ///
     /// If the new focus is different from the previous one, any previous focus
-    /// will be sent a
-    /// [`wl_keyboard::Event::Leave`](wayland_server::protocol::wl_keyboard::Event::Leave)
+    /// will be sent a [`wl_keyboard::Event::Leave`](wayland_server::protocol::wl_keyboard::Event::Leave)
     /// event, and if the new focus is not `None`,
-    /// a [`wl_keyboard::Event::Enter`](wayland_server::protocol::wl_keyboard::Event::Enter) event
-    /// will be sent.
+    /// a [`wl_keyboard::Event::Enter`](wayland_server::protocol::wl_keyboard::Event::Enter) event will be sent.
     pub fn set_focus(
         &mut self,
         data: &mut D,
@@ -2016,26 +1925,16 @@ impl<D: SeatHandler + 'static> KeyboardInnerHandle<'_, D> {
 
 impl<D: SeatHandler> KeyboardInnerHandle<'_, D> {
     /// Send a compositor-side key repeat to the focused keyboards
-    pub fn input_repeat(
-        &mut self,
-        data: &mut D,
-        keycode: Keycode,
-        serial: Serial,
-        time: InputTime,
-    ) {
+    pub fn input_repeat(&mut self, data: &mut D, keycode: Keycode, serial: Serial, time: InputTime) {
         let inner = self.inner.lock().unwrap();
         let Some((focus, _)) = inner.focus.as_ref() else {
             return;
         };
 
         // The spec says:
-        // The key may only enter the repeated state after entering the pressed state and before
-        // entering the released state
+        // The key may only enter the repeated state after entering the pressed state and before entering the released state
         if !inner.delivered_pressed_keys.contains(&keycode) {
-            debug!(
-                ?keycode,
-                "Key repeat ignored, the key press was not delivered"
-            );
+            debug!(?keycode, "Key repeat ignored, the key press was not delivered");
             return;
         }
 

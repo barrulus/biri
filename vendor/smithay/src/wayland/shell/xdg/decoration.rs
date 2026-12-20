@@ -95,18 +95,21 @@
 //! // You are ready to go!
 // TODO: Describe how to change decoration mode.
 
-use wayland_protocols::xdg::decoration::zv1::server::zxdg_decoration_manager_v1;
-use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::{self, Mode};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::decoration::zv1::server::{
+    zxdg_decoration_manager_v1,
+    zxdg_toplevel_decoration_v1::{self, Mode},
+};
 use wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
 };
 
 use super::{ToplevelSurface, XdgShellHandler};
-use crate::wayland::compositor::{self, Cacheable, MultiCache};
-use crate::wayland::shell::xdg::{XdgShellSurfaceUserData, XdgToplevelSurfaceRoleAttributes};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2,
+    compositor::{self, Cacheable, MultiCache},
+    shell::xdg::{XdgShellSurfaceUserData, XdgToplevelSurfaceRoleAttributes},
+};
 
 /// Delegate type for handling xdg decoration events.
 #[derive(Debug)]
@@ -152,8 +155,8 @@ impl XdgDecorationState {
         let data = XdgDecorationManagerGlobalData {
             filter: Box::new(filter),
         };
-        let global = display
-            .create_global::<D, zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, _>(2, data);
+        let global =
+            display.create_global::<D, zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, _>(2, data);
 
         XdgDecorationState { global }
     }
@@ -175,11 +178,9 @@ pub trait XdgDecorationHandler {
     /// Notification the client does not prefer a particular decoration mode on the toplevel.
     fn unset_mode(&mut self, toplevel: ToplevelSurface);
 
-    /// Notification the decoration object of the toplevel was destroyed, and the toplevel must
-    /// switched back to CSD.
+    /// Notification the decoration object of the toplevel was destroyed, and the toplevel must switched back to CSD.
     ///
-    /// This is called once the commit applying the destruction takes effect, right before
-    /// [`CompositorHandler::commit`](crate::wayland::compositor::CompositorHandler::commit)
+    /// This is called once the commit applying the destruction takes effect, right before [`CompositorHandler::commit`](crate::wayland::compositor::CompositorHandler::commit)
     /// By then the decoration mode of the toplevel has been reset to `None`.
     fn decoration_destroyed(&mut self, toplevel: ToplevelSurface);
 }
@@ -314,22 +315,19 @@ where
                 *decoration_guard = Some(toplevel_decoration);
                 drop(decoration_guard);
 
-                let (recreated, install_hook) =
-                    compositor::with_states(toplevel.wl_surface(), |data| {
-                        // Check for uncommitted destroy, if we got one it means we should inherit
-                        // the state of the old decor object
-                        let recreated =
-                            DecorationDestroyStateMachine::is_destroy_waiting_for_commit(
-                                &data.cached_state,
-                            );
+                let (recreated, install_hook) = compositor::with_states(toplevel.wl_surface(), |data| {
+                    // Check for uncommitted destroy, if we got one it means we should inherit the
+                    // state of the old decor object
+                    let recreated =
+                        DecorationDestroyStateMachine::is_destroy_waiting_for_commit(&data.cached_state);
 
-                        DecorationDestroyStateMachine::set_idle(&data.cached_state);
+                    DecorationDestroyStateMachine::set_idle(&data.cached_state);
 
-                        let install_hook = data
-                            .data_map
-                            .insert_if_missing_threadsafe(|| PostCommitHookInstalled);
-                        (recreated, install_hook)
-                    });
+                    let install_hook = data
+                        .data_map
+                        .insert_if_missing_threadsafe(|| PostCommitHookInstalled);
+                    (recreated, install_hook)
+                });
 
                 if install_hook {
                     compositor::add_post_commit_hook(toplevel.wl_surface(), post_commit_hook::<D>);
@@ -383,9 +381,7 @@ where
                 }
 
                 compositor::with_states(self.wl_surface(), |data| {
-                    DecorationDestroyStateMachine::set_destroy_waiting_for_commit(
-                        &data.cached_state,
-                    );
+                    DecorationDestroyStateMachine::set_destroy_waiting_for_commit(&data.cached_state);
                 });
             }
 
@@ -404,29 +400,19 @@ enum DecorationDestroyStateMachine {
 
 impl DecorationDestroyStateMachine {
     fn set_idle(cached_state: &MultiCache) {
-        *cached_state
-            .get::<DecorationDestroyStateMachine>()
-            .pending() = Self::Idle;
+        *cached_state.get::<DecorationDestroyStateMachine>().pending() = Self::Idle;
     }
 
     fn set_destroy_waiting_for_commit(cached_state: &MultiCache) {
-        *cached_state
-            .get::<DecorationDestroyStateMachine>()
-            .pending() = Self::DestroyWaitingForCommit;
+        *cached_state.get::<DecorationDestroyStateMachine>().pending() = Self::DestroyWaitingForCommit;
     }
 
     fn is_destroy_waiting_for_commit(cached_state: &MultiCache) -> bool {
-        *cached_state
-            .get::<DecorationDestroyStateMachine>()
-            .pending()
-            == Self::DestroyWaitingForCommit
+        *cached_state.get::<DecorationDestroyStateMachine>().pending() == Self::DestroyWaitingForCommit
     }
 
     fn is_destroy_committed(cached_state: &MultiCache) -> bool {
-        *cached_state
-            .get::<DecorationDestroyStateMachine>()
-            .current()
-            == Self::DestroyCommitted
+        *cached_state.get::<DecorationDestroyStateMachine>().current() == Self::DestroyCommitted
     }
 }
 

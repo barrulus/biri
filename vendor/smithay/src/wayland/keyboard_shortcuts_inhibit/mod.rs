@@ -18,8 +18,10 @@ use wayland_server::{
 mod dispatch;
 pub use dispatch::KeyboardShortcutsInhibitorUserData;
 
-use crate::input::{Seat, SeatHandler};
-use crate::wayland::GlobalData;
+use crate::{
+    input::{Seat, SeatHandler},
+    wayland::GlobalData,
+};
 
 type SeatId = ObjectId;
 
@@ -128,16 +130,14 @@ impl KeyboardShortcutsInhibitor {
     ///
     /// When active, the client may receive input events normally reserved by the compositor.
     ///
-    /// Typically this is called when user instructs the compositor to enable inhibitor using any
-    /// mechanism offered by the compositor, either by accepting new inhibitor or re-enabling
-    /// already existing inhibitor.
+    /// Typically this is called when user instructs the compositor to enable inhibitor using any mechanism offered by the compositor,
+    /// either by accepting new inhibitor or re-enabling already existing inhibitor.
     pub fn activate(&self) {
         self.inhibitor.active();
         self.set_is_active(true);
     }
 
-    /// This event indicates that the shortcuts inhibitor is inactive, normal shortcuts processing
-    /// is restored by the compositor.
+    /// This event indicates that the shortcuts inhibitor is inactive, normal shortcuts processing is restored by the compositor.
     pub fn inactivate(&self) {
         self.inhibitor.inactive();
         self.set_is_active(false);
@@ -167,10 +167,7 @@ impl SeatData {
 
     /// Find inhibitor for WlSurface
     fn inhibitor_for_surface(&self, surface: &WlSurface) -> Option<KeyboardShortcutsInhibitor> {
-        self.inhibitors
-            .borrow()
-            .inhibitor_for_surface(surface)
-            .cloned()
+        self.inhibitors.borrow().inhibitor_for_surface(surface).cloned()
     }
 }
 
@@ -244,9 +241,8 @@ pub trait KeyboardShortcutsInhibitHandler {
 
     /// New keyboard shortcuts inhibitor got created by the client
     ///
-    /// In response to this event compositor can decide if inhibitor should be activated or not,
-    /// usually based on user decision. You may also postpone activation based on your
-    /// compositor specific policy.
+    /// In response to this event compositor can decide if inhibitor should be activated or not, usually based on user decision.
+    /// You may also postpone activation based on your compositor specific policy.
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {}
 
     /// Inhibitor got destroyed

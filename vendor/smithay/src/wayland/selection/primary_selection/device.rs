@@ -4,18 +4,24 @@ use tracing::debug;
 use wayland_protocols::wp::primary_selection::zv1::server::zwp_primary_selection_device_v1::{
     self as primary_device, ZwpPrimarySelectionDeviceV1 as PrimaryDevice,
 };
-use wayland_server::protocol::wl_seat::WlSeat;
-use wayland_server::{Client, DataInit, DisplayHandle, Resource};
+use wayland_server::{Client, DataInit, DisplayHandle, Resource, protocol::wl_seat::WlSeat};
+
+use crate::{
+    input::{Seat, SeatHandler},
+    wayland::{
+        Dispatch2,
+        seat::WaylandFocus,
+        selection::{
+            SelectionHandler, SelectionTarget,
+            device::SelectionDevice,
+            offer::OfferReplySource,
+            seat_data::SeatData,
+            source::{SelectionSource, SelectionSourceProvider},
+        },
+    },
+};
 
 use super::PrimarySelectionHandler;
-use crate::input::{Seat, SeatHandler};
-use crate::wayland::Dispatch2;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::selection::device::SelectionDevice;
-use crate::wayland::selection::offer::OfferReplySource;
-use crate::wayland::selection::seat_data::SeatData;
-use crate::wayland::selection::source::{SelectionSource, SelectionSourceProvider};
-use crate::wayland::selection::{SelectionHandler, SelectionTarget};
 
 #[doc(hidden)]
 #[derive(Debug)]
@@ -104,10 +110,7 @@ where
         resource: &PrimaryDevice,
     ) {
         if let Some(seat) = Seat::<D>::from_resource(&self.wl_seat) {
-            if let Some(seat_data) = seat
-                .user_data()
-                .get::<RefCell<SeatData<D::SelectionUserData>>>()
-            {
+            if let Some(seat_data) = seat.user_data().get::<RefCell<SeatData<D::SelectionUserData>>>() {
                 seat_data.borrow_mut().retain_devices(|ndd| match ndd {
                     SelectionDevice::Primary(ndd) => ndd != resource,
                     _ => true,

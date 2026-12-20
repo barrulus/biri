@@ -85,24 +85,26 @@
 //! smithay::delegate_dispatch2!(State);
 //! ```
 
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, atomic::Ordering};
 
 use portable_atomic::AtomicF64;
-use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_manager_v1::{
-    self, ZwpRelativePointerManagerV1,
+use wayland_protocols::wp::relative_pointer::zv1::server::{
+    zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
+    zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
 };
-use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_v1::{
-    self, ZwpRelativePointerV1,
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId},
+    protocol::wl_surface::WlSurface,
 };
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::input::SeatHandler;
-use crate::input::pointer::{PointerRc, RelativeMotionEvent};
-use crate::wayland::seat::PointerUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::{
+    input::{
+        SeatHandler,
+        pointer::{PointerRc, RelativeMotionEvent},
+    },
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, seat::PointerUserData},
+};
 
 const MANAGER_VERSION: u32 = 1;
 
@@ -144,11 +146,7 @@ impl WpRelativePointerHandle {
         })
     }
 
-    fn for_each_focused_pointer(
-        &self,
-        surface: &WlSurface,
-        mut f: impl FnMut(ZwpRelativePointerV1),
-    ) {
+    fn for_each_focused_pointer(&self, surface: &WlSurface, mut f: impl FnMut(ZwpRelativePointerV1)) {
         let inner = self.known_relative_pointers.lock().unwrap();
         for ptr in &*inner {
             if ptr.id().same_client_as(&surface.id()) {
@@ -181,8 +179,7 @@ impl RelativePointerManagerState {
         D: SeatHandler,
         D: 'static,
     {
-        let global =
-            display.create_global::<D, ZwpRelativePointerManagerV1, _>(MANAGER_VERSION, GlobalData);
+        let global = display.create_global::<D, ZwpRelativePointerManagerV1, _>(MANAGER_VERSION, GlobalData);
 
         Self { global }
     }

@@ -1,16 +1,25 @@
 use std::collections::HashSet;
 
+use crate::{
+    backend::{
+        allocator::{
+            Buffer, Slot,
+            dmabuf::{AsDmabuf, Dmabuf},
+        },
+        drm::Framebuffer,
+        renderer::{
+            Bind, Blit, Color32F, Frame, Renderer,
+            damage::OutputDamageTracker,
+            element::{Element, Id, RenderElement, RenderElementStates},
+            sync::SyncPoint,
+            utils::{CommitCounter, DamageSet, DamageSnapshot, OpaqueRegions},
+        },
+    },
+    output::OutputNoMode,
+    utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Size, Transform},
+};
+
 use super::{DrmScanoutBuffer, ScanoutBuffer};
-use crate::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
-use crate::backend::allocator::{Buffer, Slot};
-use crate::backend::drm::Framebuffer;
-use crate::backend::renderer::damage::OutputDamageTracker;
-use crate::backend::renderer::element::{Element, Id, RenderElement, RenderElementStates};
-use crate::backend::renderer::sync::SyncPoint;
-use crate::backend::renderer::utils::{CommitCounter, DamageSet, DamageSnapshot, OpaqueRegions};
-use crate::backend::renderer::{Bind, Blit, Color32F, Frame, Renderer};
-use crate::output::OutputNoMode;
-use crate::utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Size, Transform};
 
 /// Result for [`DrmCompositor::render_frame`][super::DrmCompositor::render_frame]
 ///
@@ -19,14 +28,15 @@ use crate::utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Si
 /// allows the buffer to be reused.
 ///
 /// Keeping the buffer longer may cause the following issues:
-/// - **Too much damage** - until the buffer is marked free it is not considered submitted by the
-///   swapchain, causing the age value of newly queried buffers to be lower than necessary,
-///   potentially resulting in more rendering than necessary. To avoid this make sure the buffer is
-///   dropped before starting the next render.
-/// - **Exhaustion of swapchain images** - Continuing rendering while holding on to too many buffers
-///   may cause the swapchain to run out of images, returning errors on rendering until buffers are
-///   freed again. The exact amount of images in a swapchain is an implementation detail, but should
-///   generally be expect to be large enough to hold onto at least one `RenderFrameResult`.
+/// - **Too much damage** - until the buffer is marked free it is not considered
+///   submitted by the swapchain, causing the age value of newly queried buffers
+///   to be lower than necessary, potentially resulting in more rendering than necessary.
+///   To avoid this make sure the buffer is dropped before starting the next render.
+/// - **Exhaustion of swapchain images** - Continuing rendering while holding on
+///   to too many buffers may cause the swapchain to run out of images, returning errors
+///   on rendering until buffers are freed again. The exact amount of images in a
+///   swapchain is an implementation detail, but should generally be expect to be
+///   large enough to hold onto at least one `RenderFrameResult`.
 pub struct RenderFrameResult<'a, B: Buffer, F: Framebuffer, E> {
     /// If this frame contains any changes and should be submitted
     pub is_empty: bool,
@@ -46,8 +56,7 @@ pub struct RenderFrameResult<'a, B: Buffer, F: Framebuffer, E> {
 }
 
 impl<B: Buffer, F: Framebuffer, E> RenderFrameResult<'_, B, F, E> {
-    /// Returns if synchronization with kms submission can't be guaranteed through the available
-    /// apis.
+    /// Returns if synchronization with kms submission can't be guaranteed through the available apis.
     pub fn needs_sync(&self) -> bool {
         if let PrimaryPlaneElement::Swapchain(ref element) = self.primary_element {
             !self.supports_fencing || !element.sync.is_exportable()
@@ -78,31 +87,19 @@ impl<B: Buffer> Element for SwapchainElement<'_, '_, B> {
     }
 
     fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
-        Rectangle::from_size(
-            self.slot
-                .size()
-                .to_logical(1, self.transform)
-                .to_physical(1),
-        )
+        Rectangle::from_size(self.slot.size().to_logical(1, self.transform).to_physical(1))
     }
 
     fn transform(&self) -> Transform {
         self.transform
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         self.damage
             .damage_since(commit)
             .map(|d| {
                 d.into_iter()
-                    .map(|d| {
-                        d.to_logical(1, self.transform, &self.slot.size())
-                            .to_physical(1)
-                    })
+                    .map(|d| d.to_logical(1, self.transform, &self.slot.size()).to_physical(1))
                     .collect()
             })
             .unwrap_or_else(|| DamageSet::from_slice(&[self.geometry(scale)]))
@@ -165,11 +162,7 @@ where
         }
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         match self {
             FrameResultDamageElement::Element(e) => e.damage_since(scale, commit),
             FrameResultDamageElement::Swapchain(e) => e.damage_since(scale, commit),
@@ -216,22 +209,15 @@ where
         damage_tracker: &'d mut OutputDamageTracker,
         age: usize,
         filter: impl IntoIterator<Item = Id>,
-    ) -> Result<
-        (
-            Option<&'d Vec<Rectangle<i32, Physical>>>,
-            RenderElementStates,
-        ),
-        OutputNoMode,
-    >
+    ) -> Result<(Option<&'d Vec<Rectangle<i32, Physical>>>, RenderElementStates), OutputNoMode>
     where
         E: Element,
     {
         #[allow(clippy::mutable_key_type)]
         let filter_ids: HashSet<Id> = filter.into_iter().collect();
 
-        let mut elements: Vec<FrameResultDamageElement<'_, '_, E, B>> = Vec::with_capacity(
-            usize::from(self.cursor_element.is_some()) + self.overlay_elements.len() + 1,
-        );
+        let mut elements: Vec<FrameResultDamageElement<'_, '_, E, B>> =
+            Vec::with_capacity(usize::from(self.cursor_element.is_some()) + self.overlay_elements.len() + 1);
         if let Some(cursor) = self.cursor_element {
             if !filter_ids.contains(cursor.id()) {
                 elements.push(FrameResultDamageElement::Element(cursor));
@@ -305,9 +291,8 @@ where
 
         let mut opaque_regions: Vec<Rectangle<i32, Physical>> = Vec::new();
 
-        let mut elements_to_render: Vec<&'a E> = Vec::with_capacity(
-            usize::from(self.cursor_element.is_some()) + self.overlay_elements.len() + 1,
-        );
+        let mut elements_to_render: Vec<&'a E> =
+            Vec::with_capacity(usize::from(self.cursor_element.is_some()) + self.overlay_elements.len() + 1);
 
         if let Some(cursor_element) = self.cursor_element.as_ref() {
             if !filter_ids.contains(cursor_element.id()) {
@@ -328,14 +313,11 @@ where
         let primary_dmabuf = match &self.primary_element {
             PrimaryPlaneElement::Swapchain(PrimarySwapchainElement { slot, sync, .. }) => {
                 let dmabuf = match &slot.buffer {
-                    ScanoutBuffer::Swapchain(slot) => {
-                        slot.export().map_err(BlitFrameResultError::Export)?
-                    }
+                    ScanoutBuffer::Swapchain(slot) => slot.export().map_err(BlitFrameResultError::Export)?,
                     _ => unreachable!(),
                 };
                 let size = dmabuf.size();
-                let geometry =
-                    Rectangle::from_size(size.to_logical(1, Transform::Normal).to_physical(1));
+                let geometry = Rectangle::from_size(size.to_logical(1, Transform::Normal).to_physical(1));
                 opaque_regions.push(geometry);
                 Some((sync.clone(), dmabuf, geometry))
             }
@@ -435,8 +417,8 @@ where
     }
 }
 
-impl<B: Buffer + std::fmt::Debug, F: Framebuffer + std::fmt::Debug, E: std::fmt::Debug>
-    std::fmt::Debug for RenderFrameResult<'_, B, F, E>
+impl<B: Buffer + std::fmt::Debug, F: Framebuffer + std::fmt::Debug, E: std::fmt::Debug> std::fmt::Debug
+    for RenderFrameResult<'_, B, F, E>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RenderFrameResult")

@@ -1,7 +1,9 @@
 //! The [`Version`] type.
 
-use std::cmp::Ordering;
-use std::fmt::{self, Formatter};
+use std::{
+    cmp::Ordering,
+    fmt::{self, Formatter},
+};
 
 use ash::vk;
 
@@ -21,8 +23,8 @@ pub struct Version {
 
     /// The patch version of the Vulkan API.
     ///
-    /// Most Vulkan API calls which take a version typically ignore the patch value. Consumers of
-    /// the Vulkan API may typically ignore the patch value.
+    /// Most Vulkan API calls which take a version typically ignore the patch value. Consumers of the Vulkan API may
+    /// typically ignore the patch value.
     pub patch: u32,
 }
 
@@ -41,8 +43,7 @@ impl Version {
 
     /// The version of Smithay.
     pub const SMITHAY: Version = Version {
-        // TODO: May be useful to place the version information in a single spot that isn't just
-        // Vulkan
+        // TODO: May be useful to place the version information in a single spot that isn't just Vulkan
         variant: 0,
         major: 0,
         minor: 3,

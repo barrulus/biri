@@ -68,16 +68,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tracing::warn;
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_manager_v1::{
-    self, ZwpVirtualKeyboardManagerV1,
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::{
+    zwp_virtual_keyboard_manager_v1::{self, ZwpVirtualKeyboardManagerV1},
+    zwp_virtual_keyboard_v1::{self, ZwpVirtualKeyboardV1},
 };
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_v1::{
-    self, ZwpVirtualKeyboardV1,
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, backend::ClientId,
+    backend::GlobalId, protocol::wl_keyboard::KeymapFormat, protocol::wl_seat::WlSeat,
 };
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_keyboard::KeymapFormat;
-use wayland_server::protocol::wl_seat::WlSeat;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 use xkbcommon::xkb;
 
 use crate::backend::input::{InputEvent, InputTime, KeyState};
@@ -89,8 +87,7 @@ const MANAGER_VERSION: u32 = 1;
 mod input;
 
 pub use input::{
-    VirtualKeyboardBackend, VirtualKeyboardDevice, VirtualKeyboardKeyEvent,
-    VirtualKeyboardSpecialEvent,
+    VirtualKeyboardBackend, VirtualKeyboardDevice, VirtualKeyboardKeyEvent, VirtualKeyboardSpecialEvent,
 };
 
 /// Handler for virtual keyboard input events.
@@ -128,8 +125,7 @@ impl VirtualKeyboardManagerState {
         let data = VirtualKeyboardManagerGlobalData {
             filter: Box::new(filter),
         };
-        let global =
-            display.create_global::<D, ZwpVirtualKeyboardManagerV1, _>(MANAGER_VERSION, data);
+        let global = display.create_global::<D, ZwpVirtualKeyboardManagerV1, _>(MANAGER_VERSION, data);
 
         Self { global }
     }

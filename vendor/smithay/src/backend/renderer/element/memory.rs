@@ -6,23 +6,20 @@
 //! in the smithay rendering pipeline. As software-rendered elements eventually have to
 //! upload to the GPU for rendering damage tracking is a crucial part. The [`MemoryRenderBuffer`]
 //! allows for efficient damage tracking by providing a [`RenderContext`] which accumulates the
-//! software-rendering damage. It automatically uploads the damaged parts to a
-//! [`RendererSuper::TextureId`](crate::backend::renderer::RendererSuper::TextureId)
+//! software-rendering damage. It automatically uploads the damaged parts to a [`RendererSuper::TextureId`](crate::backend::renderer::RendererSuper::TextureId)
 //! during rendering.
 //!
 //! # Why **not** to use this implementation
 //!
 //! As described earlier the [`MemoryRenderBuffer`] is targeted at software rendering, if you have
-//! some static content you may want to take a look at
-//! [`TextureBuffer`](super::texture::TextureBuffer)
-//! or [`TextureRenderBuffer`](super::texture::TextureRenderBuffer) for hardware accelerated
-//! rendering.
+//! some static content you may want to take a look at [`TextureBuffer`](super::texture::TextureBuffer)
+//! or [`TextureRenderBuffer`](super::texture::TextureRenderBuffer) for hardware accelerated rendering.
 //!
 //! # How to use it
 //!
-//! The [`MemoryRenderBuffer`] represents a buffer of your data and holds the damage as reported by
-//! the [`RenderContext`]. To render the buffer you have to create a
-//! [`MemoryRenderBufferRenderElement`] in your render loop as shown in the example.
+//! The [`MemoryRenderBuffer`] represents a buffer of your data and holds the damage as reported by the [`RenderContext`].
+//! To render the buffer you have to create a [`MemoryRenderBufferRenderElement`] in your render loop as
+//! shown in the example.
 //!
 //! ```no_run
 //! # use smithay::{
@@ -106,22 +103,26 @@
 //! }
 //! ```
 
-use std::any::Any;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    any::Any,
+    collections::{HashMap, hash_map::Entry},
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use tracing::{instrument, trace, warn};
 
-use super::{Element, Id, Kind, RenderElement, UnderlyingStorage};
-use crate::backend::allocator::Fourcc;
-use crate::backend::allocator::format::get_bpp;
-use crate::backend::renderer::utils::{
-    CommitCounter, DamageBag, DamageSet, DamageSnapshot, OpaqueRegions,
+use crate::{
+    backend::{
+        allocator::{Fourcc, format::get_bpp},
+        renderer::{
+            ErasedContextId, Frame, ImportMem, Renderer,
+            utils::{CommitCounter, DamageBag, DamageSet, DamageSnapshot, OpaqueRegions},
+        },
+    },
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap},
 };
-use crate::backend::renderer::{ErasedContextId, Frame, ImportMem, Renderer};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+
+use super::{Element, Id, Kind, RenderElement, UnderlyingStorage};
 
 /// A buffer storing pixel data backed by system memory
 #[derive(Debug, Clone)]
@@ -147,8 +148,7 @@ impl MemoryBuffer {
     /// Create a new zeroed memory buffer with the specified format and size
     pub fn new(format: Fourcc, size: impl Into<Size<i32, Buffer>>) -> Self {
         let size = size.into();
-        let stride =
-            size.w * (get_bpp(format).expect("Format with unknown bits per pixel") / 8) as i32;
+        let stride = size.w * (get_bpp(format).expect("Format with unknown bits per pixel") / 8) as i32;
         let mem = vec![0; (stride * size.h) as usize];
         Self {
             mem: Arc::new(mem),
@@ -161,8 +161,7 @@ impl MemoryBuffer {
     /// Create a new memory buffer from a slice with the specified format and size
     pub fn from_slice(mem: &[u8], format: Fourcc, size: impl Into<Size<i32, Buffer>>) -> Self {
         let size = size.into();
-        let stride =
-            size.w * (get_bpp(format).expect("Format with unknown bits per pixel") / 8) as i32;
+        let stride = size.w * (get_bpp(format).expect("Format with unknown bits per pixel") / 8) as i32;
         assert!(mem.len() >= (stride * size.h) as usize);
         Self {
             mem: Arc::new(mem.to_vec()),
@@ -190,8 +189,8 @@ impl MemoryBuffer {
     /// Resize this buffer to the size specified
     pub fn resize(&mut self, size: impl Into<Size<i32, Buffer>>) -> bool {
         self.size = size.into();
-        self.stride = self.size.w
-            * (get_bpp(self.format).expect("Format with unknown bits per pixel") / 8) as i32;
+        self.stride =
+            self.size.w * (get_bpp(self.format).expect("Format with unknown bits per pixel") / 8) as i32;
         let mem_size = (self.stride * self.size.h) as usize;
         if self.mem.len() != mem_size {
             let mem = Arc::make_mut(&mut self.mem);
@@ -330,8 +329,7 @@ impl MemoryRenderBufferInner {
             }
             Entry::Vacant(entry) => {
                 trace!("importing memory");
-                let tex =
-                    renderer.import_memory(&self.mem, self.mem.format(), self.mem.size(), false)?;
+                let tex = renderer.import_memory(&self.mem, self.mem.format(), self.mem.size(), false)?;
                 entry.insert(Box::new(tex.clone()));
                 tex
             }
@@ -397,14 +395,7 @@ impl MemoryRenderBuffer {
         transform: Transform,
         opaque_regions: Option<Vec<Rectangle<i32, Buffer>>>,
     ) -> Self {
-        let inner = MemoryRenderBufferInner::from_slice(
-            mem,
-            format,
-            size,
-            scale,
-            transform,
-            opaque_regions,
-        );
+        let inner = MemoryRenderBufferInner::from_slice(mem, format, size, scale, transform, opaque_regions);
         MemoryRenderBuffer {
             id: Id::new(),
             inner: Arc::new(Mutex::new(inner)),
@@ -537,10 +528,7 @@ impl<R: Renderer> MemoryRenderBufferRenderElement<R> {
 
     fn scale(&self) -> Scale<f64> {
         let src = self.src();
-        Scale::from((
-            self.size.w as f64 / src.size.w,
-            self.size.h as f64 / src.size.h,
-        ))
+        Scale::from((self.size.w as f64 / src.size.w, self.size.h as f64 / src.size.h))
     }
 }
 
@@ -569,11 +557,7 @@ impl<R: Renderer> Element for MemoryRenderBufferRenderElement<R> {
         Rectangle::new(self.location.to_i32_round(), self.physical_size(scale))
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         let physical_size = self.physical_size(scale);
         let logical_scale = self.scale();
 
@@ -628,8 +612,7 @@ impl<R: Renderer> Element for MemoryRenderBufferRenderElement<R> {
                         rect.upscale(logical_scale)
                     })
                     .map(|rect| {
-                        let surface_scale =
-                            physical_size.to_f64() / self.size.to_f64().to_physical(scale);
+                        let surface_scale = physical_size.to_f64() / self.size.to_f64().to_physical(scale);
                         rect.to_physical_precise_up(surface_scale * scale)
                     })
             })

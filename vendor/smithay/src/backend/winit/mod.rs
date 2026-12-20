@@ -10,10 +10,9 @@
 //! you want on the initialization of the backend. These functions will provide you
 //! with two objects:
 //!
-//! - a [`WinitGraphicsBackend`], which can give you an implementation of a
-//!   [`Renderer`](crate::backend::renderer::Renderer) (or even [`GlesRenderer`]) through its
-//!   `renderer` method in addition to further functionality to access and manage the created
-//!   winit-window.
+//! - a [`WinitGraphicsBackend`], which can give you an implementation of a [`Renderer`](crate::backend::renderer::Renderer)
+//!   (or even [`GlesRenderer`]) through its `renderer` method in addition to further
+//!   functionality to access and manage the created winit-window.
 //! - a [`WinitEventLoop`], which dispatches some [`WinitEvent`] from the host graphics server.
 //!
 //! The other types in this module are the instances of the associated types of these
@@ -29,24 +28,34 @@ use calloop::generic::Generic;
 use calloop::{EventSource, Interest, PostAction, Readiness, Token};
 use tracing::{debug, info, info_span, instrument, trace, warn};
 use wayland_egl as wegl;
-use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{
-    ButtonSource, ElementState, PointerKind, PointerSource, TouchPhase, WindowEvent,
-};
-use winit::event_loop::pump_events::PumpStatus;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::dpi::LogicalPosition;
+use winit::event::TouchPhase;
 use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use winit::window::{Window as WinitWindow, WindowAttributes, WindowId};
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{ButtonSource, ElementState, PointerKind, PointerSource, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop, pump_events::PumpStatus},
+    window::{Window as WinitWindow, WindowAttributes, WindowId},
+};
 
-use crate::backend::egl::context::{GlAttributes, PixelFormatRequirements};
-use crate::backend::egl::display::EGLDisplay;
-use crate::backend::egl::{EGLContext, EGLSurface, Error as EGLError, native};
-use crate::backend::input::{InputEvent, InputTime};
-use crate::backend::renderer::Bind;
-use crate::backend::renderer::gles::{GlesError, GlesRenderer};
-use crate::utils::{Physical, Rectangle, Size};
+use crate::{
+    backend::{
+        egl::{
+            EGLContext, EGLSurface, Error as EGLError,
+            context::{GlAttributes, PixelFormatRequirements},
+            display::EGLDisplay,
+            native,
+        },
+        input::{InputEvent, InputTime},
+        renderer::{
+            Bind,
+            gles::{GlesError, GlesRenderer},
+        },
+    },
+    utils::{Physical, Rectangle, Size},
+};
 
 mod input;
 
@@ -76,9 +85,9 @@ where
     )
 }
 
-/// Create a new [`WinitGraphicsBackend`], which implements the
-/// [`Renderer`](crate::backend::renderer::Renderer) trait, from a given [`WindowAttributes`] struct
-/// and a corresponding [`WinitEventLoop`].
+/// Create a new [`WinitGraphicsBackend`], which implements the [`Renderer`](crate::backend::renderer::Renderer)
+/// trait, from a given [`WindowAttributes`] struct and a corresponding
+/// [`WinitEventLoop`].
 pub fn init_from_attributes<R>(
     attributes: WindowAttributes,
 ) -> Result<(WinitGraphicsBackend<R>, WinitEventLoop), Error>
@@ -97,10 +106,10 @@ where
     )
 }
 
-/// Create a new [`WinitGraphicsBackend`], which implements the
-/// [`Renderer`](crate::backend::renderer::Renderer) trait, from a given [`WindowAttributes`]
-/// struct, as well as given [`GlAttributes`] for further customization of the rendering pipeline
-/// and a corresponding [`WinitEventLoop`].
+/// Create a new [`WinitGraphicsBackend`], which implements the [`Renderer`](crate::backend::renderer::Renderer)
+/// trait, from a given [`WindowAttributes`] struct, as well as given
+/// [`GlAttributes`] for further customization of the rendering pipeline and a
+/// corresponding [`WinitEventLoop`].
 pub fn init_from_attributes_with_gl_attr<R>(
     attributes: WindowAttributes,
     gl_attributes: GlAttributes,
@@ -113,9 +122,7 @@ where
     let _guard = span.enter();
     info!("Initializing a winit backend");
 
-    let mut event_loop = EventLoop::builder()
-        .build()
-        .map_err(Error::EventLoopCreation)?;
+    let mut event_loop = EventLoop::builder().build().map_err(Error::EventLoopCreation)?;
 
     let mut window_event_loop_inner = WinitEventLoopInner {
         window_attributes: attributes,
@@ -156,11 +163,7 @@ where
     drop(_guard);
 
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let event_loop = Generic::new(
-        EventLoopAsFd(event_loop),
-        Interest::READ,
-        calloop::Mode::Level,
-    );
+    let event_loop = Generic::new(EventLoopAsFd(event_loop), Interest::READ, calloop::Mode::Level);
 
     Ok((
         winit_graphics_backend,
@@ -227,18 +230,15 @@ where
         let (display, context, surface) = {
             let display = unsafe { EGLDisplay::new(window.clone())? };
 
-            let context = EGLContext::new_with_config(
-                &display,
-                gl_attributes,
-                PixelFormatRequirements::_10_bit(),
-            )
-            .or_else(|_| {
-                EGLContext::new_with_config(
-                    &display,
-                    gl_attributes,
-                    PixelFormatRequirements::_8_bit(),
-                )
-            })?;
+            let context =
+                EGLContext::new_with_config(&display, gl_attributes, PixelFormatRequirements::_10_bit())
+                    .or_else(|_| {
+                        EGLContext::new_with_config(
+                            &display,
+                            gl_attributes,
+                            PixelFormatRequirements::_8_bit(),
+                        )
+                    })?;
 
             let surface = match window.window_handle().map(|handle| handle.as_raw()) {
                 Ok(RawWindowHandle::Wayland(handle)) => {
@@ -319,9 +319,7 @@ where
     /// Bind the underlying window to the underlying renderer.
     #[instrument(level = "trace", parent = &self.span, skip(self))]
     #[profiling::function]
-    pub fn bind(
-        &mut self,
-    ) -> Result<(&mut R, R::Framebuffer<'_>), crate::backend::SwapBuffersError> {
+    pub fn bind(&mut self) -> Result<(&mut R, R::Framebuffer<'_>), crate::backend::SwapBuffersError> {
         // NOTE: we must resize before making the current context current, otherwise the back
         // buffer will be latched. Some nvidia drivers may not like it, but a lot of wayland
         // software does the order that way due to mesa latching back buffer on each
@@ -529,12 +527,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
         }
     }
 
-    fn window_event(
-        &mut self,
-        _event_loop: &dyn ActiveEventLoop,
-        _window_id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, _event_loop: &dyn ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
         let Some(window) = self.inner.window.as_ref() else {
             return;
         };
@@ -571,9 +564,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
                 (self.callback)(WinitEvent::Focus(focused));
             }
             WindowEvent::KeyboardInput {
-                event,
-                is_synthetic,
-                ..
+                event, is_synthetic, ..
             } if !is_synthetic && !event.repeat => {
                 match event.state {
                     ElementState::Pressed => self.inner.key_counter += 1,
@@ -593,9 +584,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
                 };
                 (self.callback)(WinitEvent::Input(event));
             }
-            WindowEvent::PointerMoved {
-                position, source, ..
-            } => {
+            WindowEvent::PointerMoved { position, source, .. } => {
                 let size = window.surface_size();
                 let x = position.x / size.width as f64;
                 let y = position.y / size.height as f64;
@@ -612,10 +601,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
                         };
                         (self.callback)(WinitEvent::Input(event));
                     }
-                    PointerSource::Touch {
-                        finger_id,
-                        force: _,
-                    } => {
+                    PointerSource::Touch { finger_id, force: _ } => {
                         let event = InputEvent::TouchMotion {
                             event: WinitTouchMovedEvent {
                                 time: self.timestamp(),
@@ -659,10 +645,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
                         };
                         (self.callback)(WinitEvent::Input(event));
                     }
-                    ButtonSource::Touch {
-                        finger_id,
-                        force: _,
-                    } => match state {
+                    ButtonSource::Touch { finger_id, force: _ } => match state {
                         ElementState::Pressed => {
                             let size = window.surface_size();
                             let x = position.x / size.width as f64;
@@ -734,8 +717,7 @@ impl<F: FnMut(WinitEvent)> ApplicationHandler for WinitEventLoopApp<'_, F> {
                         self.inner.pinch_gesture_state.take_pending();
                     }
                     TouchPhase::Moved => {
-                        let logical_delta: LogicalPosition<f64> =
-                            delta.to_logical(self.inner.scale_factor);
+                        let logical_delta: LogicalPosition<f64> = delta.to_logical(self.inner.scale_factor);
                         self.inner.pinch_gesture_state.push_pan(logical_delta);
                     }
                     _ => {

@@ -1,16 +1,16 @@
 //! Module for [DumbBuffer](https://docs.kernel.org/gpu/drm-kms.html#dumb-buffer-objects) buffers
 
-use std::{fmt, io};
+use std::fmt;
+use std::io;
 
 use drm::buffer::Buffer as DrmBuffer;
-use drm::control::Device as ControlDevice;
-use drm::control::dumbbuffer::DumbBuffer as Handle;
+use drm::control::{Device as ControlDevice, dumbbuffer::DumbBuffer as Handle};
 use tracing::instrument;
 
 use super::dmabuf::{AsDmabuf, Dmabuf, DmabufFlags};
-use super::format::get_bpp;
-use super::{Allocator, Buffer, Format, Fourcc, Modifier};
-use crate::backend::drm::{DrmDeviceFd, DrmNode};
+use super::{Allocator, Buffer, Format, Fourcc, Modifier, format::get_bpp};
+use crate::backend::drm::DrmDeviceFd;
+use crate::backend::drm::DrmNode;
 use crate::utils::{Buffer as BufferCoords, Size};
 
 /// Wrapper around raw DumbBuffer handles.
@@ -95,8 +95,7 @@ impl DumbBuffer {
     /// Raw handle to the underlying buffer.
     ///
     /// Note: This handle will become invalid, once the `DumbBuffer` wrapper is dropped
-    /// or the device used to create is closed. Do not copy this handle and assume it keeps being
-    /// valid.
+    /// or the device used to create is closed. Do not copy this handle and assume it keeps being valid.
     pub fn handle(&self) -> &Handle {
         &self.handle
     }

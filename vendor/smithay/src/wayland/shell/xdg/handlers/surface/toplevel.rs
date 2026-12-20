@@ -1,19 +1,27 @@
 use std::sync::atomic::Ordering;
 
-use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
-use wayland_protocols::xdg::shell::server::xdg_toplevel::{self, XdgToplevel};
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_surface;
-use wayland_server::{DataInit, DisplayHandle, Resource, WEnum};
+use crate::{
+    utils::Serial,
+    wayland::{
+        Dispatch2, compositor,
+        shell::{
+            is_valid_parent,
+            xdg::{ToplevelCachedState, XdgToplevelSurfaceData},
+        },
+    },
+};
+
+use wayland_protocols::xdg::{
+    decoration::zv1::server::zxdg_toplevel_decoration_v1,
+    shell::server::xdg_toplevel::{self, XdgToplevel},
+};
+
+use wayland_server::{DataInit, DisplayHandle, Resource, WEnum, backend::ClientId, protocol::wl_surface};
 
 use super::{
-    SurfaceCachedState, ToplevelConfigure, XdgShellHandler, XdgShellSurfaceUserData,
-    XdgSurfaceUserData, XdgToplevelSurfaceRoleAttributes,
+    SurfaceCachedState, ToplevelConfigure, XdgShellHandler, XdgShellSurfaceUserData, XdgSurfaceUserData,
+    XdgToplevelSurfaceRoleAttributes,
 };
-use crate::utils::Serial;
-use crate::wayland::shell::is_valid_parent;
-use crate::wayland::shell::xdg::{ToplevelCachedState, XdgToplevelSurfaceData};
-use crate::wayland::{Dispatch2, compositor};
 
 impl<D> Dispatch2<XdgToplevel, D> for XdgShellSurfaceUserData
 where
@@ -56,10 +64,7 @@ where
 
                 // Parent is not double buffered, we can set it directly
                 if !set_parent(toplevel, parent_surface) {
-                    toplevel.post_error(
-                        xdg_toplevel::Error::InvalidParent,
-                        "invalid parent toplevel",
-                    );
+                    toplevel.post_error(xdg_toplevel::Error::InvalidParent, "invalid parent toplevel");
                 }
 
                 if changed {
@@ -113,11 +118,7 @@ where
 
                 XdgShellHandler::move_request(state, handle, seat, serial);
             }
-            xdg_toplevel::Request::Resize {
-                seat,
-                serial,
-                edges,
-            } => {
+            xdg_toplevel::Request::Resize { seat, serial, edges } => {
                 if let WEnum::Value(edges) = edges {
                     // This has to be handled by the compositor
                     let handle = make_toplevel_handle(toplevel);
@@ -239,18 +240,14 @@ pub fn get_parent(toplevel: &xdg_toplevel::XdgToplevel) -> Option<wl_surface::Wl
     with_surface_toplevel_role_data(toplevel, |data| data.parent.clone())
 }
 
-/// Sets the parent of the specified toplevel surface and returns whether the parent was
-/// successfully set.
+/// Sets the parent of the specified toplevel surface and returns whether the parent was successfully set.
 ///
 /// The parent must be a toplevel surface.
 ///
 /// The parent of a surface is not double buffered and therefore may be set directly.
 ///
 /// If the parent is `None`, the parent-child relationship is removed.
-pub fn set_parent(
-    toplevel: &xdg_toplevel::XdgToplevel,
-    parent: Option<wl_surface::WlSurface>,
-) -> bool {
+pub fn set_parent(toplevel: &xdg_toplevel::XdgToplevel, parent: Option<wl_surface::WlSurface>) -> bool {
     if let Some(parent) = &parent {
         let data = toplevel.data::<XdgShellSurfaceUserData>().unwrap();
         if !is_valid_parent(&data.wl_surface, parent) {
@@ -284,10 +281,8 @@ pub fn send_toplevel_configure(
     let (width, height) = configure.state.size.unwrap_or_default().into();
     // convert the Vec<State> (which is really a Vec<u32>) into Vec<u8>
     let states = {
-        let mut states: Vec<xdg_toplevel::State> = configure
-            .state
-            .states
-            .into_filtered_states(resource.version());
+        let mut states: Vec<xdg_toplevel::State> =
+            configure.state.states.into_filtered_states(resource.version());
         let ptr = states.as_mut_ptr();
         let len = states.len();
         let cap = states.capacity();

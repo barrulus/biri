@@ -13,25 +13,31 @@
 //! - [`surface`] - Wayland surface render element
 //! - [`solid`] - Solid color render element
 //!
-//! The [`render_elements!`] macro provides an easy way to aggregate multiple different
-//! [RenderElement]s into a single enum.
+//! The [`render_elements!`] macro provides an easy way to aggregate multiple different [RenderElement]s
+//! into a single enum.
 //!
 //! See the [`damage`](crate::backend::renderer::damage) module for more information on
 //! damage tracking.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::{Resource, backend::ObjectId};
 
+use crate::{
+    output::{Output, WeakOutput},
+    utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Transform, user_data::UserDataMap},
+};
+
 #[cfg(feature = "wayland_frontend")]
 use super::utils::Buffer;
-use super::utils::{CommitCounter, DamageSet, OpaqueRegions};
-use super::{Color32F, Renderer};
-use crate::output::{Output, WeakOutput};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer as BufferCoords, Physical, Point, Rectangle, Scale, Transform};
+use super::{
+    Color32F, Renderer,
+    utils::{CommitCounter, DamageSet, OpaqueRegions},
+};
 
 pub mod memory;
 pub mod solid;
@@ -93,9 +99,7 @@ impl PartialEq for Id {
                 (InnerId::WaylandResource(this_obj), InnerId::WaylandResource(other_obj)) => {
                     this_obj == other_obj
                 }
-                (InnerId::External(this_id), InnerId::External(other_id)) => {
-                    Arc::ptr_eq(this_id, other_id)
-                }
+                (InnerId::External(this_id), InnerId::External(other_id)) => Arc::ptr_eq(this_id, other_id),
                 #[allow(unreachable_patterns)]
                 _ => false,
             }
@@ -108,10 +112,9 @@ impl PartialEq for WeakId {
         self.namespace == other.namespace
             && match (&self.inner, &other.inner) {
                 #[cfg(feature = "wayland_frontend")]
-                (
-                    InnerWeakId::WaylandResource(this_obj),
-                    InnerWeakId::WaylandResource(other_obj),
-                ) => this_obj == other_obj,
+                (InnerWeakId::WaylandResource(this_obj), InnerWeakId::WaylandResource(other_obj)) => {
+                    this_obj == other_obj
+                }
                 (InnerWeakId::External(this_id), InnerWeakId::External(other_id)) => {
                     Weak::ptr_eq(this_id, other_id)
                 }
@@ -289,13 +292,11 @@ pub enum RenderElementPresentationState {
 pub struct RenderElementState {
     /// Holds the physical visible area of the element on the output in pixels.
     ///
-    /// Note: If the presentation_state is [`RenderElementPresentationState::Skipped`] this will be
-    /// zero.
+    /// Note: If the presentation_state is [`RenderElementPresentationState::Skipped`] this will be zero.
     pub visible_area: usize,
     /// Holds the presentation state of the element on the output
     pub presentation_state: RenderElementPresentationState,
-    /// The next `RenderElements::draw` call to this element needs an accompanying
-    /// `capture_framebuffer`-call.
+    /// The next `RenderElements::draw` call to this element needs an accompanying `capture_framebuffer`-call.
     pub needs_capture: bool,
 }
 
@@ -340,12 +341,7 @@ impl PrimaryScanoutOutput {
         compare: F,
     ) -> Option<Output>
     where
-        F: for<'a> Fn(
-            &'a Output,
-            &'a RenderElementState,
-            &'a Output,
-            &'a RenderElementState,
-        ) -> &'a Output,
+        F: for<'a> Fn(&'a Output, &'a RenderElementState, &'a Output, &'a RenderElementState) -> &'a Output,
     {
         let element_id = element_id.into();
         let element_id = namespace
@@ -495,29 +491,25 @@ pub enum Kind {
     /// The element represents a cursor
     ///
     /// An element representing a cursor is expected to change infrequently.
-    /// Not marking a cursor element as `Cursor` may result in lower performance and increased power
-    /// usage. In contrast, marking elements that change frequently as `Cursor` can degrade
-    /// performance significantly.
+    /// Not marking a cursor element as `Cursor` may result in lower performance and increased power usage.
+    /// In contrast, marking elements that change frequently as `Cursor` can degrade performance significantly.
     Cursor,
     /// The element is a good candidate for scanout
     ///
-    /// An element marked as a scanout candidate is expected to refresh frequently or with a
-    /// constant rate. As such it makes a good candidate to save resources by placing it on an
-    /// overlay plane, when using the drm backend
+    /// An element marked as a scanout candidate is expected to refresh frequently or with a constant rate.
+    /// As such it makes a good candidate to save resources by placing it on an overlay plane, when using the drm backend
     /// (see [`DrmCompositor`](crate::backend::drm::compositor::DrmCompositor)).
     ///
-    /// Examples of applications like this include video players or games. To detect good candidates
-    /// compositor should employ heuristics. For example, it might keep track of the surface
-    /// commit rate and mark surfaces hitting thresholds as scanout candidates.
+    /// Examples of applications like this include video players or games. To detect good candidates compositor should
+    /// employ heuristics. For example, it might keep track of the surface commit rate and mark surfaces hitting thresholds
+    /// as scanout candidates.
     ///
-    /// Note: You can select a different `Kind` every time you create the render element from e.g. a
-    /// wayland surface. This means it is expected that compositors dynamically choose the
-    /// appropriate `Kind` at runtime instead of relying on static configuration. E.g. it can
-    /// make sense to switch back to `Unspecified` during very dynamic scenes like animations,
-    /// as moving planes can be slow on certain hardware.
+    /// Note: You can select a different `Kind` every time you create the render element from e.g. a wayland surface.
+    /// This means it is expected that compositors dynamically choose the appropriate `Kind` at runtime instead
+    /// of relying on static configuration. E.g. it can make sense to switch back to `Unspecified` during very dynamic
+    /// scenes like animations, as moving planes can be slow on certain hardware.
     ///
-    /// Elements not marked as scanout candidates will never be considered, when selecting potential
-    /// buffers for overlay planes.
+    /// Elements not marked as scanout candidates will never be considered, when selecting potential buffers for overlay planes.
     ScanoutCandidate,
     /// The element kind is unspecified
     #[default]
@@ -543,11 +535,7 @@ pub trait Element {
     /// Get the geometry relative to the output
     fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical>;
     /// Get the damage since the provided commit relative to the element
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         if commit != Some(self.current_commit()) {
             DamageSet::from_slice(&[Rectangle::from_size(self.geometry(scale).size)])
         } else {
@@ -574,8 +562,7 @@ pub trait Element {
     /// the element have changed.
     ///
     /// Additionally damage calculation will be altered to always include the whole area behind the
-    /// element, if a capture is queued up, to make sure the framebuffer contents are available for
-    /// capture.
+    /// element, if a capture is queued up, to make sure the framebuffer contents are available for capture.
     ///
     /// Any damage reported by this element will also cause `capture_framebuffer` to be called.
     fn is_framebuffer_effect(&self) -> bool {
@@ -598,8 +585,7 @@ pub trait RenderElement<R: Renderer>: Element {
         cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error>;
 
-    /// Get the underlying storage of this element, may be used to optimize rendering (eg. drm
-    /// planes)
+    /// Get the underlying storage of this element, may be used to optimize rendering (eg. drm planes)
     #[inline]
     fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
         let _ = renderer;
@@ -667,11 +653,7 @@ where
         (*self).geometry(scale)
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         (*self).damage_since(scale, commit)
     }
 
@@ -788,11 +770,7 @@ impl<E: Element> Element for NamespacedElement<E> {
         self.inner.transform()
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         self.inner.damage_since(scale, commit)
     }
 
@@ -823,8 +801,7 @@ impl<R: Renderer, E: Element + RenderElement<R>> RenderElement<R> for Namespaced
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), <R>::Error> {
-        self.inner
-            .draw(frame, src, dst, damage, opaque_regions, cache)
+        self.inner.draw(frame, src, dst, damage, opaque_regions, cache)
     }
 
     fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
@@ -842,8 +819,8 @@ impl<R: Renderer, E: Element + RenderElement<R>> RenderElement<R> for Namespaced
     }
 }
 
-// Clippy: `large_enum_variant` is easily triggered here, as the `_GenericCatcher` is always
-// zero-size.          Thus we disable the lint.
+// Clippy: `large_enum_variant` is easily triggered here, as the `_GenericCatcher` is always zero-size.
+//          Thus we disable the lint.
 
 #[macro_export]
 #[doc(hidden)]
@@ -1635,10 +1612,8 @@ macro_rules! render_elements_internal {
 /// If the [`RenderElement`] has special requirements on the [`Renderer`] you can
 /// express them with a syntax similar to HRTBs.
 ///
-/// For example the
-/// [`MemoryRenderBufferRenderElement`](crate::backend::renderer::element::memory::MemoryRenderBufferRenderElement)
-/// requires the [`Renderer`] to implement the [`ImportMem`](crate::backend::renderer::ImportMem)
-/// trait.
+/// For example the [`MemoryRenderBufferRenderElement`](crate::backend::renderer::element::memory::MemoryRenderBufferRenderElement) requires
+/// the [`Renderer`] to implement the [`ImportMem`](crate::backend::renderer::ImportMem) trait.
 ///
 /// ```
 /// use smithay::backend::renderer::{
@@ -1808,11 +1783,7 @@ where
         self.0.geometry(scale)
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         self.0.damage_since(scale, commit)
     }
 

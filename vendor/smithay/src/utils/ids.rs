@@ -1,8 +1,10 @@
 macro_rules! id_gen {
     ($mod_name:ident) => {
         mod $mod_name {
-            use std::collections::HashSet;
-            use std::sync::{LazyLock, Mutex};
+            use std::{
+                collections::HashSet,
+                sync::{LazyLock, Mutex},
+            };
 
             static ID_DATA: LazyLock<Mutex<(HashSet<usize>, usize)>> =
                 LazyLock::new(|| Mutex::new((HashSet::new(), 0)));

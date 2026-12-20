@@ -152,15 +152,17 @@ mod handlers {
     use wayland_protocols_wlr::data_control::v1::server::zwlr_data_control_source_v1::ZwlrDataControlSourceV1;
     use wayland_server::{Client, Dispatch, DisplayHandle};
 
-    use super::{
-        DataControlDeviceUserData, DataControlHandler, DataControlManagerGlobalData,
-        DataControlManagerUserData, DataControlSourceUserData,
-    };
     use crate::input::Seat;
     use crate::wayland::selection::SelectionTarget;
     use crate::wayland::selection::device::SelectionDevice;
     use crate::wayland::selection::seat_data::SeatData;
     use crate::wayland::{Dispatch2, GlobalDispatch2};
+
+    use super::DataControlDeviceUserData;
+    use super::DataControlHandler;
+    use super::DataControlManagerGlobalData;
+    use super::DataControlManagerUserData;
+    use super::DataControlSourceUserData;
 
     impl<D> GlobalDispatch2<ZwlrDataControlManagerV1, D> for DataControlManagerGlobalData
     where
@@ -214,17 +216,14 @@ mod handlers {
                 zwlr_data_control_manager_v1::Request::GetDataDevice { id, seat: wl_seat } => {
                     match Seat::<D>::from_resource(&wl_seat) {
                         Some(seat) => {
-                            seat.user_data().insert_if_missing(|| {
-                                RefCell::new(SeatData::<D::SelectionUserData>::new())
-                            });
+                            seat.user_data()
+                                .insert_if_missing(|| RefCell::new(SeatData::<D::SelectionUserData>::new()));
 
                             let device = SelectionDevice::WlrDataControl(data_init.init(
                                 id,
                                 DataControlDeviceUserData {
                                     wl_seat,
-                                    primary_selection_filter: Arc::clone(
-                                        &self.primary_selection_filter,
-                                    ),
+                                    primary_selection_filter: Arc::clone(&self.primary_selection_filter),
                                 },
                             ));
 
@@ -238,19 +237,9 @@ mod handlers {
 
                             // NOTE: broadcast selection only to the newly created device.
                             let device = Some(&device);
-                            seat_data.send_selection::<D>(
-                                dh,
-                                SelectionTarget::Clipboard,
-                                device,
-                                true,
-                            );
+                            seat_data.send_selection::<D>(dh, SelectionTarget::Clipboard, device, true);
                             if (*self.primary_selection_filter)(client) {
-                                seat_data.send_selection::<D>(
-                                    dh,
-                                    SelectionTarget::Primary,
-                                    device,
-                                    true,
-                                );
+                                seat_data.send_selection::<D>(dh, SelectionTarget::Primary, device, true);
                             }
                         }
                         None => {

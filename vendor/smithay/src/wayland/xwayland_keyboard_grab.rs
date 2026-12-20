@@ -72,12 +72,7 @@ pub trait XWaylandKeyboardGrabHandler: SeatHandler {
     ///
     /// The default implementation calls `KeyboardHandle::set_grab` if `seat`
     /// has a keyboard.
-    fn grab(
-        &mut self,
-        _surface: wl_surface::WlSurface,
-        seat: Seat<Self>,
-        grab: XWaylandKeyboardGrab<Self>,
-    ) {
+    fn grab(&mut self, _surface: wl_surface::WlSurface, seat: Seat<Self>, grab: XWaylandKeyboardGrab<Self>) {
         if let Some(keyboard) = seat.get_keyboard() {
             keyboard.set_grab(self, grab, SERIAL_COUNTER.next_serial());
         }
@@ -87,10 +82,7 @@ pub trait XWaylandKeyboardGrabHandler: SeatHandler {
     /// `X11Surface` corresponding to `surface`.
     ///
     /// If this returns `None`, no grab is created.
-    fn keyboard_focus_for_xsurface(
-        &self,
-        surface: &wl_surface::WlSurface,
-    ) -> Option<Self::KeyboardFocus>;
+    fn keyboard_focus_for_xsurface(&self, surface: &wl_surface::WlSurface) -> Option<Self::KeyboardFocus>;
 }
 
 /// A grab created by xwayland keyboard grab protocol.
@@ -109,12 +101,7 @@ impl<D: XWaylandKeyboardGrabHandler + 'static> XWaylandKeyboardGrab<D> {
         &self.grab
     }
 
-    fn update_grab(
-        &mut self,
-        data: &mut D,
-        handle: &mut KeyboardInnerHandle<'_, D>,
-        serial: Serial,
-    ) {
+    fn update_grab(&mut self, data: &mut D, handle: &mut KeyboardInnerHandle<'_, D>, serial: Serial) {
         handle.set_focus(data, self.start_data.focus.clone(), serial);
 
         if !self.grab.is_alive() {
@@ -194,8 +181,8 @@ impl XWaylandKeyboardGrabState {
         D: Dispatch<ZwpXwaylandKeyboardGrabV1, GlobalData>,
         D: 'static,
     {
-        let global = display
-            .create_global::<D, ZwpXwaylandKeyboardGrabManagerV1, _>(MANAGER_VERSION, GlobalData);
+        let global =
+            display.create_global::<D, ZwpXwaylandKeyboardGrabManagerV1, _>(MANAGER_VERSION, GlobalData);
 
         Self { global }
     }

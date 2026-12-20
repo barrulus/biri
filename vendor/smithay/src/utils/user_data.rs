@@ -73,8 +73,8 @@ impl UserData {
     /// Will return `None` if either:
     ///
     /// - The requested type `T` does not match the type used for construction
-    /// - This `UserData` has been created using the non-threadsafe variant and access is attempted
-    ///   from another thread than the one it was created on
+    /// - This `UserData` has been created using the non-threadsafe variant and access
+    ///   is attempted from another thread than the one it was created on
     pub fn get<T: 'static>(&self) -> Option<&T> {
         match self.inner.get() {
             Some(UserDataInner::ThreadSafe(val)) => <dyn Any>::downcast_ref::<T>(&**val),
@@ -94,8 +94,7 @@ impl UserData {
 impl Drop for UserData {
     fn drop(&mut self) {
         // only drop non-Send user data if we are on the right thread, leak it otherwise
-        if let Some(&mut UserDataInner::NonThreadSafe(ref mut val, threadid)) = self.inner.get_mut()
-        {
+        if let Some(&mut UserDataInner::NonThreadSafe(ref mut val, threadid)) = self.inner.get_mut() {
             if threadid == current_thread_id() {
                 unsafe {
                     ManuallyDrop::drop(&mut **val);
@@ -142,20 +141,13 @@ impl UserDataMap {
                 self.insert(init);
 
                 // Return it again immediately.
-                self.list
-                    .iter()
-                    .last()
-                    .and_then(|data| data.get::<T>())
-                    .unwrap()
+                self.list.iter().last().and_then(|data| data.get::<T>()).unwrap()
             }
         }
     }
 
     /// Access the user data of a given type, initializing it if required.
-    pub fn get_or_insert_threadsafe<T: Send + Sync + 'static, F: FnOnce() -> T>(
-        &self,
-        init: F,
-    ) -> &T {
+    pub fn get_or_insert_threadsafe<T: Send + Sync + 'static, F: FnOnce() -> T>(&self, init: F) -> &T {
         match self.get() {
             Some(data) => data,
             None => {
@@ -163,11 +155,7 @@ impl UserDataMap {
                 self.insert_threadsafe(init);
 
                 // Return it again immediately.
-                self.list
-                    .iter()
-                    .last()
-                    .and_then(|data| data.get::<T>())
-                    .unwrap()
+                self.list.iter().last().and_then(|data| data.get::<T>()).unwrap()
             }
         }
     }
@@ -199,10 +187,7 @@ impl UserDataMap {
     /// If the value does not already exist, the closure is called to create it and
     /// this function returns `true`. If the value already exists, the closure is not
     /// called, and this function returns `false`.
-    pub fn insert_if_missing_threadsafe<T: Send + Sync + 'static, F: FnOnce() -> T>(
-        &self,
-        init: F,
-    ) -> bool {
+    pub fn insert_if_missing_threadsafe<T: Send + Sync + 'static, F: FnOnce() -> T>(&self, init: F) -> bool {
         if self.get::<T>().is_some() {
             return false;
         }
@@ -288,12 +273,10 @@ mod list {
 
         unsafe fn append_ptr(&self, p: *mut Node<T>) {
             loop {
-                match self.0.compare_exchange_weak(
-                    ptr::null_mut(),
-                    p,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
+                match self
+                    .0
+                    .compare_exchange_weak(ptr::null_mut(), p, Ordering::AcqRel, Ordering::Acquire)
+                {
                     Ok(_) => return,
                     Err(head) => {
                         if !head.is_null() {

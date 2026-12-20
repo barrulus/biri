@@ -7,10 +7,9 @@
 //! ## Static texture
 //!
 //! [`TextureBuffer`] represents a static texture which is expected to not change.
-//! It is possible to either use a [`pre-existing texture`](TextureBuffer::from_texture) or to
-//! create the texture from [`RGBA memory`](TextureBuffer::from_memory).
-//! The [`TextureBuffer`] can be used in the smithay pipeline by using
-//! [`TextureRenderElement::from_texture_buffer`].
+//! It is possible to either use a [`pre-existing texture`](TextureBuffer::from_texture) or to create the texture
+//! from [`RGBA memory`](TextureBuffer::from_memory).
+//! The [`TextureBuffer`] can be used in the smithay pipeline by using [`TextureRenderElement::from_texture_buffer`].
 //!
 //! ## Hardware accelerated rendering
 //!
@@ -22,9 +21,8 @@
 //!
 //! # Why **not** to use this implementation
 //!
-//! For software rendering you may take a look at
-//! [`MemoryRenderBuffer`](super::memory::MemoryRenderBuffer) which provides proper damage tracking
-//! and is agnostic over the [`Renderer`]
+//! For software rendering you may take a look at [`MemoryRenderBuffer`](super::memory::MemoryRenderBuffer)
+//! which provides proper damage tracking and is agnostic over the [`Renderer`]
 //!
 //! # How to use it
 //!
@@ -33,12 +31,11 @@
 //! shown in the examples.
 //!
 //! To integrate custom texture based buffers the [`TextureRenderElement`] provides two functions
-//! to create the render element. [`from_static_texture`](TextureRenderElement::from_static_texture)
-//! can be used to create a render element from a static texture without damage tracking.
-//! [`from_texture_with_damage`](TextureRenderElement::from_texture_with_damage) can be used to
-//! create a render element from an existing texture with custom damage tracking.
-//! In both cases you have to make sure to provide a stable [`Id`] or otherwise damage tracking will
-//! not work.
+//! to create the render element. [`from_static_texture`](TextureRenderElement::from_static_texture) can be used to
+//! create a render element from a static texture without damage tracking.
+//! [`from_texture_with_damage`](TextureRenderElement::from_texture_with_damage) can be used to create
+//! a render element from an existing texture with custom damage tracking.
+//! In both cases you have to make sure to provide a stable [`Id`] or otherwise damage tracking will not work.
 //!
 //! ## [`TextureBuffer`]
 //!
@@ -201,14 +198,21 @@ use std::sync::{Arc, Mutex};
 
 use tracing::{instrument, warn};
 
-use super::{CommitCounter, Element, Id, Kind, RenderElement};
-use crate::backend::allocator::Fourcc;
-use crate::backend::renderer::utils::{DamageBag, DamageSet, DamageSnapshot, OpaqueRegions};
-use crate::backend::renderer::{ContextId, Frame, ImportMem, Renderer, Texture};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{
-    Buffer, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
+use crate::{
+    backend::{
+        allocator::Fourcc,
+        renderer::{
+            ContextId, Frame, ImportMem, Renderer, Texture,
+            utils::{DamageBag, DamageSet, DamageSnapshot, OpaqueRegions},
+        },
+    },
+    utils::{
+        Buffer, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
+        user_data::UserDataMap,
+    },
 };
+
+use super::{CommitCounter, Element, Id, Kind, RenderElement};
 
 /// A single texture buffer
 #[derive(Debug, Clone)]
@@ -622,11 +626,7 @@ where
             .to_buffer(self.scale as f64, self.transform, &size.to_f64())
     }
 
-    fn damage_since(
-        &self,
-        scale: Scale<f64>,
-        commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         let src = self.src();
         let texture_size = self.texture.size();
         let physical_size = self.physical_size(scale);
@@ -639,8 +639,7 @@ where
                     .intersection(src)
                     .map(|rect| self.rect_to_global(rect).to_i32_up::<i32>())
                     .map(|rect| {
-                        let surface_scale =
-                            physical_size.to_f64() / logical_size.to_f64().to_physical(scale);
+                        let surface_scale = physical_size.to_f64() / logical_size.to_f64().to_physical(scale);
                         rect.to_physical_precise_up(surface_scale * scale)
                     })
             })
@@ -664,8 +663,8 @@ where
                             .intersection(src)
                             .map(|rect| self.rect_to_global(rect).to_i32_up::<i32>())
                             .map(|rect| {
-                                let surface_scale = physical_size.to_f64()
-                                    / logical_size.to_f64().to_physical(scale);
+                                let surface_scale =
+                                    physical_size.to_f64() / logical_size.to_f64().to_physical(scale);
                                 rect.to_physical_precise_up(surface_scale * scale)
                             })
                     })

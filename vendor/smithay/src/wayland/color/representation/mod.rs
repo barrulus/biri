@@ -1,10 +1,10 @@
 mod protocol;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Weak};
+use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Weak, protocol::wl_surface::WlSurface};
+
+use crate::wayland::compositor::{self, Cacheable};
 
 pub use self::protocol::*;
 use self::wp_color_representation_v1::AlphaMode;
-use crate::wayland::compositor::{self, Cacheable};
 mod dispatch;
 
 use std::sync::Mutex;
@@ -63,9 +63,7 @@ pub fn get_color_representation(surface: &WlSurface) -> ColorRepresentation {
             .map(|state| ColorRepresentation {
                 coefficient: state.coefficient,
                 chroma_location: state.chroma_location,
-                alpha_mode: state
-                    .alpha_mode
-                    .unwrap_or(AlphaMode::PremultipliedElectrical),
+                alpha_mode: state.alpha_mode.unwrap_or(AlphaMode::PremultipliedElectrical),
             })
             .unwrap_or_else(|| ColorRepresentation {
                 alpha_mode: AlphaMode::PremultipliedElectrical,

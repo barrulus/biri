@@ -6,16 +6,19 @@ use wayland_protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1::ZwlrL
 use wayland_server::protocol::wl_surface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, Weak};
 
-use super::{
-    Anchor, KeyboardInteractivity, LAYER_SURFACE_ROLE, LayerSurfaceAttributes,
-    LayerSurfaceCachedState, LayerSurfaceData, Margins, WlrLayerShellGlobalData,
-    WlrLayerShellHandler, WlrLayerShellState,
+use crate::utils::{
+    Serial,
+    alive_tracker::{AliveTracker, IsAlive},
 };
-use crate::utils::Serial;
-use crate::utils::alive_tracker::{AliveTracker, IsAlive};
-use crate::wayland::shell::wlr_layer::Layer;
 use crate::wayland::shell::xdg::XdgPopupSurfaceData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor};
+use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor, shell::wlr_layer::Layer};
+
+use super::{
+    Anchor, KeyboardInteractivity, LayerSurfaceAttributes, LayerSurfaceCachedState, LayerSurfaceData,
+    Margins, WlrLayerShellGlobalData, WlrLayerShellHandler, WlrLayerShellState,
+};
+
+use super::LAYER_SURFACE_ROLE;
 
 /*
  * layer_shell
@@ -79,10 +82,7 @@ where
                 };
 
                 if compositor::give_role(&wl_surface, LAYER_SURFACE_ROLE).is_err() {
-                    shell.post_error(
-                        zwlr_layer_shell_v1::Error::Role,
-                        "Surface already has a role.",
-                    );
+                    shell.post_error(zwlr_layer_shell_v1::Error::Role, "Surface already has a role.");
                     return;
                 }
 
@@ -96,9 +96,9 @@ where
                 );
 
                 let initial = compositor::with_states(&wl_surface, |states| {
-                    let inserted = states.data_map.insert_if_missing_threadsafe(|| {
-                        Mutex::new(LayerSurfaceAttributes::new(id.clone()))
-                    });
+                    let inserted = states
+                        .data_map
+                        .insert_if_missing_threadsafe(|| Mutex::new(LayerSurfaceAttributes::new(id.clone())));
 
                     if !inserted {
                         let mut attributes = states
@@ -376,10 +376,7 @@ where
     let data = layer_surface.data::<WlrLayerSurfaceUserData>().unwrap();
     let surface = data.wl_surface.upgrade()?;
     Ok(compositor::with_states(&surface, |states| {
-        f(states
-            .cached_state
-            .get::<LayerSurfaceCachedState>()
-            .pending())
+        f(states.cached_state.get::<LayerSurfaceCachedState>().pending())
     }))
 }
 

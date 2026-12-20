@@ -20,8 +20,7 @@ impl KeymapFileId {
     }
 }
 
-/// Wraps an XKB keymap into a sealed file or stores as just a string for sending to WlKeyboard over
-/// an fd
+/// Wraps an XKB keymap into a sealed file or stores as just a string for sending to WlKeyboard over an fd
 ///
 /// This is a reference-counted wrapper over the file.
 #[derive(Clone, Debug)]
@@ -35,8 +34,7 @@ struct KeymapFileInner {
 }
 
 impl KeymapFile {
-    /// Turn the keymap into a string using KEYMAP_FORMAT_TEXT_V1, create a sealed file for it, and
-    /// store the string
+    /// Turn the keymap into a string using KEYMAP_FORMAT_TEXT_V1, create a sealed file for it, and store the string
     pub fn new(keymap: &Keymap) -> Self {
         let name = c"smithay-keymap";
         let keymap = keymap.get_as_string(KEYMAP_FORMAT_TEXT_V1);
@@ -59,8 +57,7 @@ impl KeymapFile {
     where
         F: FnOnce(BorrowedFd<'_>, usize),
     {
-        use std::io::Write;
-        use std::path::PathBuf;
+        use std::{io::Write, path::PathBuf};
 
         if let Some(file) = supports_sealed.then_some(self.0.sealed.as_ref()).flatten() {
             cb(file.as_fd(), file.size());
@@ -85,8 +82,7 @@ impl KeymapFile {
         &self,
         keyboard: &wayland_server::protocol::wl_keyboard::WlKeyboard,
     ) -> Result<(), std::io::Error> {
-        use wayland_server::Resource;
-        use wayland_server::protocol::wl_keyboard::KeymapFormat;
+        use wayland_server::{Resource, protocol::wl_keyboard::KeymapFormat};
 
         self.with_fd(keyboard.version() >= 7, |fd, size| {
             keyboard.keymap(KeymapFormat::XkbV1, fd, size as u32);
@@ -105,9 +101,8 @@ impl KeymapFile {
 
 #[cfg(test)]
 mod tests {
-    use xkbcommon::xkb;
-
     use super::*;
+    use xkbcommon::xkb;
 
     #[test]
     fn test_keymap_file_id() {

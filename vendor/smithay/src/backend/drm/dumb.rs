@@ -1,17 +1,27 @@
 //! Utilities to attach [`framebuffer::Handle`]s to dumb buffers
 
-use drm::buffer::{Buffer as DrmBuffer, PlanarBuffer};
-use drm::control::{Device, FbCmd2Flags, framebuffer};
 use drm_fourcc::{DrmFormat, DrmModifier};
+
+use drm::{
+    buffer::{Buffer as DrmBuffer, PlanarBuffer},
+    control::{Device, FbCmd2Flags, framebuffer},
+};
 use tracing::{trace, warn};
 
-use super::error::AccessError;
-use super::{Framebuffer, warn_legacy_fb_export};
-use crate::backend::allocator::dumb::DumbBuffer;
-use crate::backend::allocator::format::{get_bpp, get_depth, get_opaque};
-use crate::backend::allocator::{Buffer, Fourcc};
-use crate::backend::drm::DrmDeviceFd;
-use crate::utils::{Buffer as BufferCoords, DevPath, Size};
+use crate::utils::DevPath;
+use crate::{
+    backend::{
+        allocator::{
+            Buffer, Fourcc,
+            dumb::DumbBuffer,
+            format::{get_bpp, get_depth, get_opaque},
+        },
+        drm::DrmDeviceFd,
+    },
+    utils::{Buffer as BufferCoords, Size},
+};
+
+use super::{Framebuffer, error::AccessError, warn_legacy_fb_export};
 
 /// A GBM backed framebuffer
 #[derive(Debug)]
@@ -147,19 +157,17 @@ pub fn framebuffer_from_dumb_buffer(
 
     let ret = if use_opaque {
         let opaque_wrapper = OpaqueBufferWrapper(&buffer);
-        drm.add_planar_framebuffer(&opaque_wrapper, flags)
-            .map(|fb| {
-                (
-                    fb,
-                    drm_fourcc::DrmFormat {
-                        code: opaque_wrapper.format(),
-                        modifier: modifier.unwrap_or(DrmModifier::Invalid),
-                    },
-                )
-            })
+        drm.add_planar_framebuffer(&opaque_wrapper, flags).map(|fb| {
+            (
+                fb,
+                drm_fourcc::DrmFormat {
+                    code: opaque_wrapper.format(),
+                    modifier: modifier.unwrap_or(DrmModifier::Invalid),
+                },
+            )
+        })
     } else {
-        drm.add_planar_framebuffer(&buffer, flags)
-            .map(|fb| (fb, format))
+        drm.add_planar_framebuffer(&buffer, flags).map(|fb| (fb, format))
     };
 
     let (fb, format) = match ret {
@@ -168,14 +176,13 @@ pub fn framebuffer_from_dumb_buffer(
             warn_legacy_fb_export();
 
             let fourcc = format.code;
-            let (depth, bpp) =
-                get_depth(fourcc)
-                    .zip(get_bpp(fourcc))
-                    .ok_or_else(|| AccessError {
-                        errmsg: "Unknown format for legacy framebuffer",
-                        dev: drm.dev_path(),
-                        source,
-                    })?;
+            let (depth, bpp) = get_depth(fourcc)
+                .zip(get_bpp(fourcc))
+                .ok_or_else(|| AccessError {
+                    errmsg: "Unknown format for legacy framebuffer",
+                    dev: drm.dev_path(),
+                    source,
+                })?;
 
             let fb = drm
                 .add_framebuffer(buffer.0.handle(), depth as u32, bpp as u32)

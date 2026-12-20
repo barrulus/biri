@@ -1,23 +1,31 @@
-use std::collections::HashMap;
-use std::fmt;
-use std::os::fd::{BorrowedFd, OwnedFd};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    fmt,
+    os::fd::{BorrowedFd, OwnedFd},
+    sync::{Arc, Mutex},
+};
 
 use calloop::{LoopHandle, RegistrationToken};
 use tracing::{debug, trace, warn};
-use x11rb::connection::Connection as _;
-use x11rb::errors::ReplyOrIdError;
-use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, GetPropertyReply, PropMode,
-    SELECTION_NOTIFY_EVENT, Screen, SelectionNotifyEvent, SelectionRequestEvent,
-    Window as X11Window, WindowClass,
+use x11rb::{
+    connection::Connection as _,
+    errors::ReplyOrIdError,
+    protocol::{
+        xfixes::{ConnectionExt as _, SelectionEventMask},
+        xproto::{
+            Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, GetPropertyReply, PropMode,
+            SELECTION_NOTIFY_EVENT, Screen, SelectionNotifyEvent, SelectionRequestEvent, Window as X11Window,
+            WindowClass,
+        },
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
-use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
 
-use crate::wayland::selection::SelectionTarget;
-use crate::xwayland::xwm::{Atoms, OwnedX11Window};
+use crate::{
+    wayland::selection::SelectionTarget,
+    xwayland::xwm::{Atoms, OwnedX11Window},
+};
 
 // copied from wlroots - docs say "maximum size can vary widely depending on the implementation"
 // and there is no way to query the maximum size, you just get a non-descriptive `Length` error...
@@ -220,11 +228,7 @@ impl XWmSelection {
         })
     }
 
-    pub fn window_destroyed<D>(
-        &mut self,
-        window: &X11Window,
-        loop_handle: &LoopHandle<'_, D>,
-    ) -> bool {
+    pub fn window_destroyed<D>(&mut self, window: &X11Window, loop_handle: &LoopHandle<'_, D>) -> bool {
         (if let Some(transfer) = self.incoming.remove(window) {
             transfer.destroy(loop_handle);
             true
@@ -235,12 +239,7 @@ impl XWmSelection {
             true
         } else {
             false
-        }) || self
-            .pending_transfers
-            .lock()
-            .unwrap()
-            .remove(window)
-            .is_some()
+        }) || self.pending_transfers.lock().unwrap().remove(window).is_some()
     }
 
     pub fn has_window(&self, window: &X11Window) -> bool {

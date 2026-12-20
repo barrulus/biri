@@ -1,21 +1,3 @@
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, Weak};
-
-use drm_fourcc::DrmFourcc;
-use portable_atomic::{AtomicU32, AtomicU64};
-use x11rb::connection::Connection;
-use x11rb::protocol::present::{self, ConnectionExt as _};
-use x11rb::protocol::xfixes::ConnectionExt as _;
-use x11rb::protocol::xinput::{self, ConnectionExt as _};
-use x11rb::protocol::xproto::{
-    self as x11, AtomEnum, ConnectionExt, CreateWindowAux, Depth, EventMask, PropMode, Screen,
-    UnmapNotifyEvent, WindowClass,
-};
-use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
-
-use super::extension::Extensions;
-use super::{Atoms, Window, X11Error};
 /**
 A note for future contributors and maintainers:
 
@@ -28,6 +10,25 @@ Pay particular attention to "Section 4: Client to Window Manager Communication"
 A link to the ICCCM Section 4: https://tronche.com/gui/x/icccm/sec-4.html
 */
 use crate::utils::{Logical, Size};
+
+use super::{Atoms, Window, X11Error, extension::Extensions};
+use drm_fourcc::DrmFourcc;
+use portable_atomic::{AtomicU32, AtomicU64};
+use std::sync::{Arc, Mutex, Weak, mpsc::Sender};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        present::{self, ConnectionExt as _},
+        xfixes::ConnectionExt as _,
+        xinput::{self, ConnectionExt as _},
+        xproto::{
+            self as x11, AtomEnum, ConnectionExt, CreateWindowAux, Depth, EventMask, PropMode, Screen,
+            UnmapNotifyEvent, WindowClass,
+        },
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
+};
 
 impl From<Arc<WindowInner>> for Window {
     #[inline]
@@ -112,8 +113,7 @@ impl WindowInner {
             | EventMask::EXPOSURE
             | EventMask::NO_EVENT,
             )
-            // Border pixel and color map need to be set if our depth may differ from the root
-            // depth.
+            // Border pixel and color map need to be set if our depth may differ from the root depth.
             .border_pixel(screen.black_pixel)
             .colormap(colormap);
 
@@ -157,8 +157,7 @@ impl WindowInner {
             present::EventMask::COMPLETE_NOTIFY | present::EventMask::IDLE_NOTIFY,
         )?;
 
-        // Send requests to change window properties while we wait for the window creation request
-        // to complete.
+        // Send requests to change window properties while we wait for the window creation request to complete.
         let window = WindowInner {
             connection: weak,
             id: window,
@@ -174,8 +173,7 @@ impl WindowInner {
             resize: Mutex::new(None),
         };
 
-        // Enable WM_DELETE_WINDOW so our client is not disconnected upon our toplevel window being
-        // destroyed.
+        // Enable WM_DELETE_WINDOW so our client is not disconnected upon our toplevel window being destroyed.
         connection.change_property32(
             PropMode::REPLACE,
             window.id,
@@ -212,8 +210,8 @@ impl WindowInner {
         if let Some(connection) = self.connection.upgrade() {
             // ICCCM - Changing Window State
             //
-            // Normal -> Withdrawn - The client should unmap the window and follow it with a
-            // synthetic UnmapNotify event as described later in this section.
+            // Normal -> Withdrawn - The client should unmap the window and follow it with a synthetic
+            // UnmapNotify event as described later in this section.
             let _ = connection.unmap_window(self.id);
 
             // Send a synthetic UnmapNotify event to make the ICCCM happy
@@ -287,8 +285,7 @@ impl WindowInner {
 
     fn update_cursor<C: ConnectionExt>(&self, connection: &C, visible: bool) {
         let _ = match visible {
-            // This generates a Match error if we did not call Show/HideCursor before. Ignore that
-            // error.
+            // This generates a Match error if we did not call Show/HideCursor before. Ignore that error.
             true => connection
                 .xfixes_show_cursor(self.id)
                 .map(|cookie| cookie.ignore_error()),

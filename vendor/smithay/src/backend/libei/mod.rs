@@ -41,13 +41,16 @@
 
 // TODO: Add helper for receiver contexts
 
-use std::io;
-use std::sync::{Arc, Mutex};
-
 use calloop::{EventSource, PostAction, Readiness, Token, TokenFactory};
-use reis::calloop::EisRequestSourceEvent;
-use reis::eis;
-use reis::request::{DeviceCapability, EisRequest};
+use reis::{
+    calloop::EisRequestSourceEvent,
+    eis,
+    request::{DeviceCapability, EisRequest},
+};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 use crate::backend::input::InputEvent;
 
@@ -167,70 +170,65 @@ impl EventSource for EiInput {
     where
         F: FnMut(EiInputEvent, &mut EiInputConnection),
     {
-        let _ = self
-            .channel_source
-            .process_events(readiness, token, |event, ()| {
-                if let calloop::channel::Event::Msg(event) = event {
-                    // Can't create device until there's a connection, so no channel messages
-                    let connection = self.connection.as_mut().unwrap();
-                    cb(EiInputEvent::Event(event), connection);
-                }
-            });
-        self.source
-            .process_events(readiness, token, |event, connection| {
-                // Wrap connection in `EiInputConnection` if not created yet
-                if self.connection.is_none() {
-                    self.connection = Some(EiInputConnection::new(
-                        connection.clone(),
-                        self.event_sender.clone(),
-                    ));
-                }
+        let _ = self.channel_source.process_events(readiness, token, |event, ()| {
+            if let calloop::channel::Event::Msg(event) = event {
+                // Can't create device until there's a connection, so no channel messages
                 let connection = self.connection.as_mut().unwrap();
+                cb(EiInputEvent::Event(event), connection);
+            }
+        });
+        self.source.process_events(readiness, token, |event, connection| {
+            // Wrap connection in `EiInputConnection` if not created yet
+            if self.connection.is_none() {
+                self.connection = Some(EiInputConnection::new(
+                    connection.clone(),
+                    self.event_sender.clone(),
+                ));
+            }
+            let connection = self.connection.as_mut().unwrap();
 
-                match event {
-                    Ok(EisRequestSourceEvent::Connected) => {
-                        if connection.0.connection.context_type()
-                            == eis::handshake::ContextType::Receiver
-                        {
-                            connection.0.connection.disconnected(
-                                eis::connection::DisconnectReason::Disconnected,
-                                None,
-                            );
-                            let _ = connection.flush();
-                            return Ok(PostAction::Remove);
-                        }
-                        cb(EiInputEvent::Connected, connection);
-                    }
-                    Ok(EisRequestSourceEvent::Request(EisRequest::Disconnect)) => {
-                        cb(EiInputEvent::Disconnected, connection);
-                        return Ok(PostAction::Remove);
-                    }
-                    Ok(EisRequestSourceEvent::Request(EisRequest::Bind(request))) => {
-                        if let Some(seat) = connection
+            match event {
+                Ok(EisRequestSourceEvent::Connected) => {
+                    if connection.0.connection.context_type() == eis::handshake::ContextType::Receiver {
+                        connection
                             .0
-                            .seats
-                            .lock()
-                            .unwrap()
-                            .iter()
-                            .find(|seat| **seat == request.seat)
-                        {
-                            seat.bind(request.capabilities);
-                        }
-                    }
-                    Ok(EisRequestSourceEvent::Request(request)) => {
-                        if let Some(input_event) = convert_request(request) {
-                            cb(EiInputEvent::Event(input_event), connection);
-                        }
-                    }
-                    Err(err) => {
-                        cb(EiInputEvent::Disconnected, connection);
-                        tracing::error!("Libei client error: {}", err);
+                            .connection
+                            .disconnected(eis::connection::DisconnectReason::Disconnected, None);
+                        let _ = connection.flush();
                         return Ok(PostAction::Remove);
+                    }
+                    cb(EiInputEvent::Connected, connection);
+                }
+                Ok(EisRequestSourceEvent::Request(EisRequest::Disconnect)) => {
+                    cb(EiInputEvent::Disconnected, connection);
+                    return Ok(PostAction::Remove);
+                }
+                Ok(EisRequestSourceEvent::Request(EisRequest::Bind(request))) => {
+                    if let Some(seat) = connection
+                        .0
+                        .seats
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|seat| **seat == request.seat)
+                    {
+                        seat.bind(request.capabilities);
                     }
                 }
-                let _ = connection.flush();
-                Ok(PostAction::Continue)
-            })
+                Ok(EisRequestSourceEvent::Request(request)) => {
+                    if let Some(input_event) = convert_request(request) {
+                        cb(EiInputEvent::Event(input_event), connection);
+                    }
+                }
+                Err(err) => {
+                    cb(EiInputEvent::Disconnected, connection);
+                    tracing::error!("Libei client error: {}", err);
+                    return Ok(PostAction::Remove);
+                }
+            }
+            let _ = connection.flush();
+            Ok(PostAction::Continue)
+        })
     }
 
     fn register(
@@ -261,9 +259,7 @@ fn convert_request(request: EisRequest) -> Option<InputEvent<EiInput>> {
     match request {
         EisRequest::KeyboardKey(event) => Some(InputEvent::Keyboard { event }),
         EisRequest::PointerMotion(event) => Some(InputEvent::PointerMotion { event }),
-        EisRequest::PointerMotionAbsolute(event) => {
-            Some(InputEvent::PointerMotionAbsolute { event })
-        }
+        EisRequest::PointerMotionAbsolute(event) => Some(InputEvent::PointerMotionAbsolute { event }),
         EisRequest::Button(event) => Some(InputEvent::PointerButton { event }),
         EisRequest::ScrollDelta(event) => Some(InputEvent::PointerAxis {
             event: ScrollEvent::Delta(event),
@@ -283,9 +279,7 @@ fn convert_request(request: EisRequest) -> Option<InputEvent<EiInput>> {
         EisRequest::TouchUp(event) => Some(InputEvent::TouchUp { event }),
         EisRequest::TouchMotion(event) => Some(InputEvent::TouchMotion { event }),
         EisRequest::TouchCancel(event) => Some(InputEvent::TouchCancel { event }),
-        EisRequest::DeviceClosed(event) => Some(InputEvent::DeviceRemoved {
-            device: event.device,
-        }),
+        EisRequest::DeviceClosed(event) => Some(InputEvent::DeviceRemoved { device: event.device }),
         // `ei_device.frame` is not touch-specific: it commits whatever the client has sent
         // for that device. The capability check is sufficient here because reis only emits
         // a frame for a device that had pending events of its own, and every device we

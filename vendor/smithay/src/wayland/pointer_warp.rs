@@ -49,15 +49,17 @@
 use std::sync::atomic::Ordering;
 
 use wayland_protocols::wp::pointer_warp::v1::server::wp_pointer_warp_v1::{self, WpPointerWarpV1};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_pointer::WlPointer;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::GlobalId,
+    protocol::{wl_pointer::WlPointer, wl_surface::WlSurface},
+};
 
-use crate::input::SeatHandler;
-use crate::utils::{Client as ClientCords, Logical, Point, Serial};
-use crate::wayland::seat::PointerUserData;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use crate::{
+    input::SeatHandler,
+    utils::{Client as ClientCords, Logical, Point, Serial},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, seat::PointerUserData},
+};
 
 /// Handler trait for pointer warp events.
 pub trait PointerWarpHandler: SeatHandler + 'static {
@@ -67,8 +69,7 @@ pub trait PointerWarpHandler: SeatHandler + 'static {
     /// - reject it if the enter serial is incorrect
     /// - reject it if the requested position is outside of the surface
     ///
-    /// Note that the enter serial is valid for any surface of the client, and does not have to be
-    /// from the surface the pointer is warped to.
+    /// Note that the enter serial is valid for any surface of the client, and does not have to be from the surface the pointer is warped to.
     ///
     /// * `serial` - serial number of the surface enter event
     #[allow(unused)]

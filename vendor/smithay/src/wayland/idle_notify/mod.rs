@@ -47,25 +47,30 @@
 //! // state.idle_notifier.notify_activity(&seat);
 //! ```
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::sync::atomic::{self, AtomicBool};
-use std::time::Duration;
-
-use calloop::timer::TimeoutAction;
-use calloop::{LoopHandle, RegistrationToken};
-use wayland_protocols::ext::idle_notify::v1::server::ext_idle_notification_v1::{
-    self, ExtIdleNotificationV1,
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{self, AtomicBool},
+    },
+    time::Duration,
 };
-use wayland_protocols::ext::idle_notify::v1::server::ext_idle_notifier_v1::{
-    self, ExtIdleNotifierV1,
-};
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_seat::WlSeat;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use crate::input::{Seat, SeatHandler};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use calloop::{LoopHandle, RegistrationToken, timer::TimeoutAction};
+use wayland_protocols::ext::idle_notify::v1::server::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::{self, ExtIdleNotifierV1},
+};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+    backend::{ClientId, GlobalId},
+    protocol::wl_seat::WlSeat,
+};
+
+use crate::{
+    input::{Seat, SeatHandler},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 /// Handler trait for ext-idle-notify
 pub trait IdleNotifierHandler: Sized {
@@ -204,28 +209,25 @@ impl<D: IdleNotifierHandler> IdleNotifierState<D> {
             return;
         }
 
-        let token =
-            self.loop_handle
-                .insert_source(calloop::timer::Timer::from_duration(data.timeout), {
-                    let idle_notification = notification.clone();
-                    move |_, _, state| {
-                        let data = idle_notification
-                            .data::<IdleNotificationUserData>()
-                            .unwrap();
+        let token = self
+            .loop_handle
+            .insert_source(calloop::timer::Timer::from_duration(data.timeout), {
+                let idle_notification = notification.clone();
+                move |_, _, state| {
+                    let data = idle_notification.data::<IdleNotificationUserData>().unwrap();
 
-                        let is_inhibited =
-                            !data.ignore_inhibitor && state.idle_notifier_state().is_inhibited;
-                        let is_idle_already = data.is_idle();
+                    let is_inhibited = !data.ignore_inhibitor && state.idle_notifier_state().is_inhibited;
+                    let is_idle_already = data.is_idle();
 
-                        if !is_inhibited && !is_idle_already {
-                            idle_notification.idled();
-                            data.set_idle(true);
-                        }
-
-                        data.set_timer_token(None);
-                        TimeoutAction::Drop
+                    if !is_inhibited && !is_idle_already {
+                        idle_notification.idled();
+                        data.set_idle(true);
                     }
-                });
+
+                    data.set_timer_token(None);
+                    TimeoutAction::Drop
+                }
+            });
 
         data.set_timer_token(token.ok());
     }

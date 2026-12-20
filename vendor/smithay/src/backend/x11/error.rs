@@ -3,9 +3,9 @@ use std::io;
 use rustix::io::Errno;
 use x11rb::rust_connection::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
 
+use crate::backend::{allocator::dmabuf::AnyError, drm::CreateDrmNodeError};
+
 use super::PresentError;
-use crate::backend::allocator::dmabuf::AnyError;
-use crate::backend::drm::CreateDrmNodeError;
 
 /// An error emitted by the X11 backend during setup.
 #[derive(Debug, thiserror::Error)]
@@ -36,8 +36,8 @@ pub enum X11Error {
 
     /// An invalid window was used to create an X11 surface.
     ///
-    /// This error will be risen if the window was destroyed or the window does not belong to the
-    /// [`X11Handle`](super::X11Handle) in use.
+    /// This error will be risen if the window was destroyed or the window does not belong to the [`X11Handle`](super::X11Handle)
+    /// in use.
     #[error("An invalid window was used to create an X11 surface")]
     InvalidWindow,
 

@@ -72,11 +72,6 @@ impl Mul<f32> for Color32F {
 
     #[inline]
     fn mul(self, rhs: f32) -> Self::Output {
-        Self::new(
-            self.r() * rhs,
-            self.g() * rhs,
-            self.b() * rhs,
-            self.a() * rhs,
-        )
+        Self::new(self.r() * rhs, self.g() * rhs, self.b() * rhs, self.a() * rhs)
     }
 }

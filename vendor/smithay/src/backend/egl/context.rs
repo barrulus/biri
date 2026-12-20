@@ -1,16 +1,24 @@
 //! EGL context related structs
-use std::os::raw::c_int;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::{
+    os::raw::c_int,
+    sync::{Arc, atomic::Ordering},
+};
 
 use libc::c_void;
-use tracing::{info, info_span, instrument, trace};
 
 use super::{EGLError, Error, MakeCurrentError, ffi, wrap_egl_call_bool, wrap_egl_call_ptr};
-use crate::backend::allocator::format::FormatSet;
-use crate::backend::egl::EGLSurface;
-use crate::backend::egl::display::{EGLDisplay, PixelFormat};
-use crate::utils::user_data::UserDataMap;
+use crate::{
+    backend::{
+        allocator::format::FormatSet,
+        egl::{
+            EGLSurface,
+            display::{EGLDisplay, PixelFormat},
+        },
+    },
+    utils::user_data::UserDataMap,
+};
+
+use tracing::{info, info_span, instrument, trace};
 
 /// EGL context for rendering
 #[derive(Debug)]
@@ -84,9 +92,9 @@ impl From<ContextPriority> for ffi::egl::types::EGLenum {
 
 // SAFETY: A context can be sent to another thread when this context is not current.
 //
-// If the context is made current, the safety requirements for calling `EGLDisplay::make_current`
-// must be upheld. This means a context which is made current must be unbound (using `unbind`) in
-// order to send this context to another thread.
+// If the context is made current, the safety requirements for calling `EGLDisplay::make_current` must be
+// upheld. This means a context which is made current must be unbound (using `unbind`) in order to send this
+// context to another thread.
 unsafe impl Send for EGLContext {}
 
 impl EGLContext {
@@ -95,8 +103,7 @@ impl EGLContext {
     /// # Safety
     ///
     /// - The context must be created from the system default EGL library (`dlopen("libEGL.so")`)
-    /// - The `display`, `config`, and `context` must be valid for the lifetime of the returned
-    ///   context.
+    /// - The `display`, `config`, and `context` must be valid for the lifetime of the returned context.
     pub unsafe fn from_raw(
         display: *const c_void,
         config_id: *const c_void,
@@ -131,10 +138,7 @@ impl EGLContext {
     ///
     /// Note: The priority is a hint that might be ignored by the underlying platform.
     /// See [`ContextPriority`] for more information.
-    pub fn new_with_priority(
-        display: &EGLDisplay,
-        priority: ContextPriority,
-    ) -> Result<EGLContext, Error> {
+    pub fn new_with_priority(display: &EGLDisplay, priority: ContextPriority) -> Result<EGLContext, Error> {
         Self::new_internal(display, None, None, Some(priority))
     }
 
@@ -147,8 +151,7 @@ impl EGLContext {
         Self::new_internal(display, None, Some((attributes, reqs)), None)
     }
 
-    /// Create a new [`EGLContext`] from a given `EGLDisplay`, configuration requirements and
-    /// priority
+    /// Create a new [`EGLContext`] from a given `EGLDisplay`, configuration requirements and priority
     ///
     /// Note: The priority is a hint that might be ignored by the underlying platform.
     /// See [`ContextPriority`] for more information.
@@ -161,14 +164,12 @@ impl EGLContext {
         Self::new_internal(display, None, Some((attributes, reqs)), Some(priority))
     }
 
-    /// Create a new configless `EGLContext` from a given `EGLDisplay` sharing resources with
-    /// another context
+    /// Create a new configless `EGLContext` from a given `EGLDisplay` sharing resources with another context
     pub fn new_shared(display: &EGLDisplay, share: &EGLContext) -> Result<EGLContext, Error> {
         Self::new_internal(display, Some(share), None, None)
     }
 
-    /// Create a new configless `EGLContext` with the specified priority from a given `EGLDisplay`
-    /// sharing resources with another context
+    /// Create a new configless `EGLContext` with the specified priority from a given `EGLDisplay` sharing resources with another context
     ///
     /// Note: The priority is a hint that might be ignored by the underlying platform.
     /// See [`ContextPriority`] for more information.
@@ -180,8 +181,7 @@ impl EGLContext {
         Self::new_internal(display, Some(share), None, Some(priority))
     }
 
-    /// Create a new `EGLContext` from a given `EGLDisplay` and configuration requirements sharing
-    /// resources with another context
+    /// Create a new `EGLContext` from a given `EGLDisplay` and configuration requirements sharing resources with another context
     pub fn new_shared_with_config(
         display: &EGLDisplay,
         share: &EGLContext,
@@ -191,8 +191,7 @@ impl EGLContext {
         Self::new_internal(display, Some(share), Some((attributes, reqs)), None)
     }
 
-    /// Create a new `EGLContext` with the specified priority from a given `EGLDisplay` and
-    /// configuration requirements sharing resources with another context
+    /// Create a new `EGLContext` with the specified priority from a given `EGLDisplay` and configuration requirements sharing resources with another context
     ///
     /// Note: The priority is a hint that might be ignored by the underlying platform.
     /// See [`ContextPriority`] for more information.
@@ -203,12 +202,7 @@ impl EGLContext {
         reqs: PixelFormatRequirements,
         priority: ContextPriority,
     ) -> Result<EGLContext, Error> {
-        Self::new_internal(
-            display,
-            Some(share),
-            Some((attributes, reqs)),
-            Some(priority),
-        )
+        Self::new_internal(display, Some(share), Some((attributes, reqs)), Some(priority))
     }
 
     fn new_internal(
@@ -259,10 +253,7 @@ impl EGLContext {
             let version = attributes.version;
 
             if display.get_egl_version() >= (1, 5)
-                || display
-                    .extensions()
-                    .iter()
-                    .any(|s| s == "EGL_KHR_create_context")
+                || display.extensions().iter().any(|s| s == "EGL_KHR_create_context")
             {
                 trace!("Setting CONTEXT_MAJOR_VERSION to {}", version.0);
                 context_attributes.push(ffi::egl::CONTEXT_MAJOR_VERSION as i32);
@@ -335,8 +326,7 @@ impl EGLContext {
         span.record("ptr", context as usize);
 
         let obtained_context_priority = if has_context_priority {
-            let mut context_priority =
-                ffi::egl::CONTEXT_PRIORITY_MEDIUM_IMG as ffi::egl::types::EGLint;
+            let mut context_priority = ffi::egl::CONTEXT_PRIORITY_MEDIUM_IMG as ffi::egl::types::EGLint;
             let res = wrap_egl_call_bool(|| unsafe {
                 ffi::egl::QueryContext(
                     **display.get_display_handle(),
@@ -347,9 +337,7 @@ impl EGLContext {
             });
 
             match res {
-                Ok(_) => {
-                    ContextPriority::try_from(context_priority as ffi::egl::types::EGLenum).ok()
-                }
+                Ok(_) => ContextPriority::try_from(context_priority as ffi::egl::types::EGLenum).ok(),
                 Err(_) => None,
             }
         } else {
@@ -378,8 +366,8 @@ impl EGLContext {
     ///
     /// # Safety
     ///
-    /// This function is marked unsafe, because the context cannot be made current on another thread
-    /// without being unbound again (see [`EGLContext::unbind`]).
+    /// This function is marked unsafe, because the context cannot be made current on another thread without
+    /// being unbound again (see [`EGLContext::unbind`]).
     #[instrument(level = "trace", skip_all, parent = &self.span, err)]
     #[profiling::function]
     pub unsafe fn make_current(&self) -> Result<(), MakeCurrentError> {
@@ -400,13 +388,10 @@ impl EGLContext {
     ///
     /// # Safety
     ///
-    /// This function is marked unsafe, because the context cannot be made current on another thread
-    /// without being unbound again (see [`EGLContext::unbind`]).
+    /// This function is marked unsafe, because the context cannot be made current on another thread without
+    /// being unbound again (see [`EGLContext::unbind`]).
     #[profiling::function]
-    pub unsafe fn make_current_with_surface(
-        &self,
-        surface: &EGLSurface,
-    ) -> Result<(), MakeCurrentError> {
+    pub unsafe fn make_current_with_surface(&self, surface: &EGLSurface) -> Result<(), MakeCurrentError> {
         unsafe { self.make_current_with_draw_and_read_surface(surface, surface) }
     }
 
@@ -415,8 +400,8 @@ impl EGLContext {
     ///
     /// # Safety
     ///
-    /// This function is marked unsafe, because the context cannot be made current on another thread
-    /// without being unbound again (see [`EGLContext::unbind`]).
+    /// This function is marked unsafe, because the context cannot be made current on another thread without
+    /// being unbound again (see [`EGLContext::unbind`]).
     #[instrument(level = "trace", skip_all, parent = &self.span, err)]
     #[profiling::function]
     pub unsafe fn make_current_with_draw_and_read_surface(
@@ -498,8 +483,7 @@ impl EGLContext {
     /// Retrieve user_data associated with this context
     ///
     /// *Note:* UserData is shared between shared context, if constructed with
-    /// [`new_shared`](EGLContext::new_shared) or
-    /// [`new_shared_with_config`](EGLContext::new_shared_with_config).
+    /// [`new_shared`](EGLContext::new_shared) or [`new_shared_with_config`](EGLContext::new_shared_with_config).
     pub fn user_data(&self) -> &UserDataMap {
         &self.user_data
     }
@@ -546,8 +530,8 @@ impl Drop for EGLContext {
         if !self.externally_managed {
             let _guard = self.span.enter();
             unsafe {
-                // We need to ensure the context is unbound, otherwise it egl stalls the destroy
-                // call ignore failures at this point
+                // We need to ensure the context is unbound, otherwise it egl stalls the destroy call
+                // ignore failures at this point
                 let _ = self.unbind();
                 ffi::egl::DestroyContext(**self.display.get_display_handle(), self.context);
             }
@@ -569,8 +553,8 @@ pub struct GlAttributes {
     ///
     /// Debug contexts are usually slower but give better error reporting.
     pub debug: bool,
-    /// Whether to use vsync. If vsync is enabled, calling `swap_buffers` will block until the
-    /// screen refreshes. This is typically used to prevent screen tearing.
+    /// Whether to use vsync. If vsync is enabled, calling `swap_buffers` will block until the screen refreshes.
+    /// This is typically used to prevent screen tearing.
     pub vsync: bool,
 }
 
@@ -586,28 +570,23 @@ pub enum GlProfile {
 /// Describes how the backend should choose a pixel format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelFormatRequirements {
-    /// If `true`, only hardware-accelerated formats will be considered. If `false`, only software
-    /// renderers. `None` means "don't care". Default is `None`.
+    /// If `true`, only hardware-accelerated formats will be considered. If `false`, only software renderers.
+    /// `None` means "don't care". Default is `None`.
     pub hardware_accelerated: Option<bool>,
-    /// Minimum number of bits for the color buffer, excluding alpha. `None` means "don't care".
-    /// The default is `None`.
+    /// Minimum number of bits for the color buffer, excluding alpha. `None` means "don't care". The default is `None`.
     pub color_bits: Option<u8>,
     /// If `true`, the color buffer must be in a floating point format. Default is `false`.
     ///
     /// Using floating points allows you to write values outside the `[0.0, 1.0]` range.
     pub float_color_buffer: bool,
-    /// Minimum number of bits for the alpha in the color buffer. `None` means "don't care". The
-    /// default is `None`.
+    /// Minimum number of bits for the alpha in the color buffer. `None` means "don't care". The default is `None`.
     pub alpha_bits: Option<u8>,
-    /// Minimum number of bits for the depth buffer. `None` means "don't care". The default value
-    /// is `None`.
+    /// Minimum number of bits for the depth buffer. `None` means "don't care". The default value is `None`.
     pub depth_bits: Option<u8>,
-    /// Minimum number of bits for the depth buffer. `None` means "don't care". The default value
-    /// is `None`.
+    /// Minimum number of bits for the depth buffer. `None` means "don't care". The default value is `None`.
     pub stencil_bits: Option<u8>,
     /// Contains the minimum number of samples per pixel in the color, depth and stencil buffers.
-    /// `None` means "don't care". Default is `None`. A value of `Some(0)` indicates that
-    /// multisampling must not be enabled.
+    /// `None` means "don't care". Default is `None`. A value of `Some(0)` indicates that multisampling must not be enabled.
     pub multisampling: Option<u16>,
 }
 
@@ -638,8 +617,7 @@ impl PixelFormatRequirements {
         }
     }
 
-    /// Format selection to get a 10-bit color format based on floating point values with alpha,
-    /// depth and stencil bits
+    /// Format selection to get a 10-bit color format based on floating point values with alpha, depth and stencil bits
     pub fn _10f_bit() -> Self {
         PixelFormatRequirements {
             hardware_accelerated: Some(true),
@@ -671,16 +649,10 @@ impl PixelFormatRequirements {
             trace!("Setting RED_SIZE to {}", color / 3);
             out.push(ffi::egl::RED_SIZE as c_int);
             out.push((color / 3) as c_int);
-            trace!(
-                "Setting GREEN_SIZE to {}",
-                color / 3 + u8::from(color % 3 != 0)
-            );
+            trace!("Setting GREEN_SIZE to {}", color / 3 + u8::from(color % 3 != 0));
             out.push(ffi::egl::GREEN_SIZE as c_int);
             out.push((color / 3 + u8::from(color % 3 != 0)) as c_int);
-            trace!(
-                "Setting BLUE_SIZE to {}",
-                color / 3 + u8::from(color % 3 == 2)
-            );
+            trace!("Setting BLUE_SIZE to {}", color / 3 + u8::from(color % 3 == 2));
             out.push(ffi::egl::BLUE_SIZE as c_int);
             out.push((color / 3 + u8::from(color % 3 == 2)) as c_int);
         }

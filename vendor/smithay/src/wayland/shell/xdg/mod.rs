@@ -111,50 +111,51 @@
 //!
 //! There are mainly 3 kind of objects that you'll manipulate from this implementation:
 //!
-//! - [`ShellClient`]: This is a handle representing an instantiation of a shell global you can
-//!   associate client-wise metadata to it through an [`UserDataMap`].
-//! - [`ToplevelSurface`]: This is a handle representing a toplevel surface, you can retrieve a list
-//!   of all currently alive toplevel surface from the [`XdgShellState`].
-//! - [`PopupSurface`]: This is a handle representing a popup/tooltip surface. Similarly, you can
-//!   get a list of all currently alive popup surface from the [`XdgShellState`].
+//! - [`ShellClient`]:
+//!   This is a handle representing an instantiation of a shell global
+//!   you can associate client-wise metadata to it through an [`UserDataMap`].
+//! - [`ToplevelSurface`]:
+//!   This is a handle representing a toplevel surface, you can
+//!   retrieve a list of all currently alive toplevel surface from the
+//!   [`XdgShellState`].
+//! - [`PopupSurface`]:
+//!   This is a handle representing a popup/tooltip surface. Similarly,
+//!   you can get a list of all currently alive popup surface from the
+//!   [`XdgShellState`].
 //!
 //! You'll obtain these objects though two means: either via the callback methods of
 //! the [`XdgShellHandler`], or via methods on the [`XdgShellState`].
 
+use crate::utils::alive_tracker::IsAlive;
+use crate::utils::{Logical, Point, Rectangle, Size, user_data::UserDataMap};
+use crate::utils::{SERIAL_COUNTER, Serial};
+use crate::wayland::GlobalData;
+use crate::wayland::compositor::Cacheable;
+use crate::wayland::compositor::{self, BufferAssignment, SurfaceAttributes};
+use crate::wayland::shell::xdg::dialog::ToplevelDialogHint;
 use std::cmp::min;
-use std::collections::HashSet;
-use std::fmt::Debug;
-use std::sync::Mutex;
+use std::{collections::HashSet, fmt::Debug, sync::Mutex};
 
 use tracing::{error, trace, trace_span};
 use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
-use wayland_protocols::xdg::shell::server::xdg_positioner::{
-    Anchor, ConstraintAdjustment, Gravity,
-};
+use wayland_protocols::xdg::shell::server::xdg_positioner::{Anchor, ConstraintAdjustment, Gravity};
+use wayland_protocols::xdg::shell::server::xdg_surface;
 use wayland_protocols::xdg::shell::server::xdg_wm_base::XdgWmBase;
-use wayland_protocols::xdg::shell::server::{
-    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
-};
+use wayland_protocols::xdg::shell::server::{xdg_popup, xdg_positioner, xdg_toplevel, xdg_wm_base};
 use wayland_server::backend::GlobalId;
-use wayland_server::protocol::{wl_output, wl_seat, wl_surface};
-use wayland_server::{DisplayHandle, GlobalDispatch, Resource};
+use wayland_server::{
+    DisplayHandle, GlobalDispatch, Resource,
+    protocol::{wl_output, wl_seat, wl_surface},
+};
 
 use super::PingError;
-use crate::utils::alive_tracker::IsAlive;
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size};
-use crate::wayland::GlobalData;
-use crate::wayland::compositor::{self, BufferAssignment, Cacheable, SurfaceAttributes};
-use crate::wayland::shell::xdg::dialog::ToplevelDialogHint;
 
 pub mod decoration;
 pub mod dialog;
 
 // handlers for the xdg_shell protocol
 pub(super) mod handlers;
-pub use handlers::{
-    XdgPositionerUserData, XdgShellSurfaceUserData, XdgSurfaceUserData, XdgWmBaseUserData,
-};
+pub use handlers::{XdgPositionerUserData, XdgShellSurfaceUserData, XdgSurfaceUserData, XdgWmBaseUserData};
 
 /// The role of an XDG toplevel surface.
 pub const XDG_TOPLEVEL_ROLE: &str = "xdg_toplevel";
@@ -637,8 +638,7 @@ impl PositionerState {
     /// implementation and the position and size should be re-calculated
     /// in the compositor if the compositor implements `constraint_adjustment`
     ///
-    /// [`PositionerState::get_unconstrained_geometry`] does take `constraint_adjustment` into
-    /// account.
+    /// [`PositionerState::get_unconstrained_geometry`] does take `constraint_adjustment` into account.
     pub fn get_geometry(&self) -> Rectangle<i32, Logical> {
         // From the `xdg_shell` prococol specification:
         //
@@ -680,39 +680,31 @@ impl PositionerState {
         geometry
     }
 
-    /// Get the geometry for a popup as defined by this positioner, after trying to fit the popup
-    /// into the target rectangle.
+    /// Get the geometry for a popup as defined by this positioner, after trying to fit the popup into the
+    /// target rectangle.
     ///
-    /// `Rectangle::width` and `Rectangle::height` corresponds to the size set by
-    /// `xdg_positioner.set_size`.
+    /// `Rectangle::width` and `Rectangle::height` corresponds to the size set by `xdg_positioner.set_size`.
     ///
-    /// `Rectangle::x` and `Rectangle::y` define the position of the popup relative to its parent
-    /// surface's `window_geometry`. The position is calculated according to the rules defined
-    /// in the `xdg_shell` protocol.
+    /// `Rectangle::x` and `Rectangle::y` define the position of the popup relative to its parent surface's
+    /// `window_geometry`. The position is calculated according to the rules defined in the `xdg_shell`
+    /// protocol.
     ///
-    /// This method does consider `constrain_adjustment` by trying to fit the popup into the
-    /// provided target rectangle. The target rectangle is in the same coordinate system as the
-    /// rectangle returned by this method. So, it is relative to the parent surface's geometry.
-    pub fn get_unconstrained_geometry(
-        mut self,
-        target: Rectangle<i32, Logical>,
-    ) -> Rectangle<i32, Logical> {
-        // The protocol defines the following order for adjustments: flip, slide, resize. If the
-        // flip fails to remove the constraints, it is reverted.
+    /// This method does consider `constrain_adjustment` by trying to fit the popup into the provided target
+    /// rectangle. The target rectangle is in the same coordinate system as the rectangle returned by this
+    /// method. So, it is relative to the parent surface's geometry.
+    pub fn get_unconstrained_geometry(mut self, target: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+        // The protocol defines the following order for adjustments: flip, slide, resize. If the flip fails
+        // to remove the constraints, it is reverted.
         //
-        // The adjustments are applied individually between axes. We can do that reasonably safely,
-        // given that both our target and our popup are simple rectangles. The code is
-        // grouped per adjustment for easier copy-paste checking, and because flips replace
-        // the geometry entirely, while further adjustments change individual fields.
+        // The adjustments are applied individually between axes. We can do that reasonably safely, given
+        // that both our target and our popup are simple rectangles. The code is grouped per adjustment for
+        // easier copy-paste checking, and because flips replace the geometry entirely, while further
+        // adjustments change individual fields.
         let mut geo = self.get_geometry();
-        let (mut off_left, mut off_right, mut off_top, mut off_bottom) =
-            compute_offsets(target, geo);
+        let (mut off_left, mut off_right, mut off_top, mut off_bottom) = compute_offsets(target, geo);
 
         // Try to flip horizontally.
-        if (off_left > 0 || off_right > 0)
-            && self
-                .constraint_adjustment
-                .contains(ConstraintAdjustment::FlipX)
+        if (off_left > 0 || off_right > 0) && self.constraint_adjustment.contains(ConstraintAdjustment::FlipX)
         {
             let mut new = self;
             new.anchor_edges = invert_anchor_x(new.anchor_edges);
@@ -731,10 +723,7 @@ impl PositionerState {
         }
 
         // Try to flip vertically.
-        if (off_top > 0 || off_bottom > 0)
-            && self
-                .constraint_adjustment
-                .contains(ConstraintAdjustment::FlipY)
+        if (off_top > 0 || off_bottom > 0) && self.constraint_adjustment.contains(ConstraintAdjustment::FlipY)
         {
             let mut new = self;
             new.anchor_edges = invert_anchor_y(new.anchor_edges);
@@ -754,9 +743,7 @@ impl PositionerState {
 
         // Try to slide horizontally.
         if (off_left > 0 || off_right > 0)
-            && self
-                .constraint_adjustment
-                .contains(ConstraintAdjustment::SlideX)
+            && self.constraint_adjustment.contains(ConstraintAdjustment::SlideX)
         {
             // Prefer to show the top-left corner of the popup so that we can easily do a resize
             // adjustment next.
@@ -772,9 +759,7 @@ impl PositionerState {
 
         // Try to slide vertically.
         if (off_top > 0 || off_bottom > 0)
-            && self
-                .constraint_adjustment
-                .contains(ConstraintAdjustment::SlideY)
+            && self.constraint_adjustment.contains(ConstraintAdjustment::SlideY)
         {
             // Prefer to show the top-left corner of the popup so that we can easily do a resize
             // adjustment next.
@@ -789,10 +774,7 @@ impl PositionerState {
         }
 
         // Try to resize horizontally.
-        if self
-            .constraint_adjustment
-            .contains(ConstraintAdjustment::ResizeX)
-        {
+        if self.constraint_adjustment.contains(ConstraintAdjustment::ResizeX) {
             // Unconstrain both edges by clamping the left and right sides of the popup rectangle.
             // Skip if the offset is larger than the width, in which case the entirety of the popup
             // is outside the target rectangle and a clamp would result in a zero-sized geometry.
@@ -807,10 +789,7 @@ impl PositionerState {
         }
 
         // Try to resize vertically.
-        if self
-            .constraint_adjustment
-            .contains(ConstraintAdjustment::ResizeY)
-        {
+        if self.constraint_adjustment.contains(ConstraintAdjustment::ResizeY) {
             // Unconstrain both edges by clamping the top and bottom sides of the popup rectangle.
             // Skip if the offset is larger than the height, in which case the entirety of the popup
             // is outside the target rectangle and a clamp would result in a zero-sized geometry.
@@ -828,10 +807,7 @@ impl PositionerState {
     }
 }
 
-fn compute_offsets(
-    target: Rectangle<i32, Logical>,
-    popup: Rectangle<i32, Logical>,
-) -> (i32, i32, i32, i32) {
+fn compute_offsets(target: Rectangle<i32, Logical>, popup: Rectangle<i32, Logical>) -> (i32, i32, i32, i32) {
     let off_left = target.loc.x - popup.loc.x;
     let off_right = (popup.loc.x + popup.size.w) - (target.loc.x + target.size.w);
     let off_top = target.loc.y - popup.loc.y;
@@ -1043,10 +1019,7 @@ impl WmCapabilitySet {
     }
 
     /// Replace all capabilities in this set
-    pub fn replace(
-        &mut self,
-        capabilities: impl IntoIterator<Item = xdg_toplevel::WmCapabilities>,
-    ) {
+    pub fn replace(&mut self, capabilities: impl IntoIterator<Item = xdg_toplevel::WmCapabilities>) {
         self.capabilities.clear();
         self.capabilities.extend(capabilities);
     }
@@ -1127,10 +1100,11 @@ pub trait XdgShellHandler {
     ///
     /// ## Arguments
     ///
-    /// - `positioner` - The state of the positioner at the timethe popup was requested. The
-    ///   positioner state can be used by the compositor to calculate the best placement for the
-    ///   popup. For example the compositor should prevent that a popup is placed outside the
-    ///   visible rectangle of a output.
+    /// - `positioner` - The state of the positioner at the timethe popup was requested.
+    ///   The positioner state can be used by the compositor
+    ///   to calculate the best placement for the popup.
+    ///   For example the compositor should prevent that a popup
+    ///   is placed outside the visible rectangle of a output.
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState);
 
     /// The client requested the start of an interactive move for this surface
@@ -1161,11 +1135,7 @@ pub trait XdgShellHandler {
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {}
 
     /// A toplevel surface requested to be set fullscreen
-    fn fullscreen_request(
-        &mut self,
-        surface: ToplevelSurface,
-        output: Option<wl_output::WlOutput>,
-    ) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<wl_output::WlOutput>) {
         surface.send_configure();
     }
 
@@ -1199,19 +1169,15 @@ pub trait XdgShellHandler {
     /// ## Arguments
     ///
     /// - `positioner` - The state of the positioner at the time the reposition request was made.
-    ///   The positioner state can be used by the compositor to calculate the best placement for the
-    ///   popup. For example the compositor should prevent that a popup is placed outside the
-    ///   visible rectangle of a output.
+    ///   The positioner state can be used by the compositor
+    ///   to calculate the best placement for the popup.
+    ///   For example the compositor should prevent that a popup
+    ///   is placed outside the visible rectangle of a output.
     /// - `token` - The passed token will be sent in the corresponding xdg_popup.repositioned event.
-    ///   The new popup position will not take effect until the corresponding configure event is
-    ///   acknowledged by the client. See xdg_popup.repositioned for details. The token itself is
-    ///   opaque, and has no other special meaning.
-    fn reposition_request(
-        &mut self,
-        surface: PopupSurface,
-        positioner: PositionerState,
-        token: u32,
-    );
+    ///   The new popup position will not take effect until the corresponding configure event
+    ///   is acknowledged by the client. See xdg_popup.repositioned for details.
+    ///   The token itself is opaque, and has no other special meaning.
+    fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32);
 
     /// A shell client was destroyed.
     ///
@@ -1273,8 +1239,7 @@ impl XdgShellState {
         )
     }
 
-    /// Create a new `xdg_shell` global with a specific set of
-    /// [`WmCapabilities`](xdg_toplevel::WmCapabilities)
+    /// Create a new `xdg_shell` global with a specific set of [`WmCapabilities`](xdg_toplevel::WmCapabilities)
     pub fn new_with_capabilities<D>(
         display: &DisplayHandle,
         capabilities: impl Into<WmCapabilitySet>,
@@ -1387,10 +1352,7 @@ impl ShellClient {
         if !self.alive() {
             return Err(PingError::DeadSurface);
         }
-        let user_data = self
-            .kind
-            .data::<self::handlers::XdgWmBaseUserData>()
-            .unwrap();
+        let user_data = self.kind.data::<self::handlers::XdgWmBaseUserData>().unwrap();
         let mut guard = user_data.client_data.lock().unwrap();
         if let Some(pending_ping) = guard.pending_ping {
             return Err(PingError::PingAlreadyPending(pending_ping));
@@ -1403,8 +1365,7 @@ impl ShellClient {
 
     /// Kill the shell client for being unresponsive.
     ///
-    /// Generally this will be used if the client does not respond to a ping in a reasonable amount
-    /// of time.
+    /// Generally this will be used if the client does not respond to a ping in a reasonable amount of time.
     pub fn unresponsive(&self) -> Result<(), crate::utils::DeadResource> {
         if !self.alive() {
             return Err(crate::utils::DeadResource);
@@ -1425,10 +1386,7 @@ impl ShellClient {
         if !self.alive() {
             return Err(crate::utils::DeadResource);
         }
-        let data = self
-            .kind
-            .data::<self::handlers::XdgWmBaseUserData>()
-            .unwrap();
+        let data = self.kind.data::<self::handlers::XdgWmBaseUserData>().unwrap();
         let mut guard = data.client_data.lock().unwrap();
         Ok(f(&mut guard.data))
     }
@@ -1483,10 +1441,7 @@ impl ToplevelSurface {
     /// Returns `None` if either no `server_pending` or the pending
     /// has already been sent to the client or the pending is equal
     /// to the `last_acked`
-    fn get_pending_state(
-        &self,
-        attributes: &mut XdgToplevelSurfaceRoleAttributes,
-    ) -> Option<ToplevelState> {
+    fn get_pending_state(&self, attributes: &mut XdgToplevelSurfaceRoleAttributes) -> Option<ToplevelState> {
         if !attributes.initial_configure_sent {
             return Some(
                 attributes
@@ -1508,12 +1463,12 @@ impl ToplevelSurface {
 
     /// Send a pending configure event to this toplevel surface to suggest it a new configuration
     ///
-    /// If changes have occurred a configure event will be send to the clients and the serial will
-    /// be returned (for tracking the configure in [`XdgShellHandler::ack_configure`] if
-    /// desired). If no changes occurred no event will be send and `None` will be returned.
+    /// If changes have occurred a configure event will be send to the clients and the serial will be returned
+    /// (for tracking the configure in [`XdgShellHandler::ack_configure`] if desired).
+    /// If no changes occurred no event will be send and `None` will be returned.
     ///
-    /// See [`send_configure`](ToplevelSurface::send_configure) and
-    /// [`has_pending_changes`](ToplevelSurface::has_pending_changes) for more information.
+    /// See [`send_configure`](ToplevelSurface::send_configure) and [`has_pending_changes`](ToplevelSurface::has_pending_changes)
+    /// for more information.
     pub fn send_pending_configure(&self) -> Option<Serial> {
         if self.has_pending_changes() {
             Some(self.send_configure())
@@ -1526,11 +1481,10 @@ impl ToplevelSurface {
     ///
     /// The serial of this configure will be tracked waiting for the client to ACK it.
     ///
-    /// You can manipulate the state that will be sent to the client with the
-    /// [`with_pending_state`](#method.with_pending_state) method.
+    /// You can manipulate the state that will be sent to the client with the [`with_pending_state`](#method.with_pending_state)
+    /// method.
     ///
-    /// Note: This will always send a configure event, if you intend to only send a configure event
-    /// on changes take a look at
+    /// Note: This will always send a configure event, if you intend to only send a configure event on changes take a look at
     /// [`send_pending_configure`](ToplevelSurface::send_pending_configure)
     pub fn send_configure(&self) -> Serial {
         let shell_surface_data = self.shell_surface.data::<XdgShellSurfaceUserData>();
@@ -1559,13 +1513,12 @@ impl ToplevelSurface {
 
                 // test if we should send a bounds configure event, either because the
                 // bounds changed or we never sent one
-                let bounds_changed =
-                    !attributes.initial_configure_sent || (pending.bounds != current.bounds);
+                let bounds_changed = !attributes.initial_configure_sent || (pending.bounds != current.bounds);
 
                 // test if we should send a capabilities event, either because the
                 // capabilities changed or we never sent one
-                let capabilities_changed = !attributes.initial_configure_sent
-                    || (pending.capabilities != current.capabilities);
+                let capabilities_changed =
+                    !attributes.initial_configure_sent || (pending.capabilities != current.capabilities);
 
                 let configure = ToplevelConfigure {
                     serial: SERIAL_COUNTER.next_serial(),
@@ -1709,10 +1662,7 @@ impl ToplevelSurface {
         if let Some((error, msg)) = error {
             // The surface attached a buffer without acking the initial configure.
             let toplevels = &state.xdg_shell_state().known_toplevels;
-            if let Some(toplevel) = toplevels
-                .iter()
-                .find(|handle| handle.wl_surface == *surface)
-            {
+            if let Some(toplevel) = toplevels.iter().find(|handle| handle.wl_surface == *surface) {
                 let data = toplevel
                     .shell_surface
                     .data::<self::handlers::XdgShellSurfaceUserData>()
@@ -1746,8 +1696,7 @@ impl ToplevelSurface {
     /// This should be used to inform the client about size and state changes,
     /// for example after a resize request from the client.
     ///
-    /// The state will be sent to the client when calling
-    /// [`send_configure`](#method.send_configure).
+    /// The state will be sent to the client when calling [`send_configure`](#method.send_configure).
     pub fn with_pending_state<F, T>(&self, f: F) -> T
     where
         F: FnOnce(&mut ToplevelState) -> T,
@@ -1770,9 +1719,8 @@ impl ToplevelSurface {
 
     /// Tests this [`ToplevelSurface`] for pending changes
     ///
-    /// Returns `true` if [`with_pending_state`](ToplevelSurface::with_pending_state) was used to
-    /// manipulate the state and resulted in a different state or if the initial configure is
-    /// still pending.
+    /// Returns `true` if [`with_pending_state`](ToplevelSurface::with_pending_state) was used to manipulate the state
+    /// and resulted in a different state or if the initial configure is still pending.
     pub fn has_pending_changes(&self) -> bool {
         compositor::with_states(&self.wl_surface, |states| {
             let attributes = states
@@ -1920,12 +1868,12 @@ impl PopupSurface {
 
     /// Send a pending configure event to this popup surface to suggest it a new configuration
     ///
-    /// If changes have occurred a configure event will be send to the clients and the serial will
-    /// be returned (for tracking the configure in [`XdgShellHandler::ack_configure`] if
-    /// desired). If no changes occurred no event will be send and `Ok(None)` will be returned.
+    /// If changes have occurred a configure event will be send to the clients and the serial will be returned
+    /// (for tracking the configure in [`XdgShellHandler::ack_configure`] if desired).
+    /// If no changes occurred no event will be send and `Ok(None)` will be returned.
     ///
-    /// See [`send_configure`](PopupSurface::send_configure) and
-    /// [`has_pending_changes`](PopupSurface::has_pending_changes) for more information.
+    /// See [`send_configure`](PopupSurface::send_configure) and [`has_pending_changes`](PopupSurface::has_pending_changes)
+    /// for more information.
     pub fn send_pending_configure(&self) -> Result<Option<Serial>, PopupConfigureError> {
         if self.has_pending_changes() {
             self.send_configure().map(Some)
@@ -1938,15 +1886,14 @@ impl PopupSurface {
     ///
     /// The serial of this configure will be tracked waiting for the client to ACK it.
     ///
-    /// You can manipulate the state that will be sent to the client with the
-    /// [`with_pending_state`](#method.with_pending_state) method.
+    /// You can manipulate the state that will be sent to the client with the [`with_pending_state`](#method.with_pending_state)
+    /// method.
     ///
     /// Returns `Err(`[`PopupConfigureError`]`)` if the initial configure has already been sent and
     /// the client protocol version disallows a re-configure or the current [`PositionerState`]
     /// is not reactive.
     ///
-    /// Note: This will always send a configure event, if you intend to only send a configure event
-    /// on changes take a look at
+    /// Note: This will always send a configure event, if you intend to only send a configure event on changes take a look at
     /// [`send_pending_configure`](PopupSurface::send_pending_configure)
     pub fn send_configure(&self) -> Result<Serial, PopupConfigureError> {
         // Check if we are allowed to send a configure
@@ -1958,9 +1905,7 @@ impl PopupSurface {
                 .lock()
                 .unwrap();
 
-            if attributes.initial_configure_sent
-                && self.version() < xdg_popup::EVT_REPOSITIONED_SINCE
-            {
+            if attributes.initial_configure_sent && self.version() < xdg_popup::EVT_REPOSITIONED_SINCE {
                 // Return error, initial configure already sent and client
                 // does not support re-configure
                 return Err(PopupConfigureError::AlreadyConfigured);
@@ -2046,10 +1991,9 @@ impl PopupSurface {
             if grab.is_some() && had_buffer_before {
                 let popups = &state.xdg_shell_state().known_popups;
                 if let Some(popup) = popups.iter().find(|handle| handle.wl_surface == *surface) {
-                    popup.shell_surface.post_error(
-                        xdg_popup::Error::InvalidGrab,
-                        "tried to grab after being mapped",
-                    );
+                    popup
+                        .shell_surface
+                        .post_error(xdg_popup::Error::InvalidGrab, "tried to grab after being mapped");
                 } else {
                     error!("surface missing from known popups");
                 }
@@ -2151,8 +2095,7 @@ impl PopupSurface {
     /// This should be used to inform the client about size and position changes,
     /// for example after a move of the parent toplevel.
     ///
-    /// The state will be sent to the client when calling
-    /// [`send_configure`](#method.send_configure).
+    /// The state will be sent to the client when calling [`send_configure`](#method.send_configure).
     pub fn with_pending_state<F, T>(&self, f: F) -> T
     where
         F: FnOnce(&mut PopupState) -> T,
@@ -2175,9 +2118,8 @@ impl PopupSurface {
 
     /// Tests this [`PopupSurface`] for pending changes
     ///
-    /// Returns `true` if [`with_pending_state`](PopupSurface::with_pending_state) was used to
-    /// manipulate the state and resulted in a different state or if the initial configure is
-    /// still pending.
+    /// Returns `true` if [`with_pending_state`](PopupSurface::with_pending_state) was used to manipulate the state
+    /// and resulted in a different state or if the initial configure is still pending.
     pub fn has_pending_changes(&self) -> bool {
         compositor::with_states(&self.wl_surface, |states| {
             let attributes = states

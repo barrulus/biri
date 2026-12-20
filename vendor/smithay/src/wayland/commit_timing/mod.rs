@@ -4,8 +4,7 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation create the [`CommitTimingManagerState`] and store it inside
-//! your `State` struct.
+//! To initialize this implementation create the [`CommitTimingManagerState`] and store it inside your `State` struct.
 //!
 //! ```
 //! use smithay::wayland::compositor;
@@ -29,9 +28,8 @@
 //! ### Use the commit timer state
 //!
 //! Whenever the client commits a surface content update containing a commit timer timestamp set
-//! through [`wp_commit_timer_v1::Request::SetTimestamp`] the implementation will place a
-//! [`Blocker`](crate::wayland::compositor::Blocker) on the surface and register it in the
-//! [`CommitTimerBarrierState`]. It is your responsibility to query for pending commit timers
+//! through [`wp_commit_timer_v1::Request::SetTimestamp`] the implementation will place a [`Blocker`](crate::wayland::compositor::Blocker)
+//! on the surface and register it in the [`CommitTimerBarrierState`]. It is your responsibility to query for pending commit timers
 //! and signal them to allow client to make forward progress.
 //!
 //! You can query the pending commit timers and signal them as shown in the following example:
@@ -80,23 +78,27 @@
 //!         .and_then(|state| state.borrow_mut().timestamp.take())
 //! });
 //! ```
-use std::cell::RefCell;
-use std::collections::BinaryHeap;
-use std::sync::Mutex;
+use std::{cell::RefCell, collections::BinaryHeap, sync::Mutex};
 
 use rustix::fs::Timespec;
-use wayland_protocols::wp::commit_timing::v1::server::wp_commit_timer_v1::{self, WpCommitTimerV1};
-use wayland_protocols::wp::commit_timing::v1::server::wp_commit_timing_manager_v1::{
-    self, WpCommitTimingManagerV1,
+use wayland_protocols::wp::commit_timing::v1::server::{
+    wp_commit_timer_v1::{self, WpCommitTimerV1},
+    wp_commit_timing_manager_v1::{self, WpCommitTimingManagerV1},
 };
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak};
+use wayland_server::{
+    DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak, backend::GlobalId,
+    protocol::wl_surface::WlSurface,
+};
+
+use crate::{
+    utils::Time,
+    wayland::{
+        Dispatch2, GlobalDispatch2,
+        compositor::{add_blocker, add_pre_commit_hook},
+    },
+};
 
 use super::compositor::{Barrier, with_states};
-use crate::utils::Time;
-use crate::wayland::compositor::{add_blocker, add_pre_commit_hook};
-use crate::wayland::{Dispatch2, GlobalDispatch2};
 
 /// State for the [`WpCommitTimingManagerV1`] global
 #[derive(Debug)]
@@ -135,10 +137,8 @@ impl CommitTimingManagerState {
         D: GlobalDispatch<WpCommitTimingManagerV1, CommitTimingManagerData>,
         D: 'static,
     {
-        let global = display.create_global::<D, WpCommitTimingManagerV1, _>(
-            1,
-            CommitTimingManagerData { is_managed },
-        );
+        let global =
+            display.create_global::<D, WpCommitTimingManagerV1, _>(1, CommitTimingManagerData { is_managed });
 
         Self { global, is_managed }
     }
@@ -201,8 +201,7 @@ where
                     )
                 });
 
-                // The protocol mandates that only a single commit timer object is associated with a
-                // surface at all times
+                // The protocol mandates that only a single commit timer object is associated with a surface at all times
                 if has_active_commit_timer {
                     surface.post_error(
                         wp_commit_timing_manager_v1::Error::CommitTimerExists,
@@ -211,8 +210,7 @@ where
                     return;
                 }
 
-                // Make sure we do not install the hook more then once in case the surface is being
-                // reused
+                // Make sure we do not install the hook more then once in case the surface is being reused
                 if self.is_managed && is_initial {
                     add_pre_commit_hook::<D, _>(&surface, |_, _, surface| {
                         let timestamp = with_states(surface, |states| {
@@ -235,8 +233,7 @@ where
                     });
                 }
 
-                let commit_timer: WpCommitTimerV1 =
-                    data_init.init(id, CommitTimerData(surface.downgrade()));
+                let commit_timer: WpCommitTimerV1 = data_init.init(id, CommitTimerData(surface.downgrade()));
 
                 with_states(&surface, |states| {
                     states

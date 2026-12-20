@@ -1,13 +1,18 @@
-use std::fmt;
-use std::ops::Deref;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::{
+    fmt,
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+};
 
 use tracing::instrument;
 
-use super::dmabuf::{AsDmabuf, Dmabuf};
 use crate::backend::allocator::{Allocator, Buffer, Fourcc, Modifier};
 use crate::utils::user_data::UserDataMap;
+
+use super::dmabuf::{AsDmabuf, Dmabuf};
 
 pub const SLOT_CAP: usize = 4;
 
@@ -31,14 +36,13 @@ pub const SLOT_CAP: usize = 4;
 /// introduce, which is where `Swapchain` comes into play.
 ///
 /// `Swapchain` allocates buffers for you and transparently re-created them, e.g. when resizing.
-/// All you tell the swapchain is: *"Give me the next free buffer"* (by calling
-/// [`acquire`](Swapchain::acquire)). You then hold on to the returned buffer during rendering and
-/// swapping and free it once it is displayed. Efficient re-use of the buffers is done by the
-/// swapchain.
+/// All you tell the swapchain is: *"Give me the next free buffer"* (by calling [`acquire`](Swapchain::acquire)).
+/// You then hold on to the returned buffer during rendering and swapping and free it once it is displayed.
+/// Efficient re-use of the buffers is done by the swapchain.
 ///
-/// If you have associated resources for each buffer that can be reused (e.g. framebuffer `Handle`s
-/// for a `DrmDevice`), you can store then in the `Slot`s userdata field. If a buffer is re-used,
-/// its userdata is preserved for the next time it is returned by `acquire()`.
+/// If you have associated resources for each buffer that can be reused (e.g. framebuffer `Handle`s for a `DrmDevice`),
+/// you can store then in the `Slot`s userdata field. If a buffer is re-used, its userdata is preserved for the next time
+/// it is returned by `acquire()`.
 pub struct Swapchain<A: Allocator> {
     /// Allocator used by the swapchain
     pub allocator: A,
@@ -131,8 +135,7 @@ impl<A> Swapchain<A>
 where
     A: Allocator,
 {
-    /// Create a new swapchain with the desired allocator, dimensions and pixel format for the
-    /// created buffers.
+    /// Create a new swapchain with the desired allocator, dimensions and pixel format for the created buffers.
     pub fn new(
         allocator: A,
         width: u32,
@@ -163,14 +166,11 @@ where
             .find(|s| !s.acquired.swap(true, Ordering::SeqCst))
         {
             if free_slot.buffer.is_none() {
-                let free_slot =
-                    Arc::get_mut(free_slot).expect("Acquired was false, but Arc is not unique?");
-                match self.allocator.create_buffer(
-                    self.width,
-                    self.height,
-                    self.fourcc,
-                    &self.modifiers,
-                ) {
+                let free_slot = Arc::get_mut(free_slot).expect("Acquired was false, but Arc is not unique?");
+                match self
+                    .allocator
+                    .create_buffer(self.width, self.height, self.fourcc, &self.modifiers)
+                {
                     Ok(buffer) => free_slot.buffer = Some(buffer),
                     Err(err) => {
                         free_slot.acquired.store(false, Ordering::SeqCst);
@@ -204,10 +204,7 @@ where
         slot.0.age.store(1, Ordering::SeqCst);
         for other_slot in &mut self.slots {
             if !Arc::ptr_eq(other_slot, &slot.0) && other_slot.buffer.is_some() {
-                #[allow(
-                    deprecated,
-                    reason = "our MSRV is 1.87 but try_update() was added in 1.95"
-                )]
+                #[allow(deprecated, reason = "our MSRV is 1.87 but try_update() was added in 1.95")]
                 let res = other_slot
                     .age
                     .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |age| {

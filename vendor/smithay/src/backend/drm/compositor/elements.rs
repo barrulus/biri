@@ -1,9 +1,12 @@
-use crate::backend::renderer::element::{Element, Id, RenderElement};
-use crate::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions};
-use crate::backend::renderer::{Color32F, Frame, Renderer};
-use crate::render_elements;
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Physical, Rectangle, Scale, Transform};
+use crate::{
+    backend::renderer::{
+        Color32F, Frame, Renderer,
+        element::{Element, Id, RenderElement},
+        utils::{CommitCounter, DamageSet, OpaqueRegions},
+    },
+    render_elements,
+    utils::{Buffer, Physical, Rectangle, Scale, Transform, user_data::UserDataMap},
+};
 
 render_elements! {
     pub DrmRenderElements<'a, R, E>;
@@ -90,11 +93,7 @@ pub struct OverlayPlaneElement {
 }
 
 impl OverlayPlaneElement {
-    pub fn from_render_element<R, E>(
-        id: Id,
-        element: &E,
-        scale: impl Into<Scale<f64>>,
-    ) -> Option<Self>
+    pub fn from_render_element<R, E>(id: Id, element: &E, scale: impl Into<Scale<f64>>) -> Option<Self>
     where
         R: Renderer,
         E: RenderElement<R>,
@@ -159,11 +158,7 @@ impl Element for OverlayPlaneElement {
         Transform::Normal
     }
 
-    fn damage_since(
-        &self,
-        _scale: Scale<f64>,
-        _commit: Option<CommitCounter>,
-    ) -> DamageSet<i32, Physical> {
+    fn damage_since(&self, _scale: Scale<f64>, _commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         DamageSet::default()
     }
 

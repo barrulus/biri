@@ -1,12 +1,13 @@
+use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2, buffer::BufferHandler};
+
+use super::SinglePixelBufferUserData;
 use wayland_protocols::wp::single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::{
     self, WpSinglePixelBufferManagerV1,
 };
-use wayland_server::protocol::wl_buffer::{self, WlBuffer};
-use wayland_server::{DataInit, Dispatch, DisplayHandle, New};
-
-use super::SinglePixelBufferUserData;
-use crate::wayland::buffer::BufferHandler;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use wayland_server::{
+    DataInit, Dispatch, DisplayHandle, New,
+    protocol::wl_buffer::{self, WlBuffer},
+};
 
 impl<D> GlobalDispatch2<WpSinglePixelBufferManagerV1, D> for GlobalData
 where

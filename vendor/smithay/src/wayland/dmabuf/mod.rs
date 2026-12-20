@@ -1,22 +1,19 @@
 //! Linux DMABUF protocol
 //!
-//! This module provides helper to handle the linux-dmabuf protocol, which allows clients to submit
-//! their contents as dmabuf file descriptors. These handlers automate the aggregation of the
-//! metadata associated with a dma buffer, and do some basic checking of the sanity of what the
-//! client sends.
+//! This module provides helper to handle the linux-dmabuf protocol, which allows clients to submit their
+//! contents as dmabuf file descriptors. These handlers automate the aggregation of the metadata associated
+//! with a dma buffer, and do some basic checking of the sanity of what the client sends.
 //!
 //! ## How to use
 //!
 //! To setup the dmabuf global, you will need to provide 2 things:
 //!
-//! - the default [`DmabufFeedback`] containing the main device and the formats you wish to support
-//!   when creating the `Global` through [`DmabufState::create_global_with_default_feedback`]
-//! - an implementation of [`DmabufHandler`] to test if a dmabuf buffer can be imported by your
-//!   renderer and optionally override the initial surface feedback
+//! - the default [`DmabufFeedback`] containing the main device and the formats you wish to support when creating the `Global` through [`DmabufState::create_global_with_default_feedback`]
+//! - an implementation of [`DmabufHandler`] to test if a dmabuf buffer can be imported by your renderer and optionally override the initial surface feedback
 //!
-//! The list of supported formats is a `Vec<Format>`, where you will enter all the (code, modifier)
-//! pairs you support. You can typically receive a list of supported formats for one renderer by
-//! calling [`ImportDma::dmabuf_formats`](crate::backend::renderer::ImportDma::dmabuf_formats).
+//! The list of supported formats is a `Vec<Format>`, where you will enter all the (code, modifier) pairs you
+//! support. You can typically receive a list of supported formats for one renderer by calling
+//! [`ImportDma::dmabuf_formats`](crate::backend::renderer::ImportDma::dmabuf_formats).
 //!
 //! ```no_run
 //! use smithay::{
@@ -109,42 +106,34 @@
 //!
 //! #### Notes on supporting per surface feedback
 //!
-//! If a client requests [`DmabufFeedback`] for a specific [`WlSurface`] it can be used to inform
-//! the client about sub-optimal buffer allocations. This is especially important to support direct
-//! scan-out over drm planes that typically only support a subset of supported formats from the
-//! rendering formats.
+//! If a client requests [`DmabufFeedback`] for a specific [`WlSurface`] it can be used to inform the client about
+//! sub-optimal buffer allocations. This is especially important to support direct scan-out over drm planes
+//! that typically only support a subset of supported formats from the rendering formats.
 //!
-//! The [`DmabufFeedback`] of a specific [`WlSurface`] can be updated by retrieving the
-//! [`SurfaceDmabufFeedbackState`] with [`SurfaceDmabufFeedbackState::from_states`] and setting the
-//! feedback with [`SurfaceDmabufFeedbackState::set_feedback`].
+//! The [`DmabufFeedback`] of a specific [`WlSurface`] can be updated by retrieving the [`SurfaceDmabufFeedbackState`]
+//! with [`SurfaceDmabufFeedbackState::from_states`] and setting the feedback with [`SurfaceDmabufFeedbackState::set_feedback`].
 //!
-//! [`DmabufFeedback`] uses preference tranches to inform the client about formats that could result
-//! on more optimal buffer placement. Preference tranches can be added to the feedback during
-//! initialization with [`DmabufFeedbackBuilder::add_preference_tranche`]. Note that the order of
-//! formats within a tranche (`target_device` + `flags`) is undefined, if you want to communicate
-//! preference of a specific format you have to split the formats into multiple tranches. A tranche
-//! can additionally define [`TrancheFlags`] which can give clients additional context what the
-//! tranche represents. As an example formats gathered from drm planes should define
-//! [`TrancheFlags::Scanout`](`zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout) to communicate
-//! that buffers should be allocated so that they support scan-out by the device specified as the
-//! `target device`.
+//! [`DmabufFeedback`] uses preference tranches to inform the client about formats that could result on more optimal buffer placement.
+//! Preference tranches can be added to the feedback during initialization with [`DmabufFeedbackBuilder::add_preference_tranche`].
+//! Note that the order of formats within a tranche (`target_device` + `flags`) is undefined, if you want to communicate preference
+//! of a specific format you have to split the formats into multiple tranches. A tranche can additionally define [`TrancheFlags`]
+//! which can give clients additional context what the tranche represents. As an example formats gathered from drm planes
+//! should define [`TrancheFlags::Scanout`](`zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout) to communicate that buffers should be allocated so that
+//! they support scan-out by the device specified as the `target device`.
 //!
-//! Note: Surface feedback only represents an optimization and the fallback path using compositing
-//! should always be supported, so typically you do not want to announce formats in a preference
-//! tranche that are not supported by the main device for rendering.
+//! Note: Surface feedback only represents an optimization and the fallback path using compositing should always be supported, so
+//! typically you do not want to announce formats in a preference tranche that are not supported by the main device for rendering.
 //!
 //! #### Notes on clients binding version 3 or lower
 //!
-//! During instantiation the global will automatically build a format list from the provided
-//! [`DmabufFeedback`] consisting of all formats that are part of a tranche having the `target
-//! device` equal the `main device` and defining no special [`TrancheFlags`].
+//! During instantiation the global will automatically build a format list from the provided [`DmabufFeedback`] consisting of all formats that are part of a tranche
+//! having the `target device` equal the `main device` and defining no special [`TrancheFlags`].
 //!
 //! ### Without feedback (v3)
 //!
-//! It is also possible to initialize the `Global` without support for [`DmabufFeedback`] by using
-//! [`DmabufState::create_global`] which will then only advertise version `3` to clients. This is
-//! mostly meant to guarantee an easy update path for compositors already supporting dmabuf version
-//! `3` without breakage.
+//! It is also possible to initialize the `Global` without support for [`DmabufFeedback`] by using [`DmabufState::create_global`] which
+//! will then only advertise version `3` to clients. This is mostly meant to guarantee an easy update path for compositors already
+//! supporting dmabuf version `3` without breakage.
 //!
 //! ```no_run
 //! # extern crate wayland_server;
@@ -196,34 +185,43 @@
 
 mod dispatch;
 
-use std::collections::HashMap;
-use std::ops::{RangeInclusive, Sub};
-use std::os::unix::io::AsFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    ops::{RangeInclusive, Sub},
+    os::unix::io::AsFd,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use indexmap::{IndexMap, IndexSet};
 use rustix::fs::{SeekFrom, seek};
-use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_buffer_params_v1::{
-    self, ZwpLinuxBufferParamsV1,
+use wayland_protocols::wp::linux_dmabuf::zv1::server::{
+    zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+    zwp_linux_dmabuf_feedback_v1::{self, TrancheFlags},
+    zwp_linux_dmabuf_v1,
 };
-use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::{
-    self, TrancheFlags,
+use wayland_server::{
+    Client, Dispatch, DisplayHandle, GlobalDispatch, Resource, WEnum,
+    backend::{GlobalId, InvalidId},
+    protocol::{
+        wl_buffer::{self, WlBuffer},
+        wl_surface::WlSurface,
+    },
 };
-use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1;
-use wayland_server::backend::{GlobalId, InvalidId};
-use wayland_server::protocol::wl_buffer::{self, WlBuffer};
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Client, Dispatch, DisplayHandle, GlobalDispatch, Resource, WEnum};
 
-use super::buffer::BufferHandler;
-use super::compositor;
-use crate::backend::allocator::dmabuf::{Dmabuf, DmabufFlags, Plane};
-use crate::backend::allocator::{Format, Fourcc, Modifier};
 #[cfg(feature = "backend_drm")]
 use crate::backend::drm::DrmNode;
-use crate::utils::ids::id_gen;
-use crate::utils::{SealedFile, UnmanagedResource};
+use crate::{
+    backend::allocator::{
+        Format, Fourcc, Modifier,
+        dmabuf::{Dmabuf, DmabufFlags, Plane},
+    },
+    utils::{SealedFile, UnmanagedResource, ids::id_gen},
+};
+
+use super::{buffer::BufferHandler, compositor};
 
 fn dmabuf_flags_from_wire(raw: u32) -> DmabufFlags {
     DmabufFlags::from_bits_retain(raw)
@@ -363,8 +361,7 @@ impl DmabufFeedbackBuilder {
             let (format_index, added) = self.formats.insert_full(format);
 
             // Compositors must not send duplicate format + modifier pairs within
-            // the same tranche or across two different tranches with the same target device and
-            // flags.
+            // the same tranche or across two different tranches with the same target device and flags.
             //
             // if the format has just been added there is no need to test if a previous tranche
             // with the same target device and flags already contains the format
@@ -379,9 +376,8 @@ impl DmabufFeedbackBuilder {
                 continue;
             }
 
-            // ...Compositors must not send duplicate format + modifier pairs within the same
-            // tranche... this is handled by using a IndexSet which won't hold
-            // duplicates
+            // ...Compositors must not send duplicate format + modifier pairs within the same tranche...
+            // this is handled by using a IndexSet which won't hold duplicates
             tranche.indices.insert(format_index);
         }
 
@@ -414,10 +410,7 @@ impl DmabufFeedbackBuilder {
             tranche.target_device == self.main_tranche.target_device
                 && tranche.flags == self.main_tranche.flags
         }) {
-            self.main_tranche.indices = self
-                .main_tranche
-                .indices
-                .sub(&duplicate_main_tranche.indices);
+            self.main_tranche.indices = self.main_tranche.indices.sub(&duplicate_main_tranche.indices);
         }
 
         if !self.main_tranche.indices.is_empty() {
@@ -457,8 +450,7 @@ impl PartialEq for DmabufFeedback {
 }
 
 impl DmabufFeedback {
-    /// Send this feedback to the provided
-    /// [`ZwpLinuxDmabufFeedbackV1`](zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1)
+    /// Send this feedback to the provided [`ZwpLinuxDmabufFeedbackV1`](zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1)
     pub fn send(&self, feedback: &zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1) {
         if feedback.version() <= 5 {
             feedback.main_device(self.0.main_device.to_ne_bytes().to_vec());
@@ -517,8 +509,7 @@ impl DmabufFeedback {
 #[derive(Debug)]
 struct SurfaceDmabufFeedbackStateInner {
     feedback: DmabufFeedback,
-    known_instances:
-        Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>,
+    known_instances: Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>,
 }
 
 /// Feedback state for a surface
@@ -544,11 +535,7 @@ impl SurfaceDmabufFeedbackState {
             return;
         }
 
-        for instance in guard
-            .known_instances
-            .iter()
-            .filter_map(|i| i.upgrade().ok())
-        {
+        for instance in guard.known_instances.iter().filter_map(|i| i.upgrade().ok()) {
             feedback.send(&instance);
         }
 
@@ -578,15 +565,13 @@ struct DmabufGlobalState {
     id: GlobalId,
 
     default_feedback: Option<Arc<Mutex<DmabufFeedback>>>,
-    known_default_feedbacks: Arc<
-        Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>,
-    >,
+    known_default_feedbacks:
+        Arc<Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>>,
 }
 
 /// Delegate type for all dmabuf globals.
 ///
-/// Dmabuf globals are created using this type and events will be forwarded to an instance of the
-/// dmabuf global.
+/// Dmabuf globals are created using this type and events will be forwarded to an instance of the dmabuf global.
 #[derive(Debug)]
 pub struct DmabufState {
     /// Globals managed by the dmabuf handler.
@@ -604,9 +589,8 @@ impl DmabufState {
 
     /// Creates a dmabuf global with the specified supported formats.
     ///
-    /// Note: This function will create a version 3 dmabuf global and thus not call
-    /// [`DmabufHandler::new_surface_feedback`], if you want to create a version 4 global you
-    /// need to call [`DmabufState::create_global_with_default_feedback`].
+    /// Note: This function will create a version 3 dmabuf global and thus not call [`DmabufHandler::new_surface_feedback`],
+    /// if you want to create a version 4 global you need to call [`DmabufState::create_global_with_default_feedback`].
     pub fn create_global<D>(
         &mut self,
         display: &DisplayHandle,
@@ -623,13 +607,12 @@ impl DmabufState {
 
     /// Creates a dmabuf global with the specified supported formats.
     ///
-    /// This function unlike [`DmabufState::create_global`] also allows you to specify a filter
-    /// function to determine which clients may see this global. This functionality may be used
-    /// on multi-gpu systems in order to make a client choose the correct gpu.
+    /// This function unlike [`DmabufState::create_global`] also allows you to specify a filter function to
+    /// determine which clients may see this global. This functionality may be used on multi-gpu systems in
+    /// order to make a client choose the correct gpu.
     ///
-    /// Note: This function will create a version 3 dmabuf global and thus not call
-    /// [`DmabufHandler::new_surface_feedback`], if you want to create a version 4 global you
-    /// need to call [`DmabufState::create_global_with_filter_and_default_feedback`]
+    /// Note: This function will create a version 3 dmabuf global and thus not call [`DmabufHandler::new_surface_feedback`],
+    /// if you want to create a version 4 global you need to call [`DmabufState::create_global_with_filter_and_default_feedback`]
     pub fn create_global_with_filter<D, F>(
         &mut self,
         display: &DisplayHandle,
@@ -666,19 +649,14 @@ impl DmabufState {
             + DmabufHandler
             + 'static,
     {
-        self.create_global_with_filter_and_default_feedback::<D, _>(
-            display,
-            default_feedback,
-            |_| true,
-        )
+        self.create_global_with_filter_and_default_feedback::<D, _>(display, default_feedback, |_| true)
     }
 
     /// Creates a dmabuf global with the specified supported formats and default feedback
     ///
-    /// This function unlike [`DmabufState::create_global_with_default_feedback`] also allows you to
-    /// specify a filter function to determine which clients may see this global. This
-    /// functionality may be used on multi-gpu systems in order to make a client choose the
-    /// correct gpu.
+    /// This function unlike [`DmabufState::create_global_with_default_feedback`] also allows you to specify a filter function to
+    /// determine which clients may see this global. This functionality may be used on multi-gpu systems in
+    /// order to make a client choose the correct gpu.
     ///
     /// Clients binding to version 3 or lower will receive the formats from the main tranche.
     pub fn create_global_with_filter_and_default_feedback<D, F>(
@@ -728,10 +706,7 @@ impl DmabufState {
                     if let Some(modifiers) = formats.get_mut(&format.code) {
                         modifiers.insert(format.modifier);
                     } else {
-                        formats.insert(
-                            format.code,
-                            IndexSet::from_iter(std::iter::once(format.modifier)),
-                        );
+                        formats.insert(format.code, IndexSet::from_iter(std::iter::once(format.modifier)));
                     }
                     formats
                 },
@@ -751,8 +726,7 @@ impl DmabufState {
             id,
         };
 
-        let global =
-            display.create_global::<D, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _>(version, data);
+        let global = display.create_global::<D, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _>(version, data);
         self.globals.insert(
             id,
             DmabufGlobalState {
@@ -775,9 +749,7 @@ impl DmabufState {
             return;
         };
 
-        let Some(mut current_feedback) =
-            global.default_feedback.as_ref().map(|f| f.lock().unwrap())
-        else {
+        let Some(mut current_feedback) = global.default_feedback.as_ref().map(|f| f.lock().unwrap()) else {
             return;
         };
 
@@ -787,10 +759,7 @@ impl DmabufState {
         }
 
         let known_default_feedbacks = global.known_default_feedbacks.lock().unwrap();
-        for feedback in known_default_feedbacks
-            .iter()
-            .filter_map(|f| f.upgrade().ok())
-        {
+        for feedback in known_default_feedbacks.iter().filter_map(|f| f.upgrade().ok()) {
             default_feedback.send(&feedback);
         }
 
@@ -808,8 +777,8 @@ impl DmabufState {
 
     /// Destroys a dmabuf global.
     ///
-    /// It is highly recommended you disable the global before destroying it and ensure all child
-    /// objects have been destroyed.
+    /// It is highly recommended you disable the global before destroying it and ensure all child objects have
+    /// been destroyed.
     pub fn destroy_global<D: 'static>(&mut self, display: &DisplayHandle, global: DmabufGlobal) {
         if global_id::remove(global.id) {
             if let Some(global_state) = self.globals.remove(&global.id) {
@@ -825,9 +794,8 @@ pub struct DmabufGlobalData {
     filter: Box<dyn for<'c> Fn(&'c Client) -> bool + Send + Sync>,
     formats: Arc<IndexMap<Fourcc, IndexSet<Modifier>>>,
     default_feedback: Option<Arc<Mutex<DmabufFeedback>>>,
-    known_default_feedbacks: Arc<
-        Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>,
-    >,
+    known_default_feedbacks:
+        Arc<Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>>,
     id: usize,
 }
 
@@ -838,17 +806,15 @@ pub struct DmabufData {
     id: usize,
 
     default_feedback: Option<Arc<Mutex<DmabufFeedback>>>,
-    known_default_feedbacks: Arc<
-        Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>,
-    >,
+    known_default_feedbacks:
+        Arc<Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>>,
 }
 
 /// Data associated with a dmabuf global protocol object.
 #[derive(Debug)]
 pub struct DmabufFeedbackData {
-    known_default_feedbacks: Arc<
-        Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>,
-    >,
+    known_default_feedbacks:
+        Arc<Mutex<Vec<wayland_server::Weak<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1>>>>,
     surface: Option<wayland_server::Weak<wayland_server::protocol::wl_surface::WlSurface>>,
 }
 
@@ -872,8 +838,7 @@ pub struct DmabufParamsData {
 
 /// A handle to a registered dmabuf global.
 ///
-/// This type may be used in equitability checks to determine which global a dmabuf is being
-/// imported to.
+/// This type may be used in equitability checks to determine which global a dmabuf is being imported to.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
 pub struct DmabufGlobal {
     id: usize,
@@ -881,8 +846,7 @@ pub struct DmabufGlobal {
 
 /// An object to allow asynchronous creation of a [`Dmabuf`] backed [`WlBuffer`].
 ///
-/// This object is [`Send`] to allow import of a [`Dmabuf`] to take place on another thread if
-/// desired.
+/// This object is [`Send`] to allow import of a [`Dmabuf`] to take place on another thread if desired.
 #[must_use = "This object must be used to notify the client whether dmabuf import succeeded"]
 #[derive(Debug)]
 pub struct ImportNotifier {
@@ -936,9 +900,7 @@ impl ImportNotifier {
                         }
 
                         Err(err) => {
-                            tracing::error!(
-                                "failed to create protocol object for \"create\" request"
-                            );
+                            tracing::error!("failed to create protocol object for \"create\" request");
                             Err(err)
                         }
                     }
@@ -1002,12 +964,7 @@ impl ImportNotifier {
         self.drop_ignore = true;
     }
 
-    fn new(
-        params: ZwpLinuxBufferParamsV1,
-        display: DisplayHandle,
-        dmabuf: Dmabuf,
-        import: Import,
-    ) -> Self {
+    fn new(params: ZwpLinuxBufferParamsV1, display: DisplayHandle, dmabuf: Dmabuf, import: Import) -> Self {
         Self {
             inner: params,
             display,
@@ -1036,11 +993,10 @@ pub trait DmabufHandler: BufferHandler {
 
     /// This function is called when a client has imported a [`Dmabuf`].
     ///
-    /// The `global` indicates which [`DmabufGlobal`] the buffer was imported to. You should import
-    /// the dmabuf into your renderer to ensure the dmabuf may be used later when rendering.
+    /// The `global` indicates which [`DmabufGlobal`] the buffer was imported to. You should import the dmabuf
+    /// into your renderer to ensure the dmabuf may be used later when rendering.
     ///
-    /// Whether dmabuf import succeeded is notified through the [`ImportNotifier`] object provided
-    /// in this function.
+    /// Whether dmabuf import succeeded is notified through the [`ImportNotifier`] object provided in this function.
     fn dmabuf_imported(&mut self, global: &DmabufGlobal, dmabuf: Dmabuf, notifier: ImportNotifier);
 
     /// This function allows to override the default [`DmabufFeedback`] for a surface
@@ -1061,9 +1017,9 @@ pub trait DmabufHandler: BufferHandler {
 ///
 /// If the buffer is managed by the dmabuf handler, the [`Dmabuf`] is returned.
 ///
-/// If the buffer is not managed by the dmabuf handler (whether the buffer is a different kind of
-/// buffer, such as an shm buffer or is not managed by smithay), this function will return an
-/// [`UnmanagedResource`] error.
+/// If the buffer is not managed by the dmabuf handler (whether the buffer is a different kind of buffer,
+/// such as an shm buffer or is not managed by smithay), this function will return an [`UnmanagedResource`]
+/// error.
 ///
 /// [`WlBuffer`]: wl_buffer::WlBuffer
 pub fn get_dmabuf(buffer: &wl_buffer::WlBuffer) -> Result<&Dmabuf, UnmanagedResource> {
@@ -1089,11 +1045,10 @@ impl DmabufParamsData {
 
     /// Attempt to create a Dmabuf from the parameters.
     ///
-    /// This function will perform the necessary validation of all the parameters, emitting protocol
-    /// errors as needed.
+    /// This function will perform the necessary validation of all the parameters, emitting protocol errors as
+    /// needed.
     ///
-    /// A return value of [`None`] indicates buffer import has failed and the client has been
-    /// killed.
+    /// A return value of [`None`] indicates buffer import has failed and the client has been killed.
     fn create_dmabuf(
         &self,
         params: &ZwpLinuxBufferParamsV1,
@@ -1176,10 +1131,7 @@ impl DmabufParamsData {
                 if plane.offset as u64 > size {
                     params.post_error(
                         zwp_linux_buffer_params_v1::Error::OutOfBounds,
-                        format!(
-                            "Invalid offset {} for plane {}.",
-                            plane.offset, plane.plane_idx
-                        ),
+                        format!("Invalid offset {} for plane {}.", plane.offset, plane.plane_idx),
                     );
 
                     return None;
@@ -1188,10 +1140,7 @@ impl DmabufParamsData {
                 if (plane.offset + plane.stride) as u64 > size {
                     params.post_error(
                         zwp_linux_buffer_params_v1::Error::OutOfBounds,
-                        format!(
-                            "Invalid stride {} for plane {}.",
-                            plane.stride, plane.plane_idx
-                        ),
+                        format!("Invalid stride {} for plane {}.", plane.stride, plane.plane_idx),
                     );
 
                     return None;

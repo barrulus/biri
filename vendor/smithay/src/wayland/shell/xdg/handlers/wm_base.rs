@@ -1,20 +1,19 @@
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use indexmap::IndexSet;
-use wayland_protocols::xdg::shell::server::xdg_positioner::XdgPositioner;
-use wayland_protocols::xdg::shell::server::xdg_surface::XdgSurface;
-use wayland_protocols::xdg::shell::server::xdg_wm_base::XdgWmBase;
-use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_wm_base};
-use wayland_server::backend::ClientId;
-use wayland_server::{DataInit, Dispatch, DisplayHandle, New, Resource, Weak};
 
-use super::{
-    ShellClient, ShellClientData, XdgPositionerUserData, XdgShellHandler, XdgSurfaceUserData,
+use crate::{
+    utils::{IsAlive, Serial, alive_tracker::AliveTracker},
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
 };
-use crate::utils::alive_tracker::AliveTracker;
-use crate::utils::{IsAlive, Serial};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+
+use wayland_protocols::xdg::shell::server::{
+    xdg_positioner::XdgPositioner, xdg_surface, xdg_surface::XdgSurface, xdg_wm_base, xdg_wm_base::XdgWmBase,
+};
+
+use wayland_server::{DataInit, Dispatch, DisplayHandle, New, Resource, Weak, backend::ClientId};
+
+use super::{ShellClient, ShellClientData, XdgPositionerUserData, XdgShellHandler, XdgSurfaceUserData};
 
 impl<D> GlobalDispatch2<XdgWmBase, D> for GlobalData
 where

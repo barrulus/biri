@@ -1,12 +1,13 @@
 //! Utilities and helpers around the `Element` trait.
 
-use crate::backend::renderer::Renderer;
-use crate::backend::renderer::element::{
-    AsRenderElements, Element, Id, Kind, RenderElement, UnderlyingStorage,
+use crate::{
+    backend::renderer::{
+        Renderer,
+        element::{AsRenderElements, Element, Id, Kind, RenderElement, UnderlyingStorage},
+        utils::{DamageSet, OpaqueRegions},
+    },
+    utils::{Buffer, Physical, Point, Rectangle, Scale, user_data::UserDataMap},
 };
-use crate::backend::renderer::utils::{DamageSet, OpaqueRegions};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer, Physical, Point, Rectangle, Scale};
 
 /// A element that allows to re-scale another element
 #[derive(Debug)]
@@ -22,11 +23,7 @@ impl<E: Element> RescaleRenderElement<E> {
     /// The origin can be used to scale the element geometry relative to a [`Point`].
     /// One use case of this is to only scale the location for some elements in a group, like
     /// a surface tree.
-    pub fn from_element(
-        element: E,
-        origin: Point<i32, Physical>,
-        scale: impl Into<Scale<f64>>,
-    ) -> Self {
+    pub fn from_element(element: E, origin: Point<i32, Physical>, scale: impl Into<Scale<f64>>) -> Self {
         RescaleRenderElement {
             element,
             origin,
@@ -106,8 +103,7 @@ impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for RescaleRenderElement
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error> {
-        self.element
-            .draw(frame, src, dst, damage, opaque_regions, cache)
+        self.element.draw(frame, src, dst, damage, opaque_regions, cache)
     }
 
     #[inline]
@@ -172,23 +168,17 @@ impl<E: Element> CropRenderElement<E> {
             // the scale would be wrong
             let element_src = element.src();
             let transform = element.transform();
-            let physical_to_buffer_scale = element_src.size
-                / transform
-                    .invert()
-                    .transform_size(element_geometry.size)
-                    .to_f64();
+            let physical_to_buffer_scale =
+                element_src.size / transform.invert().transform_size(element_geometry.size).to_f64();
 
             // Ok, for the src we need to know how much we cropped from the element geometry
             // and then bring that rectangle into buffer space. For this we have to first
             // apply the element transform and then scale it to buffer space.
-            let mut src = element_relative_intersection
-                .to_f64()
-                .to_logical(1.0)
-                .to_buffer(
-                    physical_to_buffer_scale,
-                    transform,
-                    &element_geometry.size.to_f64().to_logical(1.0),
-                );
+            let mut src = element_relative_intersection.to_f64().to_logical(1.0).to_buffer(
+                physical_to_buffer_scale,
+                transform,
+                &element_geometry.size.to_f64().to_logical(1.0),
+            );
 
             // Ensure cropping of the existing element is respected.
             src.loc += element_src.loc;
@@ -312,8 +302,7 @@ impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for CropRenderElement<E>
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error> {
-        self.element
-            .draw(frame, src, dst, damage, opaque_regions, cache)
+        self.element.draw(frame, src, dst, damage, opaque_regions, cache)
     }
 
     #[inline]
@@ -351,11 +340,7 @@ pub struct RelocateRenderElement<E> {
 
 impl<E: Element> RelocateRenderElement<E> {
     /// Crate an re-locate element for an existing element
-    pub fn from_element(
-        element: E,
-        location: impl Into<Point<i32, Physical>>,
-        relocate: Relocate,
-    ) -> Self {
+    pub fn from_element(element: E, location: impl Into<Point<i32, Physical>>, relocate: Relocate) -> Self {
         let location = location.into();
 
         RelocateRenderElement {
@@ -434,8 +419,7 @@ impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for RelocateRenderElemen
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), R::Error> {
-        self.element
-            .draw(frame, src, dst, damage, opaque_regions, cache)
+        self.element.draw(frame, src, dst, damage, opaque_regions, cache)
     }
 
     #[inline]
@@ -551,8 +535,8 @@ where
 ///
 /// * `origin` - Defines the origin for re-scaling
 /// * `constrain` - Defines the rectangle on screen the elements should be constrain within
-/// * `reference` - Defines the reference that should be used for constraining the elements, this is
-///   most commonly the bounding box or geometry of the elements
+/// * `reference` - Defines the reference that should be used for constraining the elements,
+///                 this is most commonly the bounding box or geometry of the elements
 /// * `behavior` - Defines the behavior for scaling the elements reference in the constrain
 /// * `align` - Defines how the scaled elements should be aligned within the constrain
 /// * `scale` - The scale that was used to create the original elements

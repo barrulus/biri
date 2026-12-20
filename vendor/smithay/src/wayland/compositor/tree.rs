@@ -1,19 +1,26 @@
-use std::any::Any;
-use std::fmt;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard};
+use crate::{
+    utils::{
+        Serial,
+        hook::{Hook, HookId},
+    },
+    wayland::compositor::SUBSURFACE_ROLE,
+};
 
-use wayland_server::protocol::wl_output::Transform;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{DisplayHandle, Resource};
-
-use super::cache::MultiCache;
-use super::handlers::{SurfaceUserData, is_effectively_sync};
-use super::transaction::{Blocker, PendingTransaction, TransactionQueue};
-use super::{BufferAssignment, CompositorHandler, SurfaceAttributes, SurfaceData};
-use crate::utils::Serial;
-use crate::utils::hook::{Hook, HookId};
-use crate::wayland::compositor::SUBSURFACE_ROLE;
+use super::{
+    BufferAssignment, CompositorHandler, SurfaceAttributes, SurfaceData,
+    cache::MultiCache,
+    handlers::{SurfaceUserData, is_effectively_sync},
+    transaction::{Blocker, PendingTransaction, TransactionQueue},
+};
+use std::{
+    any::Any,
+    fmt,
+    sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
+};
+use wayland_server::{
+    DisplayHandle, Resource,
+    protocol::{wl_output::Transform, wl_surface::WlSurface},
+};
 
 type CommitHook = dyn Fn(&mut dyn Any, &DisplayHandle, &WlSurface) + Send + Sync;
 type DestructionHook = dyn Fn(&mut dyn Any, &WlSurface) + Send + Sync;
@@ -157,12 +164,7 @@ impl PrivateSurfaceData {
     }
 
     pub fn lock_user_data(surface: &WlSurface) -> MutexGuard<'_, PrivateSurfaceData> {
-        surface
-            .data::<SurfaceUserData>()
-            .unwrap()
-            .inner
-            .lock()
-            .unwrap()
+        surface.data::<SurfaceUserData>().unwrap().inner.lock().unwrap()
     }
 
     pub fn set_role(surface: &WlSurface, role: &'static str) -> Result<(), AlreadyHasRole> {
@@ -237,11 +239,7 @@ impl PrivateSurfaceData {
         id
     }
 
-    pub fn invoke_pre_commit_hooks<D: 'static>(
-        state: &mut D,
-        dh: &DisplayHandle,
-        surface: &WlSurface,
-    ) {
+    pub fn invoke_pre_commit_hooks<D: 'static>(state: &mut D, dh: &DisplayHandle, surface: &WlSurface) {
         // don't hold the mutex while the hooks are invoked
         let hooks = Self::lock_user_data(surface).pre_commit_hooks.clone();
         for hook in hooks {
@@ -249,11 +247,7 @@ impl PrivateSurfaceData {
         }
     }
 
-    pub fn invoke_post_commit_hooks<D: 'static>(
-        state: &mut D,
-        dh: &DisplayHandle,
-        surface: &WlSurface,
-    ) {
+    pub fn invoke_post_commit_hooks<D: 'static>(state: &mut D, dh: &DisplayHandle, surface: &WlSurface) {
         // don't hold the mutex while the hooks are invoked
         let hooks = Self::lock_user_data(surface).post_commit_hooks.clone();
         for hook in hooks {
@@ -274,10 +268,7 @@ impl PrivateSurfaceData {
         }
 
         let current_txid = my_data.current_txid;
-        my_data
-            .public_data
-            .cached_state
-            .commit(Some(current_txid), dh);
+        my_data.public_data.cached_state.commit(Some(current_txid), dh);
         my_data
             .pending_transaction
             .insert_state(surface.clone(), current_txid);
@@ -287,20 +278,13 @@ impl PrivateSurfaceData {
         my_data.current_txid.0 = my_data.current_txid.0.wrapping_add(1);
     }
 
-    pub fn commit<C: CompositorHandler + 'static>(
-        surface: &WlSurface,
-        dh: &DisplayHandle,
-        state: &mut C,
-    ) {
+    pub fn commit<C: CompositorHandler + 'static>(surface: &WlSurface, dh: &DisplayHandle, state: &mut C) {
         let is_sync = is_effectively_sync(surface);
         let children = PrivateSurfaceData::get_children(surface);
         let mut my_data = Self::lock_user_data(surface);
         // commit our state
         let current_txid = my_data.current_txid;
-        my_data
-            .public_data
-            .cached_state
-            .commit(Some(current_txid), dh);
+        my_data.public_data.cached_state.commit(Some(current_txid), dh);
         // take all our children state into our pending transaction
         for child in children {
             // if the child is effectively sync, take its state
@@ -313,8 +297,7 @@ impl PrivateSurfaceData {
                 .map(|s| s.sync.load(Ordering::Acquire))
                 .unwrap_or(false);
 
-            // if we are not sync, but the child is we also have to commit the complete child
-            // surface tree
+            // if we are not sync, but the child is we also have to commit the complete child surface tree
             if !is_sync && is_child_sync {
                 std::mem::drop(child_data);
                 Self::commit_sync_surface_tree(&child, &my_data.pending_transaction, dh);
@@ -344,8 +327,7 @@ impl PrivateSurfaceData {
             let transactions = queue.take_ready();
             // release the queue lock
             std::mem::drop(queue_guard);
-            // apply might call commit, which might call blocker_cleared, so we need to free the
-            // queue before applying
+            // apply might call commit, which might call blocker_cleared, so we need to free the queue before applying
             for transaction in transactions {
                 transaction.apply(dh, state)
             }
@@ -385,8 +367,7 @@ impl PrivateSurfaceData {
         {
             let mut child_guard = Self::lock_user_data(child);
             // if surface already has a role, it cannot become a subsurface
-            if child_guard.public_data.role.is_some()
-                && child_guard.public_data.role != Some(SUBSURFACE_ROLE)
+            if child_guard.public_data.role.is_some() && child_guard.public_data.role != Some(SUBSURFACE_ROLE)
             {
                 return Err(AlreadyHasRole);
             }
@@ -484,8 +465,8 @@ impl PrivateSurfaceData {
     /// The second actually does the processing, being called on children in display depth
     /// order.
     ///
-    /// The third is called once all the children of a node has been processed (including itself),
-    /// only if the first returned `DoChildren`, and gives an opportunity to early stop
+    /// The third is called once all the children of a node has been processed (including itself), only if the first
+    /// returned `DoChildren`, and gives an opportunity to early stop
     pub fn map_tree<F1, F2, F3, T>(
         surface: &WlSurface,
         initial: &T,

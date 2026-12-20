@@ -1,12 +1,8 @@
-//! Utility module for helpers around drawing
-//! [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface)s
+//! Utility module for helpers around drawing [`WlSurface`](wayland_server::protocol::wl_surface::WlSurface)s
 //! and [`RenderElement`](super::element::RenderElement)s with [`Renderer`](super::Renderer)s.
 
-use std::collections::VecDeque;
-use std::fmt;
-use std::sync::Arc;
-
 use crate::utils::{Buffer as BufferCoord, Coordinate, Logical, Physical, Point, Rectangle, Size};
+use std::{collections::VecDeque, fmt, sync::Arc};
 
 #[cfg(feature = "wayland_frontend")]
 mod wayland;
@@ -224,10 +220,7 @@ impl<N: Coordinate, Kind> DamageSnapshot<N, Kind> {
 
     fn add(&mut self, damage: impl IntoIterator<Item = Rectangle<N, Kind>>) {
         // FIXME: Get rid of this allocation here
-        let mut damage = damage
-            .into_iter()
-            .filter(|d| !d.is_empty())
-            .collect::<Vec<_>>();
+        let mut damage = damage.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>();
 
         if damage.is_empty() {
             // do not track empty damage
@@ -398,25 +391,19 @@ impl<N, Kind> Iterator for DamageSetIter<N, Kind> {
 
 impl<N: fmt::Debug> fmt::Debug for DamageSet<N, BufferCoord> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DamageSet")
-            .field("damage", &self.damage)
-            .finish()
+        f.debug_struct("DamageSet").field("damage", &self.damage).finish()
     }
 }
 
 impl<N: fmt::Debug> fmt::Debug for DamageSet<N, Physical> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DamageSet")
-            .field("damage", &self.damage)
-            .finish()
+        f.debug_struct("DamageSet").field("damage", &self.damage).finish()
     }
 }
 
 impl<N: fmt::Debug> fmt::Debug for DamageSet<N, Logical> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DamageSet")
-            .field("damage", &self.damage)
-            .finish()
+        f.debug_struct("DamageSet").field("damage", &self.damage).finish()
     }
 }
 

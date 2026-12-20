@@ -1,14 +1,17 @@
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::ZwpTabletToolV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_v2::ZwpTabletV2;
+use wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_seat_v2::ZwpTabletSeatV2, zwp_tablet_tool_v2::ZwpTabletToolV2, zwp_tablet_v2::ZwpTabletV2,
+};
 use wayland_server::{Client, Dispatch, DisplayHandle, Resource};
 
-use crate::input::tablet::{TabletSeat, TabletSeatHandler, WeakTabletSeat};
-use crate::wayland::Dispatch2;
-use crate::wayland::compositor::CompositorHandler;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::tablet_manager::TabletToolUserData;
-use crate::wayland::tablet_manager::tablet::TabletUserData;
+use crate::{
+    input::tablet::{TabletSeat, TabletSeatHandler, WeakTabletSeat},
+    wayland::{
+        Dispatch2,
+        compositor::CompositorHandler,
+        seat::WaylandFocus,
+        tablet_manager::{TabletToolUserData, tablet::TabletUserData},
+    },
+};
 
 impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
     pub(super) fn add_instance(
@@ -64,12 +67,7 @@ where
     ) {
     }
 
-    fn destroyed(
-        &self,
-        _state: &mut D,
-        _client: wayland_server::backend::ClientId,
-        seat: &ZwpTabletSeatV2,
-    ) {
+    fn destroyed(&self, _state: &mut D, _client: wayland_server::backend::ClientId, seat: &ZwpTabletSeatV2) {
         if let Some(tablet_seat) = self.handle.upgrade() {
             tablet_seat
                 .arc

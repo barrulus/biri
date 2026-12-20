@@ -1,29 +1,41 @@
+use drm::control::Device as ControlDevice;
+use drm::control::atomic::AtomicModeReq;
+use drm::control::connector::Interface;
+use drm::control::property::ValueType;
+use drm::control::{
+    AtomicCommitFlags, Mode, PlaneType, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane, property,
+};
+
 use std::collections::{HashMap, HashSet};
 #[cfg(debug_assertions)]
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::os::unix::io::AsRawFd;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-
-use drm::control::atomic::AtomicModeReq;
-use drm::control::connector::Interface;
-use drm::control::dumbbuffer::DumbBuffer;
-use drm::control::property::ValueType;
-use drm::control::{
-    AtomicCommitFlags, Device as ControlDevice, Mode, PlaneType, connector, crtc, framebuffer,
-    plane, property,
+use std::sync::{
+    Arc, Mutex, RwLock,
+    atomic::{AtomicBool, Ordering},
 };
+
+use crate::backend::drm::color::{self, Colorspace, ConnectorColorState};
+use crate::backend::drm::error::AccessError;
+use crate::utils::{Coordinate, Rectangle, Transform};
+use crate::{
+    backend::{
+        allocator::format::{get_bpp, get_depth},
+        drm::{
+            DrmDeviceFd,
+            device::DrmDeviceInternal,
+            device::atomic::{PropMapping, map_props},
+            error::Error,
+            plane_type,
+        },
+    },
+    utils::DevPath,
+};
+
 use tracing::{debug, info, info_span, instrument, trace, warn};
 
 use super::{PlaneConfig, PlaneState, VrrSupport};
-use crate::backend::allocator::format::{get_bpp, get_depth};
-use crate::backend::drm::color::{self, Colorspace, ConnectorColorState};
-use crate::backend::drm::device::DrmDeviceInternal;
-use crate::backend::drm::device::atomic::{PropMapping, map_props};
-use crate::backend::drm::error::{AccessError, Error};
-use crate::backend::drm::{DrmDeviceFd, plane_type};
-use crate::utils::{Coordinate, DevPath, Rectangle, Transform};
 
 /// Connector color state resolved against the actual properties of the surface's connectors,
 /// ready to be put into an atomic request.
@@ -90,14 +102,11 @@ impl State {
             })
         })?;
 
-        // If we have no current mode, we create a fake one, which will not match (and thus gets
-        // overridden on the commit below). A better fix would probably be making mode an
-        // `Option`, but that would mean we need to be sure, we require a mode to always be
-        // set without relying on the compiler. So we cheat, because it works and is easier
-        // to handle later.
-        let current_mode = crtc_info
-            .mode()
-            .unwrap_or_else(|| unsafe { std::mem::zeroed() });
+        // If we have no current mode, we create a fake one, which will not match (and thus gets overridden on the commit below).
+        // A better fix would probably be making mode an `Option`, but that would mean
+        // we need to be sure, we require a mode to always be set without relying on the compiler.
+        // So we cheat, because it works and is easier to handle later.
+        let current_mode = crtc_info.mode().unwrap_or_else(|| unsafe { std::mem::zeroed() });
         let current_blob = match crtc_info.mode() {
             Some(mode) => fd.create_property_blob(&mode).map_err(|source| {
                 Error::Access(AccessError {
@@ -120,16 +129,13 @@ impl State {
         // the current set of connectors are those, that already have the correct `CRTC_ID` set.
         // so we collect them for `current_state` and set the user-given once in `pending_state`.
         //
-        // If they don't match, `commit_pending` will return true and they will be changed on the
-        // next `commit`.
+        // If they don't match, `commit_pending` will return true and they will be changed on the next `commit`.
         let mut current_connectors = HashSet::new();
         // make sure the mapping is up to date
         map_props(fd, res_handles.connectors(), &mut prop_mapping.connectors)?;
         for conn in res_handles.connectors() {
             let crtc_prop = prop_mapping.conn_prop_handle(*conn, "CRTC_ID")?;
-            if let (Ok(crtc_prop_info), Ok(props)) =
-                (fd.get_property(crtc_prop), fd.get_properties(*conn))
-            {
+            if let (Ok(crtc_prop_info), Ok(props)) = (fd.get_property(crtc_prop), fd.get_properties(*conn)) {
                 let (ids, vals) = props.as_props_and_values();
                 for (&id, &val) in ids.iter().zip(vals.iter()) {
                     if id == crtc_prop {
@@ -153,10 +159,7 @@ impl State {
         let mut vrr = None;
         if let Ok(props) = fd.get_properties(crtc) {
             let active_prop = prop_mapping.crtcs.get(&crtc).and_then(|m| m.get("ACTIVE"));
-            let vrr_prop = prop_mapping
-                .crtcs
-                .get(&crtc)
-                .and_then(|m| m.get("VRR_ENABLED"));
+            let vrr_prop = prop_mapping.crtcs.get(&crtc).and_then(|m| m.get("VRR_ENABLED"));
             let (ids, vals) = props.as_props_and_values();
             for (&id, &val) in ids.iter().zip(vals.iter()) {
                 if Some(&id) == active_prop {
@@ -181,9 +184,7 @@ impl State {
                 continue;
             };
             for (prop, raw) in props {
-                let Ok(info) = fd.get_property(prop) else {
-                    continue;
-                };
+                let Ok(info) = fd.get_property(prop) else { continue };
                 match info.name().to_str() {
                     Ok("Colorspace") => {
                         if color_state.colorspace != Colorspace::Default {
@@ -191,9 +192,8 @@ impl State {
                         }
                         if let property::ValueType::Enum(values) = info.value_type() {
                             let (_, enums) = values.values();
-                            // `Default` is a kernel uapi constant (DRM_MODE_COLORIMETRY_DEFAULT ==
-                            // 0), anything else we can't match by name
-                            // is some foreign colorimetry.
+                            // `Default` is a kernel uapi constant (DRM_MODE_COLORIMETRY_DEFAULT == 0),
+                            // anything else we can't match by name is some foreign colorimetry.
                             color_state.colorspace = enums
                                 .iter()
                                 .find(|e| e.value() == raw)
@@ -212,8 +212,7 @@ impl State {
                         }
                         match fd.get_property_blob(raw) {
                             Ok(data) => {
-                                color_state.hdr_metadata =
-                                    color::ffi::HdrOutputMetadata::parse(&data);
+                                color_state.hdr_metadata = color::ffi::HdrOutputMetadata::parse(&data);
                                 if color_state.hdr_metadata.is_none() {
                                     warn!(
                                         ?conn,
@@ -222,10 +221,7 @@ impl State {
                                 }
                             }
                             Err(err) => {
-                                warn!(
-                                    ?conn,
-                                    "Failed to read current HDR_OUTPUT_METADATA blob: {}", err
-                                )
+                                warn!(?conn, "Failed to read current HDR_OUTPUT_METADATA blob: {}", err)
                             }
                         }
                     }
@@ -342,8 +338,7 @@ fn resolve_color_state<A: DevPath + ControlDevice>(
             });
         }
 
-        if color_state.max_bpc.is_some() && prop_mapping.conn_prop_handle(conn, "max bpc").is_err()
-        {
+        if color_state.max_bpc.is_some() && prop_mapping.conn_prop_handle(conn, "max bpc").is_err() {
             return Err(Error::UnknownProperty {
                 handle: conn.into(),
                 name: "max bpc",
@@ -432,11 +427,7 @@ impl AtomicDrmSurface {
     // we need a framebuffer to do test commits, which we use to verify our pending state.
     // here we create a dumbbuffer for that purpose.
     #[profiling::function]
-    fn create_test_buffer(
-        &self,
-        size: (u16, u16),
-        plane: plane::Handle,
-    ) -> Result<TestBuffer, Error> {
+    fn create_test_buffer(&self, size: (u16, u16), plane: plane::Handle) -> Result<TestBuffer, Error> {
         let (w, h) = size;
         let needs_alpha = plane_type(&*self.fd, plane)? != PlaneType::Primary;
         let format = if needs_alpha {
@@ -447,11 +438,7 @@ impl AtomicDrmSurface {
 
         let db = self
             .fd
-            .create_dumb_buffer(
-                (w as u32, h as u32),
-                format,
-                get_bpp(format).unwrap() as u32,
-            )
+            .create_dumb_buffer((w as u32, h as u32), format, get_bpp(format).unwrap() as u32)
             .map_err(|source| {
                 Error::Access(AccessError {
                     errmsg: "Failed to create dumb buffer",
@@ -839,18 +826,11 @@ impl AtomicDrmSurface {
                         .interface();
 
                     // see: https://gitlab.freedesktop.org/drm/amd/-/issues/2200#note_2159982
-                    // Currently setting VRR for HDMI connectors will cause flickering despite not
-                    // needing `ALLOW_MODESET` TODO: Once the kernel is fixed,
-                    // do actual test commits with and without `ALLOW_MODESET`.
+                    // Currently setting VRR for HDMI connectors will cause flickering despite not needing `ALLOW_MODESET`
+                    // TODO: Once the kernel is fixed, do actual test commits with and without `ALLOW_MODESET`.
                     return Ok(
-                        match ValueType::Boolean
-                            .convert_value(value)
-                            .as_boolean()
-                            .unwrap()
-                        {
-                            true if interface == Interface::HDMIA
-                                || interface == Interface::HDMIB =>
-                            {
+                        match ValueType::Boolean.convert_value(value).as_boolean().unwrap() {
+                            true if interface == Interface::HDMIA || interface == Interface::HDMIB => {
                                 VrrSupport::RequiresModeset
                             }
                             true => VrrSupport::Supported,
@@ -876,11 +856,7 @@ impl AtomicDrmSurface {
         }
         let prop_mapping = self.prop_mapping.read().unwrap();
 
-        if value
-            && prop_mapping
-                .crtc_prop_handle(self.crtc, "VRR_ENABLED")
-                .is_err()
-        {
+        if value && prop_mapping.crtc_prop_handle(self.crtc, "VRR_ENABLED").is_err() {
             return Err(Error::UnknownProperty {
                 handle: self.crtc.into(),
                 name: "VRR_ENABLED",
@@ -996,10 +972,7 @@ impl AtomicDrmSurface {
 
     /// Returns the valid range of the given connector's `max bpc` property, or `None` if the
     /// connector has no such property.
-    pub fn max_bpc_range(
-        &self,
-        conn: connector::Handle,
-    ) -> Result<Option<RangeInclusive<u32>>, Error> {
+    pub fn max_bpc_range(&self, conn: connector::Handle) -> Result<Option<RangeInclusive<u32>>, Error> {
         if !self.active.load(Ordering::SeqCst) {
             return Err(Error::DeviceInactive);
         }
@@ -1140,10 +1113,7 @@ impl AtomicDrmSurface {
 
         // Destroy a previously staged blob that was never committed. A committed blob
         // (referenced by the current state) is destroyed by `commit` once it is replaced.
-        let old_blob = std::mem::replace(
-            &mut pending.resolved_color.hdr_blob,
-            property::Value::Blob(0),
-        );
+        let old_blob = std::mem::replace(&mut pending.resolved_color.hdr_blob, property::Value::Blob(0));
         if old_blob != current.resolved_color.hdr_blob {
             destroy_blob(old_blob);
         }
@@ -1204,15 +1174,13 @@ impl AtomicDrmSurface {
         } else {
             AtomicCommitFlags::TEST_ONLY
         };
-        self.fd
-            .atomic_commit(flags, req.build()?)
-            .map_err(|source| {
-                Error::Access(AccessError {
-                    errmsg: "Error testing state",
-                    dev: self.fd.dev_path(),
-                    source,
-                })
+        self.fd.atomic_commit(flags, req.build()?).map_err(|source| {
+            Error::Access(AccessError {
+                errmsg: "Error testing state",
+                dev: self.fd.dev_path(),
+                source,
             })
+        })
     }
 
     #[instrument(level = "trace", parent = &self.span, skip(self, planes))]
@@ -1278,10 +1246,7 @@ impl AtomicDrmSurface {
                 AtomicCommitFlags::ALLOW_MODESET | AtomicCommitFlags::TEST_ONLY,
                 req.build()?,
             ) {
-                warn!(
-                    "New screen configuration invalid!:\n\t{:?}\n\t{}\n",
-                    req, err
-                );
+                warn!("New screen configuration invalid!:\n\t{:?}\n\t{}\n", req, err);
 
                 return Err(Error::TestFailed(self.crtc));
             } else {
@@ -1312,15 +1277,13 @@ impl AtomicDrmSurface {
             .fd
             .atomic_commit(
                 if event {
-                    // on the atomic api we can modeset and trigger a page_flip event on the same
-                    // call!
+                    // on the atomic api we can modeset and trigger a page_flip event on the same call!
                     AtomicCommitFlags::PAGE_FLIP_EVENT | AtomicCommitFlags::ALLOW_MODESET
                     // we also *should* not need to wait for completion, like with `set_crtc`,
-                    // because we have tested this exact commit already, so we do not expect any
-                    // errors later down the line.
+                    // because we have tested this exact commit already, so we do not expect any errors later down the line.
                     //
-                    // but there is always an exception and `amdgpu` can fail in interesting ways
-                    // with this flag set... https://gitlab.freedesktop.org/drm/amd/-/issues?scope=all&utf8=%E2%9C%93&state=opened&search=drm_atomic_helper_wait_for_flip_done
+                    // but there is always an exception and `amdgpu` can fail in interesting ways with this flag set...
+                    // https://gitlab.freedesktop.org/drm/amd/-/issues?scope=all&utf8=%E2%9C%93&state=opened&search=drm_atomic_helper_wait_for_flip_done
                     //
                     // so we skip this flag:
                     // AtomicCommitFlags::Nonblock,
@@ -1498,25 +1461,18 @@ impl AtomicDrmSurface {
         *self.state.write().unwrap() = if let Some(fd) = fd {
             State::current_state(fd, self.crtc, &mut self.prop_mapping.write().unwrap())?
         } else {
-            State::current_state(
-                &*self.fd,
-                self.crtc,
-                &mut self.prop_mapping.write().unwrap(),
-            )?
+            State::current_state(&*self.fd, self.crtc, &mut self.prop_mapping.write().unwrap())?
         };
 
         // Re-initialize the mode blob which might got lost after suspend/resume
         let mut pending = self.pending.write().unwrap();
-        let blob = self
-            .fd
-            .create_property_blob(&pending.mode)
-            .map_err(|source| {
-                Error::Access(AccessError {
-                    errmsg: "Failed to create Property Blob for mode",
-                    dev: self.fd.dev_path(),
-                    source,
-                })
-            })?;
+        let blob = self.fd.create_property_blob(&pending.mode).map_err(|source| {
+            Error::Access(AccessError {
+                errmsg: "Failed to create Property Blob for mode",
+                dev: self.fd.dev_path(),
+                source,
+            })
+        })?;
 
         let old_blob = std::mem::replace(&mut pending.blob, blob);
         let _ = self.fd.destroy_property_blob(old_blob.into());
@@ -1673,11 +1629,7 @@ impl<'a> AtomicRequest<'a> {
             if let Some(value) = color.colorspace_values.get(&conn) {
                 connector_props.insert("Colorspace", property::Value::Unknown(*value));
             }
-            if self
-                .mapping
-                .conn_prop_handle(conn, "HDR_OUTPUT_METADATA")
-                .is_ok()
-            {
+            if self.mapping.conn_prop_handle(conn, "HDR_OUTPUT_METADATA").is_ok() {
                 connector_props.insert("HDR_OUTPUT_METADATA", color.hdr_blob);
             }
             if let Some(max_bpc) = color.max_bpc {
@@ -1698,11 +1650,7 @@ impl<'a> AtomicRequest<'a> {
             // Default == DRM_MODE_COLORIMETRY_DEFAULT, a kernel uapi constant
             connector_props.insert("Colorspace", property::Value::Unknown(0));
         }
-        if self
-            .mapping
-            .conn_prop_handle(conn, "HDR_OUTPUT_METADATA")
-            .is_ok()
-        {
+        if self.mapping.conn_prop_handle(conn, "HDR_OUTPUT_METADATA").is_ok() {
             connector_props.insert("HDR_OUTPUT_METADATA", property::Value::Blob(0));
         }
         Ok(())
@@ -1768,22 +1716,10 @@ impl<'a> AtomicRequest<'a> {
                 property::Value::UnsignedRange(to_fixed(config.src.size.h) as u64),
             );
 
-            plane_props.insert(
-                "CRTC_X",
-                property::Value::SignedRange(config.dst.loc.x as i64),
-            );
-            plane_props.insert(
-                "CRTC_Y",
-                property::Value::SignedRange(config.dst.loc.y as i64),
-            );
-            plane_props.insert(
-                "CRTC_W",
-                property::Value::UnsignedRange(config.dst.size.w as u64),
-            );
-            plane_props.insert(
-                "CRTC_H",
-                property::Value::UnsignedRange(config.dst.size.h as u64),
-            );
+            plane_props.insert("CRTC_X", property::Value::SignedRange(config.dst.loc.x as i64));
+            plane_props.insert("CRTC_Y", property::Value::SignedRange(config.dst.loc.y as i64));
+            plane_props.insert("CRTC_W", property::Value::UnsignedRange(config.dst.size.w as u64));
+            plane_props.insert("CRTC_H", property::Value::UnsignedRange(config.dst.size.h as u64));
 
             if self.mapping.plane_prop_handle(handle, "rotation").is_ok() {
                 plane_props.insert(
@@ -1806,29 +1742,20 @@ impl<'a> AtomicRequest<'a> {
                     property::Value::UnsignedRange((config.alpha * u16::MAX as f32).round() as u64),
                 );
             } else if config.alpha != 1.0 {
-                // if we are missing the alpha property we can not display any transparent alpha
-                // values
+                // if we are missing the alpha property we can not display any transparent alpha values
                 return Err(Error::UnknownProperty {
                     handle: handle.into(),
                     name: "alpha",
                 });
             }
-            if self
-                .mapping
-                .plane_prop_handle(handle, "FB_DAMAGE_CLIPS")
-                .is_ok()
-            {
+            if self.mapping.plane_prop_handle(handle, "FB_DAMAGE_CLIPS").is_ok() {
                 if let Some(damage) = config.damage_clips.as_ref() {
                     plane_props.insert("FB_DAMAGE_CLIPS", *damage);
                 } else {
                     plane_props.insert("FB_DAMAGE_CLIPS", property::Value::Blob(0));
                 }
             }
-            if self
-                .mapping
-                .plane_prop_handle(handle, "IN_FENCE_FD")
-                .is_ok()
-            {
+            if self.mapping.plane_prop_handle(handle, "IN_FENCE_FD").is_ok() {
                 if let Some(fence) = config.fence.as_ref().map(|f| f.as_raw_fd()) {
                     plane_props.insert("IN_FENCE_FD", property::Value::SignedRange(fence as i64));
                 } else {
@@ -1872,11 +1799,7 @@ impl<'a> AtomicRequest<'a> {
         if self.mapping.plane_prop_handle(plane, "alpha").is_ok() {
             plane_props.insert("alpha", property::Value::UnsignedRange(0xffff));
         }
-        if self
-            .mapping
-            .plane_prop_handle(plane, "FB_DAMAGE_CLIPS")
-            .is_ok()
-        {
+        if self.mapping.plane_prop_handle(plane, "FB_DAMAGE_CLIPS").is_ok() {
             plane_props.insert("FB_DAMAGE_CLIPS", property::Value::Blob(0));
         }
         if self.mapping.plane_prop_handle(plane, "IN_FENCE_FD").is_ok() {
@@ -1900,11 +1823,7 @@ impl<'a> AtomicRequest<'a> {
         }
         for (plane, props) in &self.plane_props {
             for (name, value) in props {
-                req.add_property(
-                    *plane,
-                    self.mapping.plane_prop_handle(*plane, name)?,
-                    *value,
-                );
+                req.add_property(*plane, self.mapping.plane_prop_handle(*plane, name)?, *value);
             }
         }
 
@@ -1963,12 +1882,10 @@ impl<'a> AtomicRequest<'a> {
         // `max bpc` is left alone; there is no meaningful default to restore.
         if let Ok(prop) = self.mapping.conn_prop_handle(conn, "Colorspace") {
             // Default == DRM_MODE_COLORIMETRY_DEFAULT, a kernel uapi constant
-            self.request
-                .add_property(conn, prop, property::Value::Unknown(0));
+            self.request.add_property(conn, prop, property::Value::Unknown(0));
         }
         if let Ok(prop) = self.mapping.conn_prop_handle(conn, "HDR_OUTPUT_METADATA") {
-            self.request
-                .add_property(conn, prop, property::Value::Blob(0));
+            self.request.add_property(conn, prop, property::Value::Blob(0));
         }
         Ok(())
     }
@@ -2106,8 +2023,7 @@ impl<'a> AtomicRequest<'a> {
                     property::Value::UnsignedRange((config.alpha * u16::MAX as f32).round() as u64),
                 );
             } else if config.alpha != 1.0 {
-                // if we are missing the alpha property we can not display any transparent alpha
-                // values
+                // if we are missing the alpha property we can not display any transparent alpha values
                 return Err(Error::UnknownProperty {
                     handle: handle.into(),
                     name: "alpha",
@@ -2117,17 +2033,13 @@ impl<'a> AtomicRequest<'a> {
                 if let Some(damage) = config.damage_clips.as_ref() {
                     self.request.add_property(handle, prop, *damage);
                 } else {
-                    self.request
-                        .add_property(handle, prop, property::Value::Blob(0));
+                    self.request.add_property(handle, prop, property::Value::Blob(0));
                 }
             }
             if let Ok(prop) = self.mapping.plane_prop_handle(handle, "IN_FENCE_FD") {
                 if let Some(fence) = config.fence.as_ref().map(|f| f.as_raw_fd()) {
-                    self.request.add_property(
-                        handle,
-                        prop,
-                        property::Value::SignedRange(fence as i64),
-                    );
+                    self.request
+                        .add_property(handle, prop, property::Value::SignedRange(fence as i64));
                 } else {
                     self.request
                         .add_property(handle, prop, property::Value::SignedRange(-1));
@@ -2216,8 +2128,7 @@ impl<'a> AtomicRequest<'a> {
                 .add_property(plane, prop, property::Value::UnsignedRange(0xffff));
         }
         if let Ok(prop) = self.mapping.plane_prop_handle(plane, "FB_DAMAGE_CLIPS") {
-            self.request
-                .add_property(plane, prop, property::Value::Blob(0));
+            self.request.add_property(plane, prop, property::Value::Blob(0));
         }
         if let Ok(prop) = self.mapping.plane_prop_handle(plane, "IN_FENCE_FD") {
             self.request
@@ -2275,9 +2186,12 @@ impl<'a> AtomicRequest<'a> {
 
 #[cfg(test)]
 mod test {
+    use crate::{
+        backend::drm::surface::atomic::to_fixed,
+        utils::{Physical, Rectangle},
+    };
+
     use super::AtomicDrmSurface;
-    use crate::backend::drm::surface::atomic::to_fixed;
-    use crate::utils::{Physical, Rectangle};
 
     fn is_send<S: Send>() {}
 

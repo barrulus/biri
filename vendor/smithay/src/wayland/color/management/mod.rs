@@ -489,11 +489,7 @@ pub trait ColorManagementHandler {
     /// inside the very callback that created it corrupts wayland-backend's bookkeeping (it
     /// writes the new object's data after the callback returns, which would then be a
     /// use-after-free).
-    fn schedule_image_description_info(
-        &mut self,
-        info: WpImageDescriptionInfoV1,
-        desc: ImageDescription,
-    );
+    fn schedule_image_description_info(&mut self, info: WpImageDescriptionInfoV1, desc: ImageDescription);
 }
 
 /// Sends the information events describing `desc` on `info`, terminating with the destructor
@@ -918,12 +914,7 @@ where
                 };
 
                 let render_intent = match render_intent.into_result() {
-                    Ok(intent)
-                        if state
-                            .color_management_state()
-                            .supported_intents
-                            .contains(&intent) =>
-                    {
+                    Ok(intent) if state.color_management_state().supported_intents.contains(&intent) => {
                         intent
                     }
                     _ => {
@@ -985,9 +976,7 @@ where
                 if let Some(data) = states.data_map.get::<ColorManagementSurfaceData>() {
                     *data.attached.lock().unwrap() = false;
                 }
-                let mut guard = states
-                    .cached_state
-                    .get::<ColorManagementSurfaceCachedState>();
+                let mut guard = states.cached_state.get::<ColorManagementSurfaceCachedState>();
                 let pending = guard.pending();
                 let changed = pending.description.is_some();
                 *pending = ColorManagementSurfaceCachedState::default();
@@ -1009,9 +998,7 @@ fn set_pending_description(
     render_intent: RenderIntent,
 ) -> bool {
     compositor::with_states(surface, |states| {
-        let mut guard = states
-            .cached_state
-            .get::<ColorManagementSurfaceCachedState>();
+        let mut guard = states.cached_state.get::<ColorManagementSurfaceCachedState>();
         let pending = guard.pending();
         let new = ColorManagementSurfaceCachedState {
             description,
@@ -1117,16 +1104,13 @@ where
                     resource.post_error(Error::AlreadySet, "primaries already set");
                     return;
                 }
-                match primaries.into_result().ok().filter(|p| {
-                    state
-                        .color_management_state()
-                        .supported_primaries
-                        .contains(p)
-                }) {
+                match primaries
+                    .into_result()
+                    .ok()
+                    .filter(|p| state.color_management_state().supported_primaries.contains(p))
+                {
                     Some(p) => params.primaries.named = Some(p),
-                    None => {
-                        resource.post_error(Error::InvalidPrimariesNamed, "unsupported primaries")
-                    }
+                    None => resource.post_error(Error::InvalidPrimariesNamed, "unsupported primaries"),
                 }
             }
             Request::SetMasteringLuminance { min_lum, max_lum } => {
@@ -1143,8 +1127,7 @@ where
                 }
                 // min_lum is in 0.0001 cd/m² units, max_lum in cd/m².
                 if u64::from(max_lum) * 10000 <= u64::from(min_lum) {
-                    resource
-                        .post_error(Error::InvalidLuminance, "max L must be greater than min L");
+                    resource.post_error(Error::InvalidLuminance, "max L must be greater than min L");
                     return;
                 }
                 self.lock().unwrap().mastering_luminance = Some((min_lum, max_lum));
@@ -1165,8 +1148,7 @@ where
                     .supported_features
                     .contains(&Feature::SetLuminances)
                 {
-                    resource
-                        .post_error(Error::UnsupportedFeature, "set_luminances is not supported");
+                    resource.post_error(Error::UnsupportedFeature, "set_luminances is not supported");
                     return;
                 }
                 let mut params = self.lock().unwrap();
@@ -1209,8 +1191,7 @@ where
                 }
                 let mut params = self.lock().unwrap();
                 if params.mastering_primaries.is_some() {
-                    resource
-                        .post_error(Error::AlreadySet, "mastering display primaries already set");
+                    resource.post_error(Error::AlreadySet, "mastering display primaries already set");
                     return;
                 }
                 params.mastering_primaries = Some(Chromaticities {
@@ -1238,8 +1219,7 @@ where
                     .supported_features
                     .contains(&Feature::SetPrimaries)
                 {
-                    resource
-                        .post_error(Error::UnsupportedFeature, "set_primaries is not supported");
+                    resource.post_error(Error::UnsupportedFeature, "set_primaries is not supported");
                     return;
                 }
                 let mut params = self.lock().unwrap();
@@ -1593,10 +1573,7 @@ mod tests {
         };
         assert_eq!(bt1886.luminances_or_default(), (100, 100, 100));
         // sRGB defaults for everything else (min is in 0.0001 cd/m² units).
-        assert_eq!(
-            ImageDescription::SRGB.luminances_or_default(),
-            (2_000, 80, 80)
-        );
+        assert_eq!(ImageDescription::SRGB.luminances_or_default(), (2_000, 80, 80));
     }
 
     #[test]
@@ -1620,10 +1597,7 @@ mod tests {
             Chromaticities::from_option(raw_srgb),
             Some(Chromaticities::from_named(Primaries::Srgb))
         );
-        assert_eq!(
-            Chromaticities::from_option(PrimariesOption::default()),
-            None
-        );
+        assert_eq!(Chromaticities::from_option(PrimariesOption::default()), None);
 
         // A description built from set_primaries with sRGB's coordinates is a different
         // record than one built from set_primaries_named(srgb), even though the resolved
@@ -1709,10 +1683,7 @@ mod tests {
     fn points_on_edges_are_contained() {
         let srgb = Chromaticities::from_named(Primaries::Srgb);
         // The midpoint of the red-green edge lies exactly on the triangle boundary.
-        let midpoint = (
-            (srgb.red.0 + srgb.green.0) / 2,
-            (srgb.red.1 + srgb.green.1) / 2,
-        );
+        let midpoint = ((srgb.red.0 + srgb.green.0) / 2, (srgb.red.1 + srgb.green.1) / 2);
         assert!(point_in_triangle(midpoint, srgb.red, srgb.green, srgb.blue));
         // Nudged outwards (up, past the red-green edge) it is not contained.
         assert!(!point_in_triangle(

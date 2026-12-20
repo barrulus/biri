@@ -65,8 +65,8 @@ mod surface;
 
 pub use lock::SessionLockState;
 pub use surface::{
-    ExtLockSurfaceUserData, LockSurface, LockSurfaceAttributes, LockSurfaceCachedState,
-    LockSurfaceConfigure, LockSurfaceData, LockSurfaceState,
+    ExtLockSurfaceUserData, LockSurface, LockSurfaceAttributes, LockSurfaceCachedState, LockSurfaceConfigure,
+    LockSurfaceData, LockSurfaceState,
 };
 
 const MANAGER_VERSION: u32 = 1;
@@ -227,11 +227,7 @@ impl Drop for SessionLocker {
 }
 
 impl SessionLocker {
-    fn new(
-        lock: ExtSessionLockV1,
-        lock_status: Arc<Mutex<LockStatus>>,
-        done: Arc<AtomicBool>,
-    ) -> Self {
+    fn new(lock: ExtSessionLockV1, lock_status: Arc<Mutex<LockStatus>>, done: Arc<AtomicBool>) -> Self {
         Self {
             lock: Some(lock),
             lock_status,

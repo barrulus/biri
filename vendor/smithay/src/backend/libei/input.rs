@@ -1,12 +1,14 @@
 // Implementation of `InputBackend` for reis requests
 
+use reis::{
+    eis,
+    request::{self, DeviceCapability},
+};
 use std::path::PathBuf;
 
-use reis::eis;
-use reis::request::{self, DeviceCapability};
+use crate::backend::input::{self, InputBackend, InputTime, KeyState};
 
 use super::EiInput;
-use crate::backend::input::{self, InputBackend, InputTime, KeyState};
 
 /// Generic ei scroll event
 #[derive(Debug)]

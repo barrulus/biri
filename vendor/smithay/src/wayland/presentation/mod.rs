@@ -4,8 +4,8 @@
 //!
 //! ### Initialization
 //!
-//! To initialize this implementation, create [`PresentationState`], store it in your `State` struct
-//! and implement the required traits, as shown in this example:
+//! To initialize this implementation, create [`PresentationState`], store it in your `State` struct and
+//! implement the required traits, as shown in this example:
 //!
 //! ```
 //! use smithay::wayland::presentation::PresentationState;
@@ -25,9 +25,9 @@
 //!
 //! ### Use the presentation state
 //!
-//! Before sending the frame callbacks you should drain all committed presentation feedback
-//! callbacks. After the associated frame has been presented the callbacks can be marked presented
-//! as shown in the example.
+//! Before sending the frame callbacks you should drain all committed presentation feedback callbacks.
+//! After the associated frame has been presented the callbacks can be marked presented as shown in
+//! the example.
 //!
 //! The [`presentation state`](PresentationFeedbackCachedState) is double-buffered and
 //! can be accessed by using the [`with_states`] function
@@ -72,13 +72,16 @@
 use std::time::Duration;
 
 use wayland_protocols::wp::presentation_time::server::{wp_presentation, wp_presentation_feedback};
-use wayland_server::backend::GlobalId;
-use wayland_server::protocol::wl_surface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak};
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch, Resource, Weak, backend::GlobalId, protocol::wl_surface,
+};
+
+use crate::{
+    output::Output,
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2},
+};
 
 use super::compositor::{Cacheable, with_states};
-use crate::output::Output;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 const EVT_PRESENTED_VARIABLE_SINCE: u32 = 2;
 
@@ -101,10 +104,8 @@ impl PresentationState {
             + 'static,
     {
         PresentationState {
-            global: display.create_global::<D, wp_presentation::WpPresentation, _>(
-                2,
-                PresentationData { clk_id },
-            ),
+            global: display
+                .create_global::<D, wp_presentation::WpPresentation, _>(2, PresentationData { clk_id }),
         }
     }
 
@@ -265,9 +266,7 @@ impl PresentationFeedbackCallback {
         // Clients binding an earlier version shall receive a zero refresh in this case.
         let refresh = match refresh {
             Refresh::Fixed(duration) => duration,
-            Refresh::Variable(duration)
-                if self.callback.version() >= EVT_PRESENTED_VARIABLE_SINCE =>
-            {
+            Refresh::Variable(duration) if self.callback.version() >= EVT_PRESENTED_VARIABLE_SINCE => {
                 duration
             }
             _ => Duration::ZERO,
@@ -281,9 +280,8 @@ impl PresentationFeedbackCallback {
         let seq_hi = (seq >> 32) as u32;
         let seq_lo = (seq & 0xFFFFFFFF) as u32;
 
-        self.callback.presented(
-            tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags,
-        );
+        self.callback
+            .presented(tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags);
     }
 
     /// Mark this callback as discarded
@@ -333,8 +331,7 @@ impl Cacheable for PresentationFeedbackCachedState {
 
         // discard unprocessed callbacks as defined by the spec
         // ...the user did not see the content update because it was superseded...
-        for callback in std::mem::replace(&mut into.callbacks, std::mem::take(&mut self.callbacks))
-        {
+        for callback in std::mem::replace(&mut into.callbacks, std::mem::take(&mut self.callbacks)) {
             callback.discarded();
         }
     }
@@ -343,8 +340,7 @@ impl Cacheable for PresentationFeedbackCachedState {
 impl Drop for PresentationFeedbackCachedState {
     fn drop(&mut self) {
         // discard unprocessed callbacks as defined by the spec
-        // ...the user did not see the content update because it was superseded or its surface
-        // destroyed...
+        // ...the user did not see the content update because it was superseded or its surface destroyed...
         for callback in self.callbacks.drain(..) {
             callback.discarded();
         }

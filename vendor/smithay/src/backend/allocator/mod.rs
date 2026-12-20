@@ -26,17 +26,19 @@ pub mod udmabuf;
 pub mod vulkan;
 
 mod swapchain;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+
+use crate::utils::{Buffer as BufferCoords, Size};
+pub use swapchain::{Slot, Swapchain};
 
 pub use drm_fourcc::{
     DrmFormat as Format, DrmFourcc as Fourcc, DrmModifier as Modifier, DrmVendor as Vendor,
     UnrecognizedFourcc, UnrecognizedVendor,
 };
-pub use swapchain::{Slot, Swapchain};
-
-use crate::utils::{Buffer as BufferCoords, Size};
 
 /// Common trait describing common properties of most types of buffers.
 pub trait Buffer {
@@ -100,14 +102,11 @@ impl<A: Allocator> Allocator for Rc<RefCell<A>> {
         fourcc: Fourcc,
         modifiers: &[Modifier],
     ) -> Result<Self::Buffer, Self::Error> {
-        self.borrow_mut()
-            .create_buffer(width, height, fourcc, modifiers)
+        self.borrow_mut().create_buffer(width, height, fourcc, modifiers)
     }
 }
 
-impl<B: Buffer, E: std::error::Error> Allocator
-    for Box<dyn Allocator<Buffer = B, Error = E> + 'static>
-{
+impl<B: Buffer, E: std::error::Error> Allocator for Box<dyn Allocator<Buffer = B, Error = E> + 'static> {
     type Buffer = B;
     type Error = E;
 

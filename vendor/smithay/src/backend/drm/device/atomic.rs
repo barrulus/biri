@@ -1,17 +1,20 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use drm::control::atomic::AtomicModeReq;
 use drm::control::{
     AtomicCommitFlags, Device as ControlDevice, PropertyValueSet, ResourceHandle, connector, crtc,
     framebuffer, plane, property,
 };
-use tracing::{debug, error, info_span, trace};
 
 use super::DrmDeviceFd;
-use crate::backend::drm::error::{AccessError, Error};
-use crate::utils::DevPath;
+use crate::backend::drm::error::AccessError;
+use crate::{backend::drm::error::Error, utils::DevPath};
+
+use tracing::{debug, error, info_span, trace};
 
 type OldState = (
     Vec<(connector::Handle, PropertyValueSet)>,
@@ -87,11 +90,7 @@ pub struct AtomicDrmDevice {
 }
 
 impl AtomicDrmDevice {
-    pub fn new(
-        fd: DrmDeviceFd,
-        active: Arc<AtomicBool>,
-        disable_connectors: bool,
-    ) -> Result<Self, Error> {
+    pub fn new(fd: DrmDeviceFd, active: Arc<AtomicBool>, disable_connectors: bool) -> Result<Self, Error> {
         let span = info_span!("drm_atomic");
         let mut dev = AtomicDrmDevice {
             fd,
@@ -147,8 +146,7 @@ impl AtomicDrmDevice {
         // The reason is, that certain operations may be racy otherwise. Surfaces can
         // exist on different threads: as a result, we cannot really enumerate the current state
         // (it might be changed on another thread during the enumeration). And commits can fail,
-        // if e.g. a connector is already bound to another surface, which is difficult to analyse at
-        // runtime.
+        // if e.g. a connector is already bound to another surface, which is difficult to analyse at runtime.
         //
         // An easy workaround is to set a known state on device creation, so we can only
         // run into these errors on our own and not because previous compositors left the device
@@ -189,14 +187,9 @@ impl AtomicDrmDevice {
 
         // Make sure the mapping is up to date
         prop_mapping.connectors.clear();
-        map_props(
-            &self.fd,
-            res_handles.connectors(),
-            &mut prop_mapping.connectors,
-        )?;
+        map_props(&self.fd, res_handles.connectors(), &mut prop_mapping.connectors)?;
 
-        // Disable all connectors (otherwise we might run into conflicting commits when restarting
-        // the rendering loop)
+        // Disable all connectors (otherwise we might run into conflicting commits when restarting the rendering loop)
         let mut req = AtomicModeReq::new();
         for conn in res_handles.connectors() {
             let prop = prop_mapping
@@ -285,11 +278,7 @@ impl Drop for AtomicDrmDevice {
 
 // Add all properties of given handles to a given drm resource type to state.
 // You may use this to snapshot the current state of the drm device (fully or partially).
-fn add_props<D, T>(
-    fd: &D,
-    handles: &[T],
-    state: &mut Vec<(T, PropertyValueSet)>,
-) -> Result<(), Error>
+fn add_props<D, T>(fd: &D, handles: &[T], state: &mut Vec<(T, PropertyValueSet)>) -> Result<(), Error>
 where
     D: DevPath + ControlDevice,
     T: ResourceHandle,
@@ -317,8 +306,7 @@ where
 }
 
 /// Create a mapping of property names and handles for given handles of a given drm resource type.
-/// You may use this to easily lookup properties by name instead of going through this procedure
-/// manually.
+/// You may use this to easily lookup properties by name instead of going through this procedure manually.
 pub(in crate::backend::drm) fn map_props<D, T>(
     fd: &D,
     handles: &[T],

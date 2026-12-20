@@ -1,28 +1,29 @@
 //! Type safe native types for safe context/surface creation
 
-use std::fmt::Debug;
-use std::marker::PhantomData;
+#[cfg(feature = "backend_winit")]
+use super::wrap_egl_call_ptr;
+use super::{
+    EGLDevice, SwapBuffersError,
+    display::{DamageSupport, EGLDisplayHandle},
+    ffi, wrap_egl_call_bool,
+};
+#[cfg(feature = "backend_gbm")]
+use crate::utils::DevPath;
+use crate::utils::{Physical, Rectangle};
 #[cfg(feature = "backend_winit")]
 use std::os::raw::c_int;
 use std::os::raw::c_void;
 #[cfg(feature = "backend_gbm")]
 use std::os::unix::io::AsFd;
-use std::sync::Arc;
+use std::{fmt::Debug, marker::PhantomData, sync::Arc};
 
-#[cfg(feature = "backend_gbm")]
-use gbm::{AsRaw, Device as GbmDevice};
 #[cfg(feature = "backend_winit")]
 use wayland_egl as wegl;
 #[cfg(feature = "backend_winit")]
 use winit::window::Window as WinitWindow;
 
-use super::display::{DamageSupport, EGLDisplayHandle};
-#[cfg(feature = "backend_winit")]
-use super::wrap_egl_call_ptr;
-use super::{EGLDevice, SwapBuffersError, ffi, wrap_egl_call_bool};
 #[cfg(feature = "backend_gbm")]
-use crate::utils::DevPath;
-use crate::utils::{Physical, Rectangle};
+use gbm::{AsRaw, Device as GbmDevice};
 
 /// Create a `EGLPlatform<'a>` for the provided platform.
 ///
@@ -137,8 +138,7 @@ pub trait EGLNativeDisplay: Send {
         ffi::egl::WINDOW_BIT as ffi::EGLint
     }
 
-    /// String identifying this native display from its counterparts of the same platform, if
-    /// applicable.
+    /// String identifying this native display from its counterparts of the same platform, if applicable.
     fn identifier(&self) -> Option<String> {
         None
     }
@@ -177,10 +177,7 @@ impl EGLNativeDisplay for Arc<dyn WinitWindow> {
                     egl_platform!(
                         PLATFORM_ANGLE_ANGLE,
                         display,
-                        &[
-                            "EGL_ANGLE_platform_angle",
-                            "EGL_ANGLE_platform_angle_vulkan"
-                        ],
+                        &["EGL_ANGLE_platform_angle", "EGL_ANGLE_platform_angle_vulkan"],
                         vec![
                             ffi::egl::PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE,
                             ffi::egl::PLATFORM_X11_EXT as _,
@@ -230,8 +227,7 @@ impl EGLNativeDisplay for X11DefaultDisplay {
     fn supported_platforms(&self) -> Vec<EGLPlatform<'_>> {
         vec![egl_platform!(
             PLATFORM_X11_EXT,
-            // We pass DEFAULT_DISPLAY (null pointer) because the driver should open a connection
-            // to the X server.
+            // We pass DEFAULT_DISPLAY (null pointer) because the driver should open a connection to the X server.
             ffi::egl::DEFAULT_DISPLAY,
             &["EGL_EXT_platform_x11"]
         )]
@@ -360,8 +356,7 @@ pub unsafe trait EGLNativeSurface: Send {
         .map(|_| ())
     }
 
-    /// String identifying this native surface from its counterparts of the same platform, if
-    /// applicable.
+    /// String identifying this native surface from its counterparts of the same platform, if applicable.
     fn identifier(&self) -> Option<String> {
         None
     }

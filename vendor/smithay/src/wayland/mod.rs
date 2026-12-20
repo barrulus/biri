@@ -9,14 +9,14 @@
 //!
 //! Most utilities provided in this module work in the same way:
 //!
-//! - A module specific `*State` struct will take the wayland display as argument and insert one or
-//!   more globals into it through its constructor.
-//! - The module-`State` will have to be stored inside your global compositor state. (The same type
-//!   you parametrized [`wayland_server::Display`] over.)
-//! - You need to implement a module-specific `*Handler`-trait for your compositor state. This
-//!   implementation will be called when wayland events require custom handling.
-//! - Call the matching `delegate_*!` macro from smithay on your state to implement some required
-//!   `wayland_server` traits.
+//! - A module specific `*State` struct will take the wayland display as argument and
+//!   insert one or more globals into it through its constructor.
+//! - The module-`State` will have to be stored inside your global compositor state.
+//!   (The same type you parametrized [`wayland_server::Display`] over.)
+//! - You need to implement a module-specific `*Handler`-trait for your compositor state.
+//!   This implementation will be called when wayland events require custom handling.
+//! - Call the matching `delegate_*!` macro from smithay on your state to implement
+//!   some required `wayland_server` traits.
 //! - If you want to remove a previously inserted global, just drop the `*State`.
 //!
 //! ## Provided helpers
@@ -45,6 +45,7 @@
 //! are available. This notably plays a key role in HiDPI handling, and more generally notifying
 //! clients about whether they are currently visible or not (allowing them to stop drawing if they
 //! are not, for example).
+//!
 
 pub mod alpha_modifier;
 pub mod background_effect;

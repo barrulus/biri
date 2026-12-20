@@ -1,46 +1,53 @@
 //! Device-wide synchronization helpers
 
-use std::collections::HashMap;
-use std::fmt;
-use std::marker::PhantomData;
-use std::os::fd::AsFd;
-use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError};
+use std::{
+    collections::HashMap,
+    fmt,
+    marker::PhantomData,
+    os::fd::AsFd,
+    sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError},
+};
 
 use drm::control::{self, Mode, connector, crtc};
 use drm_fourcc::{DrmFormat, DrmFourcc, DrmModifier};
 
-use super::compositor::{
-    DrmCompositor, FrameError, FrameFlags, FrameResult, PrimaryPlaneElement, RenderFrameError,
-    RenderFrameErrorType, RenderFrameResult,
+use crate::{
+    backend::{
+        allocator::{
+            Allocator,
+            dmabuf::{AsDmabuf, Dmabuf},
+            gbm::GbmDevice,
+        },
+        renderer::{Bind, Color32F, DebugFlags, Renderer, RendererSuper, Texture, element::RenderElement},
+    },
+    output::OutputModeSource,
 };
-use super::exporter::ExportFramebuffer;
-use super::{DrmDevice, DrmError, Planes};
-use crate::backend::allocator::Allocator;
-use crate::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
-use crate::backend::allocator::gbm::GbmDevice;
-use crate::backend::renderer::element::RenderElement;
-use crate::backend::renderer::{Bind, Color32F, DebugFlags, Renderer, RendererSuper, Texture};
-use crate::output::OutputModeSource;
 
-type CompositorList<A, F, U, G> =
-    Arc<RwLock<HashMap<crtc::Handle, Mutex<DrmCompositor<A, F, U, G>>>>>;
+use super::{
+    DrmDevice, DrmError, Planes,
+    compositor::{
+        DrmCompositor, FrameError, FrameFlags, FrameResult, PrimaryPlaneElement, RenderFrameError,
+        RenderFrameErrorType, RenderFrameResult,
+    },
+    exporter::ExportFramebuffer,
+};
+
+type CompositorList<A, F, U, G> = Arc<RwLock<HashMap<crtc::Handle, Mutex<DrmCompositor<A, F, U, G>>>>>;
 
 /// Provides synchronization between a [`DrmDevice`] and derived [`DrmOutput`]s.
 ///
 /// When working with a single [`DrmDevice`] with multiple outputs and using the [`DrmCompositor`]
 /// for hardware scanout one can quickly run into a set of bandwidth issues, where plane usage on
 /// on [`DrmCompositor`] can cause commits on another to fail. Especially in multi-threaded contexts
-/// these scenarios are difficult to handle as your need information over the state of all outputs
-/// at once.
+/// these scenarios are difficult to handle as your need information over the state of all outputs at once.
 ///
-/// The `DrmOutputManager` provides a way to handle operation commonly affected by this by locking
-/// the whole device, while still providing [`DrmOutput`]-handles to drive individual surfaces.
+/// The `DrmOutputManager` provides a way to handle operation commonly affected by this by locking the
+/// whole device, while still providing [`DrmOutput`]-handles to drive individual surfaces.
 pub struct DrmOutputManager<A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     device: DrmDevice,
@@ -57,8 +64,7 @@ pub struct LockedDrmOutputManager<'a, A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     device: &'a mut DrmDevice,
@@ -77,8 +83,7 @@ where
     <A as Allocator>::Buffer: fmt::Debug,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + fmt::Debug,
     U: fmt::Debug,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + fmt::Debug + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -100,8 +105,7 @@ where
     <A as Allocator>::Buffer: fmt::Debug,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + fmt::Debug,
     U: fmt::Debug,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + fmt::Debug + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -122,8 +126,7 @@ impl<A, F, U, G> DrmOutputManager<A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     /// Access the underlying managed device
@@ -151,8 +154,7 @@ impl<'a, A, F, U, G> LockedDrmOutputManager<'a, A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     /// Access the underlying managed device
@@ -218,8 +220,7 @@ where
     <<A as crate::backend::allocator::Allocator>::Buffer as AsDmabuf>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + std::clone::Clone,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     G: AsFd + std::clone::Clone + 'static,
@@ -229,14 +230,15 @@ where
     ///
     /// - `device` the underlying [`DrmDevice`]
     /// - `allocator` used by created [`DrmOutput`]s for primary plane swapchains.
-    /// - `exporter` used by created [`DrmOutput`]s to create drm framebuffers for the swapchain
-    ///   buffers (and if possible for element buffers) for scan-out.
-    /// - `gbm` device used by created [`DrmOutput`]s for creating buffers for the cursor plane,
-    ///   `None` will disable the cursor plane.
+    /// - `exporter` used by created [`DrmOutput`]s to create drm framebuffers
+    ///   for the swapchain buffers (and if possible for element buffers)
+    ///   for scan-out.
+    /// - `gbm` device used by created [`DrmOutput`]s for creating buffers for the
+    ///   cursor plane, `None` will disable the cursor plane.
     /// - `color_formats` as tested in order when creating a new [`DrmOutput`]
-    /// - `renderer_formats` as reported by the used renderer, used to build the intersection
-    ///   between the possible scan-out formats of the primary plane of created [`DrmOutput`]s and
-    ///   the renderer
+    /// - `renderer_formats` as reported by the used renderer, used to build the
+    ///   intersection between the possible scan-out formats of the
+    ///   primary plane of created [`DrmOutput`]s and the renderer
     pub fn new(
         device: DrmDevice,
         allocator: A,
@@ -283,8 +285,7 @@ where
     <<A as crate::backend::allocator::Allocator>::Buffer as AsDmabuf>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + std::clone::Clone,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     G: AsFd + std::clone::Clone + 'static,
@@ -292,10 +293,9 @@ where
 {
     /// Create a new [`DrmOutput`] for the provided crtc of the underlying device.
     ///
-    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which
-    /// will automatically track the output's mode changes. An [`OutputModeSource::Static`]
-    /// variant should only be used when manually updating modes using
-    /// [`DrmCompositor::set_output_mode_source`].
+    /// The [`OutputModeSource`] can be created from an [`Output`](crate::output::Output), which will automatically track
+    /// the output's mode changes. An [`OutputModeSource::Static`] variant should only be used when
+    /// manually updating modes using [`DrmCompositor::set_output_mode_source`].
     ///
     /// This might cause commits on other surfaces to meet the bandwidth
     /// requirements of the output by temporarily disabling additional planes,
@@ -305,13 +305,10 @@ where
     /// - `mode` - the mode the underlying surface should be initialized with
     /// - `connectors` - the set of connectors the underlying surface should be initialized with
     /// - `output_mode_source`  used to to determine the size, scale and transform
-    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out. `None`
-    ///   will result in the compositor to use all planes as specified by
-    ///   [`DrmSurface::planes`][super::DrmSurface::planes]
-    /// - `renderer` used for compositing, when commits are necessarily to realize bandwidth
-    ///   constraints
-    /// - `render_elements` used for rendering, when commits are necessarily to realize bandwidth
-    ///   constraints
+    /// - `planes` defines which planes the compositor is allowed to use for direct scan-out.
+    ///   `None` will result in the compositor to use all planes as specified by [`DrmSurface::planes`][super::DrmSurface::planes]
+    /// - `renderer` used for compositing, when commits are necessarily to realize bandwidth constraints
+    /// - `render_elements` used for rendering, when commits are necessarily to realize bandwidth constraints
     #[allow(clippy::too_many_arguments)]
     pub fn initialize_output<R, E>(
         &mut self,
@@ -376,18 +373,20 @@ where
         //  Enabling an additional CRTC might fail because the bandwidth
         //  requirement is higher then supported with the current configuration.
         //
-        // * Bandwidth limitation caused by overlay plane usage: Each overlay plane requires some
-        //   certain bandwidth and we only test that during plane assignment implicitly through an
-        //   atomic test. When trying to enable an additional CRTC we might hit some limit and the
-        //   only way to resolve this might be to disable all overlay planes and retry enabling the
-        //   CRTC.
+        // * Bandwidth limitation caused by overlay plane usage:
+        //   Each overlay plane requires some certain bandwidth and we only
+        //   test that during plane assignment implicitly through an atomic test.
+        //   When trying to enable an additional CRTC we might hit some limit and the
+        //   only way to resolve this might be to disable all overlay planes and
+        //   retry enabling the CRTC.
         //
-        // * Bandwidth limitation caused by the primary plane format: Different formats (might)
-        //   require a higher memory bandwidth than others. This also applies to the same fourcc
-        //   with different modifiers. For example the Intel CCS Formats use an additional plane to
-        //   transport meta-data. So if we fail to enable an additional CRTC we might be able to
-        //   resolve the issue by using a different format. Again the only way to know is by trying
-        //   out what works.
+        // * Bandwidth limitation caused by the primary plane format:
+        //   Different formats (might) require a higher memory bandwidth than others.
+        //   This also applies to the same fourcc with different modifiers. For example
+        //   the Intel CCS Formats use an additional plane to transport meta-data.
+        //   So if we fail to enable an additional CRTC we might be able to resolve
+        //   the issue by using a different format. Again the only way to know is by
+        //   trying out what works.
         //
         // So for now we try to disable overlay planes first. If that doesn't work,
         // we set the modifiers to `Invalid` (for now) to give the driver the opportunity
@@ -406,9 +405,7 @@ where
 
                 for compositor in self.compositor.values_mut() {
                     let compositor = compositor.get_mut().unwrap();
-                    if let Err(err) =
-                        render_elements.submit_composited_frame(&mut *compositor, renderer)
-                    {
+                    if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
                         if !matches!(err, DrmOutputManagerError::Frame(FrameError::EmptyFrame)) {
                             return Err(err);
                         }
@@ -468,8 +465,7 @@ where
                                         continue;
                                     }
 
-                                    render_elements
-                                        .submit_composited_frame(&mut *compositor, renderer)?;
+                                    render_elements.submit_composited_frame(&mut *compositor, renderer)?;
                                 }
 
                                 return Err(DrmOutputManagerError::Frame(err));
@@ -480,9 +476,8 @@ where
             }
         };
 
-        // We need to render the new output once to lock in the primary plane as used with the new
-        // format, so we don't hit the bandwidth issue, when downstream potentially uses
-        // `FrameFlags::DEFAULT` immediately after this.
+        // We need to render the new output once to lock in the primary plane as used with the new format, so we don't hit the bandwidth issue,
+        // when downstream potentially uses `FrameFlags::DEFAULT` immediately after this.
 
         let compositor = self.compositor.get_mut(&crtc).unwrap();
         let compositor = compositor.get_mut().unwrap();
@@ -563,9 +558,7 @@ where
             // if so, first lower the bandwidth by disabling planes on all compositors
             for compositor in self.compositor.values_mut() {
                 let compositor = compositor.get_mut().unwrap();
-                if let Err(err) =
-                    render_elements.submit_composited_frame(&mut *compositor, renderer)
-                {
+                if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
                     if !matches!(err, DrmOutputManagerError::Frame(FrameError::EmptyFrame)) {
                         return Err(err);
                     }
@@ -623,8 +616,7 @@ pub struct DrmOutput<A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     compositor: CompositorList<A, F, U, G>,
@@ -639,8 +631,7 @@ where
     <A as Allocator>::Buffer: fmt::Debug,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + fmt::Debug,
     U: fmt::Debug,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     G: AsFd + fmt::Debug + 'static,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -661,8 +652,7 @@ where
     <A as Allocator>::Error: Send + Sync + 'static,
     <<A as Allocator>::Buffer as AsDmabuf>::Error: std::marker::Send + std::marker::Sync + 'static,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + std::clone::Clone,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     G: AsFd + std::clone::Clone + 'static,
@@ -726,15 +716,13 @@ where
     /// retrace duration.
     ///
     /// *Note*: It is your responsibility to synchronize rendering if the [`RenderFrameResult`]
-    /// returned by the previous [`render_frame`](DrmOutput::render_frame) call returns `true` on
-    /// [`RenderFrameResult::needs_sync`].
+    /// returned by the previous [`render_frame`](DrmOutput::render_frame) call returns `true` on [`RenderFrameResult::needs_sync`].
     ///
     /// *Note*: This function needs to be followed up with [`DrmOutput::frame_submitted`]
     /// when a vblank event is received, that denotes successful scan-out of the frame.
     /// Otherwise the underlying swapchain will eventually run out of buffers.
     ///
-    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with
-    /// [`DrmCompositor::frame_submitted`]
+    /// `user_data` can be used to attach some data to a specific buffer and later retrieved with [`DrmCompositor::frame_submitted`]
     pub fn queue_frame(&mut self, user_data: U) -> FrameResult<(), A, F> {
         self.with_compositor(|compositor| compositor.queue_frame(user_data))
     }
@@ -748,8 +736,7 @@ where
     /// retrace duration.
     ///
     /// *Note*: It is your responsibility to synchronize rendering if the [`RenderFrameResult`]
-    /// returned by the previous [`render_frame`](DrmOutput::render_frame) call returns `true` on
-    /// [`RenderFrameResult::needs_sync`].
+    /// returned by the previous [`render_frame`](DrmOutput::render_frame) call returns `true` on [`RenderFrameResult::needs_sync`].
     ///
     /// *Note*: This function should not be followed up with [`DrmOutput::frame_submitted`]
     /// and will not generate a vblank event on the underlying device.
@@ -794,8 +781,7 @@ impl<A, F, U, G> DrmOutput<A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     /// Returns the underlying [`crtc`] of this surface
@@ -818,8 +804,7 @@ impl<A, F, U, G> Drop for DrmOutput<A, F, U, G>
 where
     A: Allocator,
     F: ExportFramebuffer<<A as Allocator>::Buffer>,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     G: AsFd + 'static,
 {
     fn drop(&mut self) {
@@ -829,10 +814,7 @@ where
 }
 
 fn use_mode_internal<'a, A, F, U, G, R, E>(
-    compositor_list: &mut RwLockWriteGuard<
-        'a,
-        HashMap<crtc::Handle, Mutex<DrmCompositor<A, F, U, G>>>,
-    >,
+    compositor_list: &mut RwLockWriteGuard<'a, HashMap<crtc::Handle, Mutex<DrmCompositor<A, F, U, G>>>>,
     crtc: &crtc::Handle,
     mode: Mode,
     allocator: &A,
@@ -847,8 +829,7 @@ where
     <<A as crate::backend::allocator::Allocator>::Buffer as AsDmabuf>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     F: ExportFramebuffer<<A as Allocator>::Buffer> + std::clone::Clone,
-    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer:
-        std::fmt::Debug + Send + Sync + 'static,
+    <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Framebuffer: std::fmt::Debug + Send + Sync + 'static,
     <F as ExportFramebuffer<<A as Allocator>::Buffer>>::Error:
         std::marker::Send + std::marker::Sync + 'static,
     G: AsFd + std::clone::Clone + 'static,
@@ -858,19 +839,10 @@ where
     R::TextureId: Texture + 'static,
     R::Error: Send + Sync + 'static,
 {
-    let res = compositor_list
-        .get(crtc)
-        .unwrap()
-        .lock()
-        .unwrap()
-        .use_mode(mode);
+    let res = compositor_list.get(crtc).unwrap().lock().unwrap().use_mode(mode);
 
     if let Err(err @ FrameError::DrmError(DrmError::TestFailed(_))) = res.as_ref() {
-        tracing::warn!(
-            ?crtc,
-            ?err,
-            "failed to set mode, trying to lower bandwidth usage"
-        );
+        tracing::warn!(?crtc, ?err, "failed to set mode, trying to lower bandwidth usage");
 
         for compositor in compositor_list.values_mut() {
             let compositor = compositor.get_mut().unwrap();
@@ -884,9 +856,7 @@ where
         let compositor = compositor_list.get_mut(crtc).unwrap().get_mut().unwrap();
         match compositor.use_mode(mode) {
             Ok(_) => {
-                if let Err(err) =
-                    render_elements.submit_composited_frame(&mut *compositor, renderer)
-                {
+                if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
                     if !matches!(err, DrmOutputManagerError::Frame(FrameError::EmptyFrame)) {
                         return Err(err);
                     }
@@ -899,11 +869,9 @@ where
                     let compositor = compositor.get_mut().unwrap();
 
                     let current_format = compositor.format();
-                    if let Err(err) = compositor.set_format(
-                        allocator.clone(),
-                        current_format,
-                        [DrmModifier::Invalid],
-                    ) {
+                    if let Err(err) =
+                        compositor.set_format(allocator.clone(), current_format, [DrmModifier::Invalid])
+                    {
                         tracing::warn!(?err, "failed to set new format");
                         continue;
                     }
@@ -1052,15 +1020,11 @@ where
             .render_frame(renderer, elements, *clear_color, FrameFlags::empty())
             .map_err(DrmOutputManagerError::RenderFrame)?;
         if frame_result.needs_sync() {
-            if let PrimaryPlaneElement::Swapchain(primary_swapchain_element) =
-                frame_result.primary_element
-            {
+            if let PrimaryPlaneElement::Swapchain(primary_swapchain_element) = frame_result.primary_element {
                 let _ = primary_swapchain_element.sync.wait();
             }
         }
-        compositor
-            .commit_frame()
-            .map_err(DrmOutputManagerError::Frame)?;
+        compositor.commit_frame().map_err(DrmOutputManagerError::Frame)?;
         Ok(())
     }
 }

@@ -79,18 +79,21 @@
 //! handle their non-wayland counterpart do, but additionally expose ZwpTablet* objects to wayland
 //! clients.
 
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_manager_v2::{self, ZwpTabletManagerV2};
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_seat_v2::ZwpTabletSeatV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_tool_v2::ZwpTabletToolV2;
-use wayland_protocols::wp::tablet::zv2::server::zwp_tablet_v2::ZwpTabletV2;
-use wayland_server::backend::GlobalId;
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New};
+use crate::{
+    input::{
+        Seat, SeatHandler,
+        tablet::{TabletSeat, TabletSeatHandler},
+    },
+    wayland::{Dispatch2, GlobalData, GlobalDispatch2, compositor::CompositorHandler, seat::WaylandFocus},
+};
+use wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
+    zwp_tablet_seat_v2::ZwpTabletSeatV2,
+    zwp_tablet_tool_v2::ZwpTabletToolV2,
+    zwp_tablet_v2::ZwpTabletV2,
+};
 
-use crate::input::tablet::{TabletSeat, TabletSeatHandler};
-use crate::input::{Seat, SeatHandler};
-use crate::wayland::compositor::CompositorHandler;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, backend::GlobalId};
 const MANAGER_VERSION: u32 = 1;
 
 pub(crate) mod tablet;

@@ -4,19 +4,23 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use core::slice;
-use std::collections::HashMap;
-use std::ffi::{CStr, CString};
-use std::marker::PhantomData;
-use std::os::raw::c_char;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError};
-use std::{fmt, mem, ptr};
-
 use glam::{Affine2, Mat3, Vec2};
-use tracing::span::EnteredSpan;
-use tracing::{Level, debug, error, info, info_span, instrument, span, trace, warn};
+use std::{
+    collections::HashMap,
+    ffi::{CStr, CString},
+    fmt,
+    marker::PhantomData,
+    mem,
+    os::raw::c_char,
+    ptr,
+    rc::Rc,
+    sync::{
+        Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError,
+        atomic::{AtomicBool, AtomicPtr, Ordering},
+        mpsc::{self, Sender},
+    },
+};
+use tracing::{Level, debug, error, info, info_span, instrument, span, span::EnteredSpan, trace, warn};
 
 pub mod element;
 mod error;
@@ -29,37 +33,45 @@ mod version;
 
 pub use error::*;
 use format::*;
-use profiler::SpanLocation;
 pub use shaders::*;
 pub use texture::*;
 pub use uniform::*;
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::wl_buffer;
+
+use crate::{backend::renderer::FrameContext, gpu_span_location};
+use profiler::SpanLocation;
 
 use self::version::GlVersion;
-#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
-use super::ImportEgl;
-use super::sync::SyncPoint;
+
 use super::{
     Bind, Blit, BlitFrame, Color32F, ContextId, DebugFlags, ExportMem, Frame, ImportDma, ImportMem,
-    Offscreen, Renderer, RendererSuper, Texture, TextureFilter, TextureMapping,
+    Offscreen, Renderer, RendererSuper, Texture, TextureFilter, TextureMapping, sync::SyncPoint,
 };
+use crate::{
+    backend::{
+        allocator::{
+            Buffer, Format, Fourcc,
+            dmabuf::{Dmabuf, WeakDmabuf},
+            format::{FormatSet, get_bpp, get_opaque, has_alpha},
+        },
+        egl::{
+            EGLContext, EGLDevice, EGLSurface, MakeCurrentError,
+            fence::EGLFence,
+            ffi::egl::{self as ffi_egl, types::EGLImage},
+        },
+    },
+    utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform},
+};
+
+#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
+use super::ImportEgl;
 #[cfg(feature = "wayland_frontend")]
 use super::{ImportDmaWl, ImportMemWl};
-use crate::backend::allocator::dmabuf::{Dmabuf, WeakDmabuf};
-use crate::backend::allocator::format::{FormatSet, get_bpp, get_opaque, has_alpha};
-use crate::backend::allocator::{Buffer, Format, Fourcc};
-use crate::backend::egl::fence::EGLFence;
-use crate::backend::egl::ffi::egl::types::EGLImage;
-use crate::backend::egl::ffi::egl::{self as ffi_egl};
-use crate::backend::egl::{EGLContext, EGLDevice, EGLSurface, MakeCurrentError};
 #[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
 use crate::backend::egl::{Format as EGLFormat, display::EGLBufferReader};
-use crate::backend::renderer::FrameContext;
-use crate::gpu_span_location;
-use crate::utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform};
 #[cfg(feature = "wayland_frontend")]
 use crate::wayland::shm::shm_format_to_fourcc;
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::wl_buffer;
 
 #[allow(clippy::all, missing_docs, missing_debug_implementations)]
 pub mod ffi {
@@ -153,9 +165,8 @@ pub struct GlesTarget<'a>(GlesTargetInternal<'a>);
 #[derive(Debug)]
 enum GlesTargetInternal<'a> {
     Image {
-        // TODO: Ideally we would be able to share the texture between renderers with shared
-        // EGLContexts though. But we definitely don't want to add user data to a dmabuf to
-        // facilitate this. Maybe use the EGLContexts userdata for storing the buffers?
+        // TODO: Ideally we would be able to share the texture between renderers with shared EGLContexts though.
+        // But we definitely don't want to add user data to a dmabuf to facilitate this. Maybe use the EGLContexts userdata for storing the buffers?
         buf: GlesBuffer,
         dmabuf: &'a mut Dmabuf,
     },
@@ -223,9 +234,7 @@ impl GlesTargetInternal<'_> {
 
                 Some((format, true))
             }
-            GlesTargetInternal::Texture { texture, .. } => {
-                Some((texture.0.format?, texture.0.has_alpha))
-            }
+            GlesTargetInternal::Texture { texture, .. } => Some((texture.0.format?, texture.0.has_alpha)),
             GlesTargetInternal::Renderbuffer { buf, .. } => Some((buf.0.format, buf.0.has_alpha)),
         }
     }
@@ -239,12 +248,8 @@ impl GlesTargetInternal<'_> {
             } else {
                 egl.make_current()?;
                 match self {
-                    GlesTargetInternal::Image { buf, .. } => {
-                        gl.BindFramebuffer(ffi::FRAMEBUFFER, buf.0.fbo)
-                    }
-                    GlesTargetInternal::Texture { fbo, .. } => {
-                        gl.BindFramebuffer(ffi::FRAMEBUFFER, *fbo)
-                    }
+                    GlesTargetInternal::Image { buf, .. } => gl.BindFramebuffer(ffi::FRAMEBUFFER, buf.0.fbo),
+                    GlesTargetInternal::Texture { fbo, .. } => gl.BindFramebuffer(ffi::FRAMEBUFFER, *fbo),
                     GlesTargetInternal::Renderbuffer { fbo, .. } => {
                         gl.BindFramebuffer(ffi::FRAMEBUFFER, *fbo)
                     }
@@ -427,8 +432,7 @@ pub struct GlesRenderer {
 /// Leaking this frame will cause a variety of problems:
 /// - It might prevent the frame from synchronizing the rendered framebuffer causing glitches.
 /// - Depending on the bound target this can deadlock, if the same target is used later in any way.
-/// - Additionally parts of the GL state might not be reset correctly, causing unexpected results
-///   for later render commands.
+/// - Additionally parts of the GL state might not be reset correctly, causing unexpected results for later render commands.
 /// - The internal GL context and framebuffer will remain valid, no re-creation will be necessary.
 pub struct GlesFrame<'frame, 'buffer> {
     renderer: &'frame mut GlesRenderer,
@@ -506,11 +510,8 @@ impl GlesRenderer {
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
-    pub unsafe fn supported_capabilities(
-        context: &EGLContext,
-    ) -> Result<Vec<Capability>, GlesError> {
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
+    pub unsafe fn supported_capabilities(context: &EGLContext) -> Result<Vec<Capability>, GlesError> {
         context.make_current()?;
 
         let gl = ffi::Gles2::load_with(|s| crate::backend::egl::get_proc_address(s) as *const _);
@@ -539,8 +540,7 @@ impl GlesRenderer {
             capabilities.push(Capability::Instancing);
             debug!("Instancing is supported");
         }
-        // required to use 8-bit color formats in renderbuffers, we don't deal with anything lower
-        // as a render target
+        // required to use 8-bit color formats in renderbuffers, we don't deal with anything lower as a render target
         if gl_version >= version::GLES_3_0 || exts.iter().any(|ext| ext == "GL_OES_rgb8_rgba8") {
             capabilities.push(Capability::Renderbuffer);
             debug!("Rgba8 Renderbuffers are supported");
@@ -573,8 +573,7 @@ impl GlesRenderer {
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
     ///
     /// See: [`with_capabilities`](Self::with_capabilities) for more information
     pub unsafe fn new(context: EGLContext) -> Result<GlesRenderer, GlesError> {
@@ -583,26 +582,23 @@ impl GlesRenderer {
     }
 
     /// Creates a new OpenGL ES renderer from a given [`EGLContext`]
-    /// with the specified [`Capabilities`](Capability). If a requested [`Capability`] is not
-    /// supported an error will be returned.
+    /// with the specified [`Capabilities`](Capability). If a requested [`Capability`] is not supported an
+    /// error will be returned.
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
     ///
     /// # Implementation details
     ///
-    /// - Texture handles created by the resulting renderer are valid for every rendered created
-    ///   with an `EGLContext` shared with the given one (see `EGLContext::new_shared`) and can be
-    ///   used on any of these renderers.
+    /// - Texture handles created by the resulting renderer are valid for every rendered created with an
+    ///   `EGLContext` shared with the given one (see `EGLContext::new_shared`) and can be used on
+    ///   any of these renderers.
     /// - This renderer has no default framebuffer, use `Bind::bind` before rendering.
-    /// - Shm buffers can be released after a successful import, without the texture handle becoming
-    ///   invalid.
+    /// - Shm buffers can be released after a successful import, without the texture handle becoming invalid.
     /// - Texture filtering starts with Linear-downscaling and Linear-upscaling.
-    /// - If OpenGL ES 3.0 is not available and the underlying [`EGLContext`] is shared, memory
-    ///   textures will insert `glFinish`-calls into the pipeline. Consider not sharing contexts, if
-    ///   OpenGL ES 3 isn't available.
+    /// - If OpenGL ES 3.0 is not available and the underlying [`EGLContext`] is shared, memory textures
+    ///   will insert `glFinish`-calls into the pipeline. Consider not sharing contexts, if OpenGL ES 3 isn't available.
     pub unsafe fn with_capabilities(
         context: EGLContext,
         capabilities: impl IntoIterator<Item = Capability>,
@@ -628,16 +624,13 @@ impl GlesRenderer {
 
         if let Some(missing_capability) = unsupported_capabilities.first() {
             let err = match missing_capability {
-                Capability::Instancing => GlesError::GLExtensionNotSupported(&[
-                    "GL_EXT_instanced_arrays",
-                    "GL_EXT_draw_instanced",
-                ]),
+                Capability::Instancing => {
+                    GlesError::GLExtensionNotSupported(&["GL_EXT_instanced_arrays", "GL_EXT_draw_instanced"])
+                }
                 Capability::Blit | Capability::_10Bit | Capability::Fencing => {
                     GlesError::GLVersionNotSupported(version::GLES_3_0)
                 }
-                Capability::Renderbuffer => {
-                    GlesError::GLExtensionNotSupported(&["GL_OES_rgb8_rgba8"])
-                }
+                Capability::Renderbuffer => GlesError::GLExtensionNotSupported(&["GL_OES_rgb8_rgba8"]),
                 Capability::ExportFence => GlesError::GLExtensionNotSupported(&["GL_OES_EGL_sync"]),
                 Capability::Debug => GlesError::GLExtensionNotSupported(&["GL_KHR_debug"]),
             };
@@ -645,8 +638,7 @@ impl GlesRenderer {
         };
 
         let (gl, gl_version, exts, capabilities, gl_debug_span) = {
-            let gl =
-                ffi::Gles2::load_with(|s| crate::backend::egl::get_proc_address(s) as *const _);
+            let gl = ffi::Gles2::load_with(|s| crate::backend::egl::get_proc_address(s) as *const _);
             let ext_ptr = gl.GetString(ffi::EXTENSIONS) as *const c_char;
             if ext_ptr.is_null() {
                 return Err(GlesError::GLFunctionLoaderError);
@@ -654,8 +646,7 @@ impl GlesRenderer {
 
             let exts = {
                 let p = CStr::from_ptr(ext_ptr);
-                let list =
-                    String::from_utf8(p.to_bytes().to_vec()).unwrap_or_else(|_| String::new());
+                let list = String::from_utf8(p.to_bytes().to_vec()).unwrap_or_else(|_| String::new());
                 list.split(' ').map(|e| e.to_string()).collect::<Vec<_>>()
             };
 
@@ -680,22 +671,15 @@ impl GlesRenderer {
             });
 
             // required for the mandatory wl_shm formats
-            if !exts
-                .iter()
-                .any(|ext| ext == "GL_EXT_texture_format_BGRA8888")
-            {
+            if !exts.iter().any(|ext| ext == "GL_EXT_texture_format_BGRA8888") {
                 return Err(GlesError::GLExtensionNotSupported(&[
                     "GL_EXT_texture_format_BGRA8888",
                 ]));
             }
 
             // required for buffers without linear memory layout
-            if gl_version < version::GLES_3_0
-                && !exts.iter().any(|ext| ext == "GL_EXT_unpack_subimage")
-            {
-                return Err(GlesError::GLExtensionNotSupported(&[
-                    "GL_EXT_unpack_subimage",
-                ]));
+            if gl_version < version::GLES_3_0 && !exts.iter().any(|ext| ext == "GL_EXT_unpack_subimage") {
+                return Err(GlesError::GLExtensionNotSupported(&["GL_EXT_unpack_subimage"]));
             }
 
             let gl_debug_span = if requested_capabilities.contains(&Capability::Debug) {
@@ -711,16 +695,9 @@ impl GlesRenderer {
             (gl, gl_version, exts, requested_capabilities, gl_debug_span)
         };
 
-        let gles_cleanup = context
-            .user_data()
-            .get_or_insert_threadsafe(GlesCleanup::default);
+        let gles_cleanup = context.user_data().get_or_insert_threadsafe(GlesCleanup::default);
 
-        let tex_program = texture_program(
-            &gl,
-            shaders::FRAGMENT_SHADER,
-            &[],
-            gles_cleanup.sender.clone(),
-        )?;
+        let tex_program = texture_program(&gl, shaders::FRAGMENT_SHADER, &[], gles_cleanup.sender.clone())?;
         let solid_program = solid_program(&gl)?;
 
         // Initialize vertices based on drawing methodology.
@@ -846,8 +823,7 @@ impl GlesRenderer {
 
         bind().inspect_err(|_| {
             if let Err(err) = self.unbind() {
-                self.span
-                    .in_scope(|| warn!(?err, "Failed to unbind on err"));
+                self.span.in_scope(|| warn!(?err, "Failed to unbind on err"));
             }
         })
     }
@@ -927,8 +903,8 @@ impl ImportMemWl for GlesRenderer {
             let width = data.width;
             let height = data.height;
             let stride = data.stride;
-            let fourcc = shm_format_to_fourcc(data.format)
-                .ok_or(GlesError::UnsupportedWlPixelFormat(data.format))?;
+            let fourcc =
+                shm_format_to_fourcc(data.format).ok_or(GlesError::UnsupportedWlPixelFormat(data.format))?;
 
             if self.gl_version.major >= 3 {
                 if !SUPPORTED_MEM_FORMATS_3.contains(&fourcc) {
@@ -939,8 +915,8 @@ impl ImportMemWl for GlesRenderer {
             }
 
             let has_alpha = has_alpha(fourcc);
-            let (mut internal_format, read_format, type_) = fourcc_to_gl_formats(fourcc)
-                .ok_or(GlesError::UnsupportedWlPixelFormat(data.format))?;
+            let (mut internal_format, read_format, type_) =
+                fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnsupportedWlPixelFormat(data.format))?;
             if self.gl_version.major == 2 {
                 // es 2.0 doesn't define sized variants
                 internal_format = match internal_format {
@@ -995,16 +971,10 @@ impl ImportMemWl for GlesRenderer {
             unsafe {
                 sync_lock.wait_for_all(&self.gl);
                 self.gl.BindTexture(ffi::TEXTURE_2D, texture.0.texture);
-                self.gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_S,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
-                self.gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_T,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
+                self.gl
+                    .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE as i32);
+                self.gl
+                    .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE as i32);
                 self.gl
                     .PixelStorei(ffi::UNPACK_ROW_LENGTH, stride / pixelsize as i32);
 
@@ -1121,16 +1091,10 @@ impl ImportMem for GlesRenderer {
                 self.egl.make_current()?;
                 self.gl.GenTextures(1, &mut tex);
                 self.gl.BindTexture(ffi::TEXTURE_2D, tex);
-                self.gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_S,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
-                self.gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_T,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
+                self.gl
+                    .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE as i32);
+                self.gl
+                    .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE as i32);
                 self.gl.TexImage2D(
                     ffi::TEXTURE_2D,
                     0,
@@ -1185,9 +1149,8 @@ impl ImportMem for GlesRenderer {
         if texture.0.is_external {
             return Err(GlesError::UnsupportedPixelLayout);
         }
-        let (read_format, type_) =
-            gl_read_for_internal(texture.0.format.expect("We check that before"))
-                .ok_or(GlesError::UnknownPixelFormat)?;
+        let (read_format, type_) = gl_read_for_internal(texture.0.format.expect("We check that before"))
+            .ok_or(GlesError::UnknownPixelFormat)?;
 
         if data.len()
             < (region.size.w * region.size.h) as usize
@@ -1201,18 +1164,11 @@ impl ImportMem for GlesRenderer {
             self.egl.make_current()?;
             sync_lock.wait_for_all(&self.gl);
             self.gl.BindTexture(ffi::TEXTURE_2D, texture.0.texture);
-            self.gl.TexParameteri(
-                ffi::TEXTURE_2D,
-                ffi::TEXTURE_WRAP_S,
-                ffi::CLAMP_TO_EDGE as i32,
-            );
-            self.gl.TexParameteri(
-                ffi::TEXTURE_2D,
-                ffi::TEXTURE_WRAP_T,
-                ffi::CLAMP_TO_EDGE as i32,
-            );
             self.gl
-                .PixelStorei(ffi::UNPACK_ROW_LENGTH, texture.0.size.w);
+                .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE as i32);
+            self.gl
+                .TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE as i32);
+            self.gl.PixelStorei(ffi::UNPACK_ROW_LENGTH, texture.0.size.w);
             self.gl.PixelStorei(ffi::UNPACK_SKIP_PIXELS, region.loc.x);
             self.gl.PixelStorei(ffi::UNPACK_SKIP_ROWS, region.loc.y);
             self.gl.TexSubImage2D(
@@ -1286,9 +1242,7 @@ impl ImportEgl for GlesRenderer {
 
         if self.egl_reader().is_none() {
             return Err(GlesError::EGLBufferAccessError(
-                crate::backend::egl::BufferAccessError::NotManaged(
-                    crate::backend::egl::EGLError::BadDisplay,
-                ),
+                crate::backend::egl::BufferAccessError::NotManaged(crate::backend::egl::EGLError::BadDisplay),
             ));
         }
 
@@ -1304,11 +1258,7 @@ impl ImportEgl for GlesRenderer {
             .egl_buffer_contents(buffer)
             .map_err(GlesError::EGLBufferAccessError)?;
 
-        let tex = self.import_egl_image(
-            egl.image(0).unwrap(),
-            egl.format == EGLFormat::External,
-            None,
-        )?;
+        let tex = self.import_egl_image(egl.image(0).unwrap(), egl.format == EGLFormat::External, None)?;
 
         let texture = GlesTexture(Arc::new(GlesTextureInternal {
             texture: tex,
@@ -1343,46 +1293,41 @@ impl ImportDma for GlesRenderer {
             return Err(GlesError::GLExtensionNotSupported(&["GL_OES_EGL_image"]));
         }
 
-        self.existing_dmabuf_texture(buffer)?
-            .map(Ok)
-            .unwrap_or_else(|| {
-                let is_external = !self.egl.dmabuf_render_formats().contains(&buffer.format());
-                let image = self
-                    .egl
-                    .display()
-                    .create_image_from_dmabuf(buffer)
-                    .map_err(GlesError::BindBufferEGLError)?;
+        self.existing_dmabuf_texture(buffer)?.map(Ok).unwrap_or_else(|| {
+            let is_external = !self.egl.dmabuf_render_formats().contains(&buffer.format());
+            let image = self
+                .egl
+                .display()
+                .create_image_from_dmabuf(buffer)
+                .map_err(GlesError::BindBufferEGLError)?;
 
-                let tex = match self.import_egl_image(image, is_external, None) {
-                    Ok(tex) => tex,
-                    Err(err) => {
-                        unsafe {
-                            ffi_egl::DestroyImageKHR(
-                                **self.egl.display().get_display_handle(),
-                                image,
-                            );
-                        }
-                        return Err(err);
+            let tex = match self.import_egl_image(image, is_external, None) {
+                Ok(tex) => tex,
+                Err(err) => {
+                    unsafe {
+                        ffi_egl::DestroyImageKHR(**self.egl.display().get_display_handle(), image);
                     }
-                };
-                let format = fourcc_to_gl_formats(buffer.format().code)
-                    .map(|(internal, _, _)| internal)
-                    .unwrap_or(ffi::RGBA8);
-                let has_alpha = has_alpha(buffer.format().code);
-                let texture = GlesTexture(Arc::new(GlesTextureInternal {
-                    texture: tex,
-                    sync: RwLock::default(),
-                    format: Some(format),
-                    has_alpha,
-                    is_external,
-                    y_inverted: buffer.y_inverted(),
-                    size: buffer.size(),
-                    egl_images: Some(vec![image]),
-                    destruction_callback_sender: self.gles_cleanup().sender.clone(),
-                }));
-                self.dmabuf_cache.insert(buffer.weak(), texture.clone());
-                Ok(texture)
-            })
+                    return Err(err);
+                }
+            };
+            let format = fourcc_to_gl_formats(buffer.format().code)
+                .map(|(internal, _, _)| internal)
+                .unwrap_or(ffi::RGBA8);
+            let has_alpha = has_alpha(buffer.format().code);
+            let texture = GlesTexture(Arc::new(GlesTextureInternal {
+                texture: tex,
+                sync: RwLock::default(),
+                format: Some(format),
+                has_alpha,
+                is_external,
+                y_inverted: buffer.y_inverted(),
+                size: buffer.size(),
+                egl_images: Some(vec![image]),
+                destruction_callback_sender: self.gles_cleanup().sender.clone(),
+            }));
+            self.dmabuf_cache.insert(buffer.weak(), texture.clone());
+            Ok(texture)
+        })
     }
 
     fn dmabuf_formats(&self) -> FormatSet {
@@ -1459,8 +1404,7 @@ impl ExportMem for GlesRenderer {
         target.0.make_current(&self.gl, &self.egl)?;
 
         let (_, has_alpha) = target.0.format().ok_or(GlesError::UnknownPixelFormat)?;
-        let (_, format, layout) =
-            fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
+        let (_, format, layout) = fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
         let bpp = gl_bpp(format, layout).ok_or(GlesError::UnsupportedPixelLayout)? / 8;
 
         let mut pbo = 0;
@@ -1503,13 +1447,11 @@ impl ExportMem for GlesRenderer {
             }),
             err => {
                 unsafe { self.gl.DeleteBuffers(1, &pbo) };
-                Err(
-                    if matches!(err, ffi::INVALID_ENUM | ffi::INVALID_OPERATION) {
-                        GlesError::UnsupportedPixelFormat(fourcc)
-                    } else {
-                        GlesError::UnknownPixelFormat
-                    },
-                )
+                Err(if matches!(err, ffi::INVALID_ENUM | ffi::INVALID_OPERATION) {
+                    GlesError::UnsupportedPixelFormat(fourcc)
+                } else {
+                    GlesError::UnknownPixelFormat
+                })
             }
         }
     }
@@ -1531,8 +1473,7 @@ impl ExportMem for GlesRenderer {
         let target = self.bind_texture(texture)?;
         target.0.make_current(&self.gl, &self.egl)?;
 
-        let (_, format, layout) =
-            fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
+        let (_, format, layout) = fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
         let bpp = gl_bpp(format, layout).expect("We check the format before") / 8;
 
         let err = unsafe {
@@ -1572,13 +1513,11 @@ impl ExportMem for GlesRenderer {
             }),
             err => {
                 unsafe { self.gl.DeleteBuffers(1, &pbo) };
-                Err(
-                    if matches!(err, ffi::INVALID_ENUM | ffi::INVALID_OPERATION) {
-                        GlesError::UnsupportedPixelFormat(fourcc)
-                    } else {
-                        GlesError::UnknownPixelFormat
-                    },
-                )
+                Err(if matches!(err, ffi::INVALID_ENUM | ffi::INVALID_OPERATION) {
+                    GlesError::UnsupportedPixelFormat(fourcc)
+                } else {
+                    GlesError::UnknownPixelFormat
+                })
             }
         }
     }
@@ -1599,14 +1538,10 @@ impl ExportMem for GlesRenderer {
         let mapping_ptr = texture_mapping.mapping.load(Ordering::SeqCst);
         let ptr = if mapping_ptr.is_null() {
             unsafe {
-                self.gl
-                    .BindBuffer(ffi::PIXEL_PACK_BUFFER, texture_mapping.pbo);
-                let ptr = self.gl.MapBufferRange(
-                    ffi::PIXEL_PACK_BUFFER,
-                    0,
-                    len as isize,
-                    ffi::MAP_READ_BIT,
-                );
+                self.gl.BindBuffer(ffi::PIXEL_PACK_BUFFER, texture_mapping.pbo);
+                let ptr = self
+                    .gl
+                    .MapBufferRange(ffi::PIXEL_PACK_BUFFER, 0, len as isize, ffi::MAP_READ_BIT);
                 self.gl.BindBuffer(ffi::PIXEL_PACK_BUFFER, 0);
 
                 if ptr.is_null() {
@@ -1693,10 +1628,7 @@ impl Bind<Dmabuf> for GlesRenderer {
                         if status != ffi::FRAMEBUFFER_COMPLETE {
                             self.gl.DeleteFramebuffers(1, &mut fbo as *mut _);
                             self.gl.DeleteRenderbuffers(1, &mut rbo as *mut _);
-                            ffi_egl::DestroyImageKHR(
-                                **self.egl.display().get_display_handle(),
-                                image,
-                            );
+                            ffi_egl::DestroyImageKHR(**self.egl.display().get_display_handle(), image);
                             return Err(GlesError::FramebufferBindingError);
                         }
                         let buf = GlesBuffer(Rc::new(GlesBufferInner {
@@ -1718,8 +1650,7 @@ impl Bind<Dmabuf> for GlesRenderer {
 
         bind(dmabuf).inspect_err(|_| {
             if let Err(err) = self.unbind() {
-                self.span
-                    .in_scope(|| warn!(?err, "Failed to unbind on err"));
+                self.span.in_scope(|| warn!(?err, "Failed to unbind on err"));
             }
         })
     }
@@ -1736,10 +1667,7 @@ impl Bind<GlesTexture> for GlesRenderer {
 }
 
 impl Bind<GlesRenderbuffer> for GlesRenderer {
-    fn bind<'a>(
-        &mut self,
-        renderbuffer: &'a mut GlesRenderbuffer,
-    ) -> Result<GlesTarget<'a>, GlesError> {
+    fn bind<'a>(&mut self, renderbuffer: &'a mut GlesRenderbuffer) -> Result<GlesTarget<'a>, GlesError> {
         unsafe {
             self.egl.make_current()?;
         }
@@ -1749,8 +1677,7 @@ impl Bind<GlesRenderbuffer> for GlesRenderer {
             unsafe {
                 self.gl.GenFramebuffers(1, &mut fbo as *mut _);
                 self.gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
-                self.gl
-                    .BindRenderbuffer(ffi::RENDERBUFFER, renderbuffer.0.rbo);
+                self.gl.BindRenderbuffer(ffi::RENDERBUFFER, renderbuffer.0.rbo);
                 self.gl.FramebufferRenderbuffer(
                     ffi::FRAMEBUFFER,
                     ffi::COLOR_ATTACHMENT0,
@@ -1775,8 +1702,7 @@ impl Bind<GlesRenderbuffer> for GlesRenderer {
 
         bind(renderbuffer).inspect_err(|_| {
             if let Err(err) = self.unbind() {
-                self.span
-                    .in_scope(|| warn!(?err, "Failed to unbind on err"));
+                self.span.in_scope(|| warn!(?err, "Failed to unbind on err"));
             }
         })
     }
@@ -2013,8 +1939,7 @@ impl Drop for GlesRenderer {
             if self.egl.make_current().is_ok() {
                 self.gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
                 self.gl.DeleteProgram(self.solid_program.program);
-                self.gl
-                    .DeleteBuffers(self.vbos.len() as i32, self.vbos.as_ptr());
+                self.gl.DeleteBuffers(self.vbos.len() as i32, self.vbos.as_ptr());
 
                 self.profiler.cleanup(Some(&self.gl));
 
@@ -2072,11 +1997,7 @@ impl GlesRenderer {
     ///
     /// Sets up a GPU profiling span, calls [`with_context()`](Self::with_context), then finishes
     /// the span, calls `glFlush()` and synchronizes the CPU/GPU timestamp.
-    pub fn with_profiled_context<F, R>(
-        &mut self,
-        location: SpanLocation,
-        func: F,
-    ) -> Result<R, GlesError>
+    pub fn with_profiled_context<F, R>(&mut self, location: SpanLocation, func: F) -> Result<R, GlesError>
     where
         F: FnOnce(&ffi::Gles2) -> R,
     {
@@ -2108,15 +2029,12 @@ impl GlesRenderer {
     /// - *varying* v_coords `vec2` - contains the position from the vertex shader
     /// - *uniform* size `vec2` - size of the viewport in pixels
     /// - *uniform* alpha `float` - for the alpha value passed by the renderer
-    /// - *uniform* tint `float` - for the tint passed by the renderer (either 0.0 or 1.0) - only if
-    ///   `DEBUG_FLAGS` was defined
+    /// - *uniform* tint `float` - for the tint passed by the renderer (either 0.0 or 1.0) - only if `DEBUG_FLAGS` was defined
     ///
-    /// Additional uniform values can be defined by passing `UniformName`s to the
-    /// `additional_uniforms` argument and can then be set in functions utilizing
-    /// `GlesPixelProgram` (like [`GlesFrame::render_pixel_shader_to`]).
+    /// Additional uniform values can be defined by passing `UniformName`s to the `additional_uniforms` argument
+    /// and can then be set in functions utilizing `GlesPixelProgram` (like [`GlesFrame::render_pixel_shader_to`]).
     ///
-    /// The shader must **not** contain a `#version` directive. It will be interpreted as version
-    /// 100.
+    /// The shader must **not** contain a `#version` directive. It will be interpreted as version 100.
     ///
     /// ## Panics
     ///
@@ -2132,13 +2050,8 @@ impl GlesRenderer {
 
         let shader = format!("#version 100\n{}", src.as_ref());
         let program = unsafe { link_program(&self.gl, shaders::VERTEX_SHADER, &shader)? };
-        let debug_shader = format!(
-            "#version 100\n#define {}\n{}",
-            shaders::DEBUG_FLAGS,
-            src.as_ref()
-        );
-        let debug_program =
-            unsafe { link_program(&self.gl, shaders::VERTEX_SHADER, &debug_shader)? };
+        let debug_shader = format!("#version 100\n#define {}\n{}", shaders::DEBUG_FLAGS, src.as_ref());
+        let debug_program = unsafe { link_program(&self.gl, shaders::VERTEX_SHADER, &debug_shader)? };
 
         let vert = c"vert";
         let vert_position = c"vert_position";
@@ -2155,10 +2068,9 @@ impl GlesRenderer {
                     uniform_matrix: self
                         .gl
                         .GetUniformLocation(program, matrix.as_ptr() as *const ffi::types::GLchar),
-                    uniform_tex_matrix: self.gl.GetUniformLocation(
-                        program,
-                        tex_matrix.as_ptr() as *const ffi::types::GLchar,
-                    ),
+                    uniform_tex_matrix: self
+                        .gl
+                        .GetUniformLocation(program, tex_matrix.as_ptr() as *const ffi::types::GLchar),
                     uniform_alpha: self
                         .gl
                         .GetUniformLocation(program, alpha.as_ptr() as *const ffi::types::GLchar),
@@ -2168,19 +2080,16 @@ impl GlesRenderer {
                     attrib_vert: self
                         .gl
                         .GetAttribLocation(program, vert.as_ptr() as *const ffi::types::GLchar),
-                    attrib_position: self.gl.GetAttribLocation(
-                        program,
-                        vert_position.as_ptr() as *const ffi::types::GLchar,
-                    ),
+                    attrib_position: self
+                        .gl
+                        .GetAttribLocation(program, vert_position.as_ptr() as *const ffi::types::GLchar),
                     additional_uniforms: additional_uniforms
                         .iter()
                         .map(|uniform| {
-                            let name = CString::new(uniform.name.as_bytes())
-                                .expect("Interior null in name");
-                            let location = self.gl.GetUniformLocation(
-                                program,
-                                name.as_ptr() as *const ffi::types::GLchar,
-                            );
+                            let name = CString::new(uniform.name.as_bytes()).expect("Interior null in name");
+                            let location = self
+                                .gl
+                                .GetUniformLocation(program, name.as_ptr() as *const ffi::types::GLchar);
                             (
                                 uniform.name.clone().into_owned(),
                                 UniformDesc {
@@ -2193,26 +2102,21 @@ impl GlesRenderer {
                 },
                 debug: GlesPixelProgramInternal {
                     program: debug_program,
-                    uniform_matrix: self.gl.GetUniformLocation(
-                        debug_program,
-                        matrix.as_ptr() as *const ffi::types::GLchar,
-                    ),
-                    uniform_tex_matrix: self.gl.GetUniformLocation(
-                        debug_program,
-                        tex_matrix.as_ptr() as *const ffi::types::GLchar,
-                    ),
-                    uniform_alpha: self.gl.GetUniformLocation(
-                        debug_program,
-                        alpha.as_ptr() as *const ffi::types::GLchar,
-                    ),
-                    uniform_size: self.gl.GetUniformLocation(
-                        debug_program,
-                        size.as_ptr() as *const ffi::types::GLchar,
-                    ),
-                    attrib_vert: self.gl.GetAttribLocation(
-                        debug_program,
-                        vert.as_ptr() as *const ffi::types::GLchar,
-                    ),
+                    uniform_matrix: self
+                        .gl
+                        .GetUniformLocation(debug_program, matrix.as_ptr() as *const ffi::types::GLchar),
+                    uniform_tex_matrix: self
+                        .gl
+                        .GetUniformLocation(debug_program, tex_matrix.as_ptr() as *const ffi::types::GLchar),
+                    uniform_alpha: self
+                        .gl
+                        .GetUniformLocation(debug_program, alpha.as_ptr() as *const ffi::types::GLchar),
+                    uniform_size: self
+                        .gl
+                        .GetUniformLocation(debug_program, size.as_ptr() as *const ffi::types::GLchar),
+                    attrib_vert: self
+                        .gl
+                        .GetAttribLocation(debug_program, vert.as_ptr() as *const ffi::types::GLchar),
                     attrib_position: self.gl.GetAttribLocation(
                         debug_program,
                         vert_position.as_ptr() as *const ffi::types::GLchar,
@@ -2220,8 +2124,7 @@ impl GlesRenderer {
                     additional_uniforms: additional_uniforms
                         .iter()
                         .map(|uniform| {
-                            let name = CString::new(uniform.name.as_bytes())
-                                .expect("Interior null in name");
+                            let name = CString::new(uniform.name.as_bytes()).expect("Interior null in name");
                             let location = self.gl.GetUniformLocation(
                                 debug_program,
                                 name.as_ptr() as *const ffi::types::GLchar,
@@ -2244,12 +2147,10 @@ impl GlesRenderer {
         }
     }
 
-    /// Compile a custom texture shader for rendering with [`GlesFrame::render_texture`] or
-    /// [`GlesFrame::render_texture_from_to`].
+    /// Compile a custom texture shader for rendering with [`GlesFrame::render_texture`] or [`GlesFrame::render_texture_from_to`].
     ///
     /// They need to handle the following #define variants:
-    /// - `EXTERNAL` uses samplerExternalOES instead of sampler2D, requires the
-    ///   GL_OES_EGL_image_external extension
+    /// - `EXTERNAL` uses samplerExternalOES instead of sampler2D, requires the GL_OES_EGL_image_external extension
     /// - `NO_ALPHA` needs to ignore the alpha channel of the texture and replace it with 1.0
     /// - `DEBUG_FLAGS` see below
     ///
@@ -2257,16 +2158,12 @@ impl GlesRenderer {
     /// - *varying* v_coords `vec2` - contains the position from the vertex shader
     /// - *uniform* tex `sample2d` - texture sampler
     /// - *uniform* alpha `float` - for the alpha value passed by the renderer
-    /// - *uniform* tint `float` - for the tint passed by the renderer (either 0.0 or 1.0) - only if
-    ///   `DEBUG_FLAGS` was defined
+    /// - *uniform* tint `float` - for the tint passed by the renderer (either 0.0 or 1.0) - only if `DEBUG_FLAGS` was defined
     ///
-    /// Additional uniform values can be defined by passing `UniformName`s to the
-    /// `additional_uniforms` argument and can then be set in functions utilizing
-    /// `GlesTexProgram` (like [`GlesFrame::render_texture`] or
-    /// [`GlesFrame::render_texture_from_to`]).
+    /// Additional uniform values can be defined by passing `UniformName`s to the `additional_uniforms` argument
+    /// and can then be set in functions utilizing `GlesTexProgram` (like [`GlesFrame::render_texture`] or [`GlesFrame::render_texture_from_to`]).
     ///
-    /// The shader must contain a line only containing `//_DEFINES`. It will be replaced by the
-    /// renderer with corresponding `#define` directives.
+    /// The shader must contain a line only containing `//_DEFINES`. It will be replaced by the renderer with corresponding `#define` directives.
     ///
     /// ## Panics
     ///
@@ -2308,10 +2205,7 @@ impl GlesRenderer {
     /// Solid colors are drawn by a fixed shader that custom texture programs cannot affect;
     /// this hook lets compositors color-manage them (e.g. encode into an HDR blend space).
     /// `None` (the default) draws colors unmodified.
-    pub fn set_solid_color_transform(
-        &mut self,
-        transform: Option<Box<dyn Fn(Color32F) -> Color32F>>,
-    ) {
+    pub fn set_solid_color_transform(&mut self, transform: Option<Box<dyn Fn(Color32F) -> Color32F>>) {
         self.solid_color_transform = transform;
     }
 }
@@ -2337,11 +2231,7 @@ impl GlesFrame<'_, '_> {
     ///
     /// Calls [`with_context()`](Self::with_context) inside
     /// [`with_gpu_span()`](Self::with_gpu_span).
-    pub fn with_profiled_context<F, R>(
-        &mut self,
-        location: SpanLocation,
-        func: F,
-    ) -> Result<R, GlesError>
+    pub fn with_profiled_context<F, R>(&mut self, location: SpanLocation, func: F) -> Result<R, GlesError>
     where
         F: FnOnce(&ffi::Gles2) -> R,
     {
@@ -2424,9 +2314,7 @@ impl Renderer for GlesRenderer {
         }
 
         // Handle the width/height swap when the output is rotated by 90°/270°.
-        if let Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 =
-            transform
-        {
+        if let Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 = transform {
             mem::swap(&mut output_size.w, &mut output_size.h);
         }
 
@@ -2600,9 +2488,7 @@ impl Frame for GlesFrame<'_, '_> {
 
         unsafe {
             self.renderer.gl.Enable(ffi::BLEND);
-            self.renderer
-                .gl
-                .BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+            self.renderer.gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
         }
         self.renderer.profiler.exit(&self.renderer.gl, scope);
 
@@ -2638,9 +2524,7 @@ impl Frame for GlesFrame<'_, '_> {
         if is_opaque {
             unsafe {
                 self.renderer.gl.Enable(ffi::BLEND);
-                self.renderer
-                    .gl
-                    .BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+                self.renderer.gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
             }
         }
         self.renderer.profiler.exit(&self.renderer.gl, scope);
@@ -2726,9 +2610,7 @@ impl GlesFrame<'_, '_> {
             self.renderer.profiler.exit(&self.renderer.gl, scope);
         }
 
-        self.renderer
-            .profiler
-            .exit(&self.renderer.gl, finish_gpu_span);
+        self.renderer.profiler.exit(&self.renderer.gl, finish_gpu_span);
         if let Some(span) = self.gpu_span.take() {
             self.renderer.profiler.exit(&self.renderer.gl, span);
         }
@@ -2751,12 +2633,10 @@ impl GlesFrame<'_, '_> {
 
     /// Overrides the default texture shader used, if none is specified.
     ///
-    /// This affects calls to [`Frame::render_texture_at`] or [`Frame::render_texture_from_to`] as
-    /// well as calls to [`GlesFrame::render_texture_from_to`] or [`GlesFrame::render_texture`],
-    /// if the passed in `program` is `None`.
+    /// This affects calls to [`Frame::render_texture_at`] or [`Frame::render_texture_from_to`] as well as
+    /// calls to [`GlesFrame::render_texture_from_to`] or [`GlesFrame::render_texture`], if the passed in `program` is `None`.
     ///
-    /// Override is active only for the lifetime of this `GlesFrame` and can be reset via
-    /// [`GlesFrame::clear_tex_program_override`].
+    /// Override is active only for the lifetime of this `GlesFrame` and can be reset via [`GlesFrame::clear_tex_program_override`].
     pub fn override_default_tex_program(
         &mut self,
         program: GlesTexProgram,
@@ -2765,8 +2645,7 @@ impl GlesFrame<'_, '_> {
         self.tex_program_override = Some((program, additional_uniforms));
     }
 
-    /// Resets a texture shader override previously set by
-    /// [`GlesFrame::override_default_tex_program`].
+    /// Resets a texture shader override previously set by [`GlesFrame::override_default_tex_program`].
     pub fn clear_tex_program_override(&mut self) {
         self.tex_program_override = None;
     }
@@ -2787,8 +2666,7 @@ impl GlesFrame<'_, '_> {
         self.tex_program_override = program_override;
     }
 
-    /// Draw a solid color to the current target at the specified destination with the specified
-    /// color.
+    /// Draw a solid color to the current target at the specified destination with the specified color.
     #[instrument(level = "trace", skip(self), parent = &self.span)]
     #[profiling::function]
     pub fn draw_solid(
@@ -2812,48 +2690,42 @@ impl GlesFrame<'_, '_> {
         // prepare the vertices
         self.renderer.vertices.clear();
         if self.renderer.capabilities.contains(&Capability::Instancing) {
-            self.renderer
-                .vertices
-                .extend(damage.iter().flat_map(|rect| {
-                    let dest_size = dest.size;
+            self.renderer.vertices.extend(damage.iter().flat_map(|rect| {
+                let dest_size = dest.size;
 
-                    let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                    let rect_clamped_size = rect.size.clamp(
-                        (0, 0),
-                        (dest_size.to_point() - rect_constrained_loc).to_size(),
-                    );
+                let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
+                let rect_clamped_size = rect
+                    .size
+                    .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
 
-                    let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                [
+                    (dest.loc.x + rect.loc.x) as f32,
+                    (dest.loc.y + rect.loc.y) as f32,
+                    rect.size.w as f32,
+                    rect.size.h as f32,
+                ]
+            }))
+        } else {
+            self.renderer.vertices.extend(damage.iter().flat_map(|rect| {
+                let dest_size = dest.size;
+
+                let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
+                let rect_clamped_size = rect
+                    .size
+                    .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
+
+                let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                // Add the 4 f32s per damage rectangle for each of the 6 vertices.
+                (0..6).flat_map(move |_| {
                     [
                         (dest.loc.x + rect.loc.x) as f32,
                         (dest.loc.y + rect.loc.y) as f32,
                         rect.size.w as f32,
                         rect.size.h as f32,
                     ]
-                }))
-        } else {
-            self.renderer
-                .vertices
-                .extend(damage.iter().flat_map(|rect| {
-                    let dest_size = dest.size;
-
-                    let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                    let rect_clamped_size = rect.size.clamp(
-                        (0, 0),
-                        (dest_size.to_point() - rect_constrained_loc).to_size(),
-                    );
-
-                    let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
-                    // Add the 4 f32s per damage rectangle for each of the 6 vertices.
-                    (0..6).flat_map(move |_| {
-                        [
-                            (dest.loc.x + rect.loc.x) as f32,
-                            (dest.loc.y + rect.loc.y) as f32,
-                            rect.size.w as f32,
-                            rect.size.h as f32,
-                        ]
-                    })
-                }));
+                })
+            }));
         }
 
         let gl = &self.renderer.gl;
@@ -2919,10 +2791,7 @@ impl GlesFrame<'_, '_> {
                         ffi::FLOAT,
                         ffi::FALSE,
                         0,
-                        self.renderer
-                            .vertices
-                            .as_ptr()
-                            .add((i + 1) as usize * 60 * 4) as *const _,
+                        self.renderer.vertices.as_ptr().add((i + 1) as usize * 60 * 4) as *const _,
                     );
                 }
 
@@ -2938,8 +2807,8 @@ impl GlesFrame<'_, '_> {
         Ok(())
     }
 
-    /// Render part of a texture as given by src to the current target into the rectangle described
-    /// by dst as a flat 2d-plane after applying the inverse of the given transformation.
+    /// Render part of a texture as given by src to the current target into the rectangle described by dst
+    /// as a flat 2d-plane after applying the inverse of the given transformation.
     /// (Meaning `src_transform` should match the orientation of surface being rendered).
     ///
     /// Optionally allows a custom texture program and matching additional uniforms to be passed in.
@@ -2973,8 +2842,7 @@ impl GlesFrame<'_, '_> {
 
         let mut tex_mat = build_texture_mat(src, dest, tex_size, transform);
         if texture.0.y_inverted {
-            tex_mat =
-                Mat3::from_cols_array(&[1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0]) * tex_mat;
+            tex_mat = Mat3::from_cols_array(&[1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0]) * tex_mat;
         }
 
         let render_texture = |renderer: &mut Self, damage: &[Rectangle<i32, Physical>]| {
@@ -2982,10 +2850,9 @@ impl GlesFrame<'_, '_> {
                 let dest_size = dest.size;
 
                 let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                let rect_clamped_size = rect.size.clamp(
-                    (0, 0),
-                    (dest_size.to_point() - rect_constrained_loc).to_size(),
-                );
+                let rect_clamped_size = rect
+                    .size
+                    .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
 
                 let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
                 [
@@ -3030,14 +2897,10 @@ impl GlesFrame<'_, '_> {
             non_opaque_damage.extend_from_slice(damage);
             opaque_damage.extend_from_slice(damage);
 
-            non_opaque_damage = Rectangle::subtract_rects_many_in_place(
-                non_opaque_damage,
-                opaque_regions.iter().copied(),
-            );
-            opaque_damage = Rectangle::subtract_rects_many_in_place(
-                opaque_damage,
-                non_opaque_damage.iter().copied(),
-            );
+            non_opaque_damage =
+                Rectangle::subtract_rects_many_in_place(non_opaque_damage, opaque_regions.iter().copied());
+            opaque_damage =
+                Rectangle::subtract_rects_many_in_place(opaque_damage, non_opaque_damage.iter().copied());
         }
 
         tracing::trace!(non_opaque_damage = ?non_opaque_damage, opaque_damage = ?opaque_damage, "drawing texture");
@@ -3057,9 +2920,7 @@ impl GlesFrame<'_, '_> {
 
             unsafe {
                 self.renderer.gl.Enable(ffi::BLEND);
-                self.renderer
-                    .gl
-                    .BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+                self.renderer.gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
             }
 
             res
@@ -3087,8 +2948,8 @@ impl GlesFrame<'_, '_> {
     /// This can be used to only update parts of the texture on screen.
     ///
     /// The given texture matrix is used to transform the instances into texture coordinates.
-    /// In case the texture is rotated, flipped or y-inverted the matrix has to be set up
-    /// accordingly. Additionally the matrix can be used to crop the texture.
+    /// In case the texture is rotated, flipped or y-inverted the matrix has to be set up accordingly.
+    /// Additionally the matrix can be used to crop the texture.
     ///
     /// Optionally allows a custom texture program and matching additional uniforms to be passed in.
     #[instrument(level = "trace", skip(self, instances), parent = &self.span)]
@@ -3129,16 +2990,12 @@ impl GlesFrame<'_, '_> {
                 damage
             }
         } else if self.renderer.capabilities.contains(&Capability::Instancing) {
-            self.renderer
-                .vertices
-                .extend_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+            self.renderer.vertices.extend_from_slice(&[0.0, 0.0, 1.0, 1.0]);
             1
         } else {
             // Add the 4 f32s per damage rectangle for each of the 6 vertices.
             for _ in 0..6 {
-                self.renderer
-                    .vertices
-                    .extend_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+                self.renderer.vertices.extend_from_slice(&[0.0, 0.0, 1.0, 1.0]);
             }
             1
         };
@@ -3160,11 +3017,7 @@ impl GlesFrame<'_, '_> {
             .or_else(|| self.tex_program_override.as_ref().map(|(p, a)| (p, &**a)))
             .unwrap_or((&self.renderer.tex_program, &[]));
         let program_variant = tex_program.variant_for_format(
-            if !tex.0.is_external {
-                tex.0.format
-            } else {
-                None
-            },
+            if !tex.0.is_external { tex.0.format } else { None },
             tex.0.has_alpha,
         );
         let program = if self.renderer.debug_flags.is_empty() {
@@ -3203,12 +3056,7 @@ impl GlesFrame<'_, '_> {
             gl.UseProgram(program.program);
 
             gl.Uniform1i(program.uniform_tex, 0);
-            gl.UniformMatrix3fv(
-                program.uniform_matrix,
-                1,
-                ffi::FALSE,
-                matrix.as_ref().as_ptr(),
-            );
+            gl.UniformMatrix3fv(program.uniform_matrix, 1, ffi::FALSE, matrix.as_ref().as_ptr());
             gl.UniformMatrix3fv(
                 program.uniform_tex_matrix,
                 1,
@@ -3327,48 +3175,42 @@ impl GlesFrame<'_, '_> {
         // prepare the vertices
         self.renderer.vertices.clear();
         if self.renderer.capabilities.contains(&Capability::Instancing) {
-            self.renderer
-                .vertices
-                .extend(damage.iter().flat_map(|rect| {
-                    let dest_size = dest.size;
+            self.renderer.vertices.extend(damage.iter().flat_map(|rect| {
+                let dest_size = dest.size;
 
-                    let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                    let rect_clamped_size = rect.size.clamp(
-                        (0, 0),
-                        (dest_size.to_point() - rect_constrained_loc).to_size(),
-                    );
+                let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
+                let rect_clamped_size = rect
+                    .size
+                    .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
 
-                    let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                [
+                    rect.loc.x as f32,
+                    rect.loc.y as f32,
+                    rect.size.w as f32,
+                    rect.size.h as f32,
+                ]
+            }));
+        } else {
+            self.renderer.vertices.extend(damage.iter().flat_map(|rect| {
+                let dest_size = dest.size;
+
+                let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
+                let rect_clamped_size = rect
+                    .size
+                    .clamp((0, 0), (dest_size.to_point() - rect_constrained_loc).to_size());
+
+                let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
+                // Add the 4 f32s per damage rectangle for each of the 6 vertices.
+                (0..6).flat_map(move |_| {
                     [
                         rect.loc.x as f32,
                         rect.loc.y as f32,
                         rect.size.w as f32,
                         rect.size.h as f32,
                     ]
-                }));
-        } else {
-            self.renderer
-                .vertices
-                .extend(damage.iter().flat_map(|rect| {
-                    let dest_size = dest.size;
-
-                    let rect_constrained_loc = rect.loc.constrain(Rectangle::from_size(dest_size));
-                    let rect_clamped_size = rect.size.clamp(
-                        (0, 0),
-                        (dest_size.to_point() - rect_constrained_loc).to_size(),
-                    );
-
-                    let rect = Rectangle::new(rect_constrained_loc, rect_clamped_size);
-                    // Add the 4 f32s per damage rectangle for each of the 6 vertices.
-                    (0..6).flat_map(move |_| {
-                        [
-                            rect.loc.x as f32,
-                            rect.loc.y as f32,
-                            rect.size.w as f32,
-                            rect.size.h as f32,
-                        ]
-                    })
-                }));
+                })
+            }));
         }
 
         if self.renderer.vertices.is_empty() {
@@ -3399,12 +3241,7 @@ impl GlesFrame<'_, '_> {
                 .scope(gpu_span_location!("render_pixel_shader_to"), gl);
             gl.UseProgram(program.program);
 
-            gl.UniformMatrix3fv(
-                program.uniform_matrix,
-                1,
-                ffi::FALSE,
-                matrix.as_ref().as_ptr(),
-            );
+            gl.UniformMatrix3fv(program.uniform_matrix, 1, ffi::FALSE, matrix.as_ref().as_ptr());
             gl.UniformMatrix3fv(
                 program.uniform_tex_matrix,
                 1,
@@ -3532,9 +3369,7 @@ fn build_texture_mat(
     let translation = match transform {
         Transform::Normal => Affine2::IDENTITY,
         Transform::_90 => Affine2::from_translation(Vec2::new(0f32, dst_src_size.w as f32)),
-        Transform::_180 => {
-            Affine2::from_translation(Vec2::new(dst_src_size.w as f32, dst_src_size.h as f32))
-        }
+        Transform::_180 => Affine2::from_translation(Vec2::new(dst_src_size.w as f32, dst_src_size.h as f32)),
         Transform::_270 => Affine2::from_translation(Vec2::new(dst_src_size.h as f32, 0f32)),
         Transform::Flipped => Affine2::from_translation(Vec2::new(dst_src_size.w as f32, 0f32)),
         Transform::Flipped90 => Affine2::IDENTITY,
@@ -3579,8 +3414,7 @@ impl AsMut<GlesRenderer> for GlesFrameGuard<'_, '_, '_> {
     }
 }
 
-impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, GlesRenderer>
-    for GlesFrame<'frame, 'buffer>
+impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, GlesRenderer> for GlesFrame<'frame, 'buffer>
 where
     'frame: 'a,
 {
@@ -3598,11 +3432,7 @@ where
 
 impl Drop for GlesFrameGuard<'_, '_, '_> {
     fn drop(&mut self) {
-        if let Err(err) = self
-            .target
-            .0
-            .make_current(&self.renderer.gl, &self.renderer.egl)
-        {
+        if let Err(err) = self.target.0.make_current(&self.renderer.gl, &self.renderer.egl) {
             warn!(?err, "Failed to restore previous render target");
             return;
         }
@@ -3615,27 +3445,22 @@ impl Drop for GlesFrameGuard<'_, '_, '_> {
         }
 
         unsafe {
-            self.renderer
-                .gl
-                .Viewport(0, 0, output_size.w, output_size.h);
+            self.renderer.gl.Viewport(0, 0, output_size.w, output_size.h);
 
             self.renderer.gl.Scissor(0, 0, output_size.w, output_size.h);
             self.renderer.gl.Enable(ffi::SCISSOR_TEST);
 
             self.renderer.gl.Enable(ffi::BLEND);
-            self.renderer
-                .gl
-                .BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+            self.renderer.gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
-
     use super::build_texture_mat;
     use crate::utils::{Buffer, Physical, Rectangle, Size, Transform};
+    use glam::Vec3;
 
     #[test]
     fn texture_normal_double_size() {
@@ -3659,8 +3484,7 @@ mod tests {
 
     #[test]
     fn texture_scaler_crop() {
-        let src: Rectangle<f64, Buffer> =
-            Rectangle::new((42.5f64, 50.5f64).into(), (110f64, 154f64).into());
+        let src: Rectangle<f64, Buffer> = Rectangle::new((42.5f64, 50.5f64).into(), (110f64, 154f64).into());
         let dest: Rectangle<i32, Physical> = Rectangle::new((813, 214).into(), (55, 77).into());
         let texture_size: Size<i32, Buffer> = Size::from((842, 674));
         let transform = Transform::Normal;
@@ -3672,14 +3496,8 @@ mod tests {
         let bottom_right = Vec3::new(dest.size.w as f32, dest.size.h as f32, 1f32);
         let bottom_left = Vec3::new(0f32, dest.size.h as f32, 1f32);
 
-        assert_eq!(
-            tex_mat * top_left,
-            Vec3::new(0.05047506f32, 0.07492582f32, 1f32)
-        );
-        assert_eq!(
-            tex_mat * top_right,
-            Vec3::new(0.1811164f32, 0.07492582f32, 1f32)
-        );
+        assert_eq!(tex_mat * top_left, Vec3::new(0.05047506f32, 0.07492582f32, 1f32));
+        assert_eq!(tex_mat * top_right, Vec3::new(0.1811164f32, 0.07492582f32, 1f32));
         assert_eq!(
             tex_mat * bottom_right,
             Vec3::new(0.1811164f32, 0.30341247f32, 1f32)
@@ -3860,9 +3678,7 @@ mod context_activation_tests {
     // device even on a machine with no DRM node.
     fn test_renderer() -> GlesRenderer {
         let mut devices = EGLDevice::enumerate()
-            .expect(
-                "EGL device enumeration failed; Mesa provides the software device these tests need",
-            )
+            .expect("EGL device enumeration failed; Mesa provides the software device these tests need")
             .collect::<Vec<_>>();
         devices.sort_by_key(|device| !device.is_software());
         devices

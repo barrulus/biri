@@ -6,20 +6,24 @@ use std::sync::atomic::Ordering;
 
 use drm::Device as BasicDevice;
 use drm::control::{Device as ControlDevice, Mode, connector, crtc, framebuffer, plane};
+
 use libc::dev_t;
 
 pub(super) mod atomic;
 #[cfg(feature = "backend_gbm")]
 pub(super) mod gbm;
 pub(super) mod legacy;
+use super::{
+    DrmDeviceFd, PlaneClaim, PlaneInfo, PlaneType, Planes,
+    color::{Colorspace, ConnectorColorState},
+    device::PlaneClaimStorage,
+    error::Error,
+    plane_type,
+};
+use crate::utils::DevPath;
+use crate::utils::{Buffer, Physical, Point, Rectangle, Transform};
 use atomic::AtomicDrmSurface;
 use legacy::LegacyDrmSurface;
-
-use super::color::{Colorspace, ConnectorColorState};
-use super::device::PlaneClaimStorage;
-use super::error::Error;
-use super::{DrmDeviceFd, PlaneClaim, PlaneInfo, PlaneType, Planes, plane_type};
-use crate::utils::{Buffer, DevPath, Physical, Point, Rectangle, Transform};
 
 /// An open crtc + plane combination that can be used for scan-out
 #[derive(Debug)]
@@ -212,8 +216,7 @@ impl DrmSurface {
         self.primary_plane.0.handle
     }
 
-    /// Returns the [`PlaneInfo`] of the underlying primary [`plane`](drm::control::plane) of this
-    /// surface
+    /// Returns the [`PlaneInfo`] of the underlying primary [`plane`](drm::control::plane) of this surface
     pub fn plane_info(&self) -> &PlaneInfo {
         &self.primary_plane.0
     }
@@ -239,10 +242,9 @@ impl DrmSurface {
     /// to be used after the next commit.
     ///
     /// **Warning**: You need to make sure, that the connector is not used with another surface
-    /// or was properly removed via `remove_connector` + `commit` before adding it to another
-    /// surface. Behavior if failing to do so is undefined, but might result in rendering errors
-    /// or the connector getting removed from the other surface without updating it's internal
-    /// state.
+    /// or was properly removed via `remove_connector` + `commit` before adding it to another surface.
+    /// Behavior if failing to do so is undefined, but might result in rendering errors or the connector
+    /// getting removed from the other surface without updating it's internal state.
     ///
     /// Fails if the `connector` is not compatible with the underlying [`crtc`](drm::control::crtc)
     /// (e.g. no suitable [`encoder`](drm::control::encoder) may be found)
@@ -266,9 +268,9 @@ impl DrmSurface {
 
     /// Tries to replace the current connector set with the newly provided one on the next commit.
     ///
-    /// Fails if one new `connector` is not compatible with the underlying
-    /// [`crtc`](drm::control::crtc) (e.g. no suitable [`encoder`](drm::control::encoder) may be
-    /// found) or is not compatible with the currently pending
+    /// Fails if one new `connector` is not compatible with the underlying [`crtc`](drm::control::crtc)
+    /// (e.g. no suitable [`encoder`](drm::control::encoder) may be found)
+    /// or is not compatible with the currently pending
     /// [`Mode`](drm::control::Mode).
     pub fn set_connectors(&self, connectors: &[connector::Handle]) -> Result<(), Error> {
         match &*self.internal {
@@ -379,10 +381,7 @@ impl DrmSurface {
     /// Returns the valid range of the given connector's `max bpc` property, or `None` if the
     /// connector has no such property or the underlying implementation is using the legacy
     /// DRM api.
-    pub fn max_bpc_range(
-        &self,
-        conn: connector::Handle,
-    ) -> Result<Option<RangeInclusive<u32>>, Error> {
+    pub fn max_bpc_range(&self, conn: connector::Handle) -> Result<Option<RangeInclusive<u32>>, Error> {
         match &*self.internal {
             DrmSurfaceInternal::Atomic(surf) => surf.max_bpc_range(conn),
             DrmSurfaceInternal::Legacy(_) => Ok(None),
@@ -492,13 +491,12 @@ impl DrmSurface {
     ///
     /// *Note*: This will trigger a full modeset on the underlying device,
     /// potentially causing some flickering. Check before performing this
-    /// operation if a commit really is necessary using
-    /// [`commit_pending`](DrmSurface::commit_pending).
+    /// operation if a commit really is necessary using [`commit_pending`](DrmSurface::commit_pending).
     ///
     /// This operation is not necessarily blocking until the crtc is in the desired state,
     /// but will trigger a `vblank` event once done.
-    /// Make sure to have the device registered in your event loop prior to invoking this, to not
-    /// miss any generated event.
+    /// Make sure to have the device registered in your event loop prior to invoking this, to not miss
+    /// any generated event.
     #[profiling::function]
     pub fn commit<'a>(
         &self,
@@ -558,8 +556,8 @@ impl DrmSurface {
 
     /// Re-evaluates the current state of the crtc.
     ///
-    /// It is recommended to call this function after this used
-    /// [`Session`](crate::backend::session::Session) gets re-activated / VT switched to.
+    /// It is recommended to call this function after this used [`Session`](crate::backend::session::Session)
+    /// gets re-activated / VT switched to.
     ///
     /// Usually you do not need to call this in other circumstances, but if
     /// the state of the crtc is modified elsewhere, you may call this function

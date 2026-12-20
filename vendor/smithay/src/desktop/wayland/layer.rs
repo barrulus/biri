@@ -1,29 +1,32 @@
-use std::borrow::Cow;
-use std::hash::{Hash, Hasher};
-use std::num::Saturating;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
-
+use crate::{
+    backend::renderer::utils::RendererSurfaceStateUserData,
+    desktop::{PopupManager, utils::*},
+    output::{Output, WeakOutput},
+    utils::{IsAlive, Logical, Point, Rectangle, Size, user_data::UserDataMap},
+    wayland::{
+        compositor::{SurfaceData, TraversalAction, with_states, with_surface_tree_downward},
+        dmabuf::DmabufFeedback,
+        seat::WaylandFocus,
+        shell::wlr_layer::{
+            Anchor, ExclusiveZone, KeyboardInteractivity, Layer as WlrLayer, LayerSurface as WlrLayerSurface,
+            LayerSurfaceCachedState, LayerSurfaceData,
+        },
+    },
+};
 use indexmap::IndexSet;
 use tracing::{debug_span, trace};
 use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use wayland_server::protocol::wl_surface::{self, WlSurface};
 
-use crate::backend::renderer::utils::RendererSurfaceStateUserData;
-use crate::desktop::utils::*;
-use crate::desktop::{PopupManager, WindowSurfaceType};
-use crate::output::{Output, WeakOutput};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{IsAlive, Logical, Point, Rectangle, Size};
-use crate::wayland::compositor::{
-    SurfaceData, TraversalAction, with_states, with_surface_tree_downward,
+use std::{
+    borrow::Cow,
+    hash::{Hash, Hasher},
+    num::Saturating,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
-use crate::wayland::dmabuf::DmabufFeedback;
-use crate::wayland::seat::WaylandFocus;
-use crate::wayland::shell::wlr_layer::{
-    Anchor, ExclusiveZone, KeyboardInteractivity, Layer as WlrLayer,
-    LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData,
-};
+
+use crate::desktop::WindowSurfaceType;
 
 crate::utils::ids::id_gen!(layer_id);
 
@@ -309,10 +312,7 @@ impl LayerMap {
                     ExclusiveZone::Exclusive(_) | ExclusiveZone::Neutral => zone,
                     ExclusiveZone::DontCare => Rectangle::new(
                         Point::new(Saturating(output_rect.loc.x), Saturating(output_rect.loc.y)),
-                        Size::new(
-                            Saturating(output_rect.size.w),
-                            Saturating(output_rect.size.h),
-                        ),
+                        Size::new(Saturating(output_rect.size.w), Saturating(output_rect.size.h)),
                     ),
                 };
 
@@ -330,8 +330,7 @@ impl LayerMap {
                     source.size.h -= data.margin.bottom
                 }
 
-                let mut size: Size<_, Logical> =
-                    Size::new(Saturating(data.size.w), Saturating(data.size.h));
+                let mut size: Size<_, Logical> = Size::new(Saturating(data.size.w), Saturating(data.size.h));
                 size.w = size.w.min(source.size.w);
                 size.h = size.h.min(source.size.h);
                 if size.w.0 == 0 {
@@ -350,9 +349,7 @@ impl LayerMap {
                 }
 
                 let x = if data.anchor.anchored_horizontally() {
-                    source.loc.x
-                        + Saturating(data.margin.left)
-                        + Saturating((source.size.w.0 - size.w.0) / 2)
+                    source.loc.x + Saturating(data.margin.left) + Saturating((source.size.w.0 - size.w.0) / 2)
                 } else if data.anchor.contains(Anchor::LEFT) {
                     source.loc.x + Saturating(data.margin.left)
                 } else if data.anchor.contains(Anchor::RIGHT) {
@@ -362,9 +359,7 @@ impl LayerMap {
                 };
 
                 let y = if data.anchor.anchored_vertically() {
-                    source.loc.y
-                        + Saturating(data.margin.top)
-                        + Saturating((source.size.h.0 - size.h.0) / 2)
+                    source.loc.y + Saturating(data.margin.top) + Saturating((source.size.h.0 - size.h.0) / 2)
                 } else if data.anchor.contains(Anchor::TOP) {
                     source.loc.y + Saturating(data.margin.top)
                 } else if data.anchor.contains(Anchor::BOTTOM) {
@@ -404,11 +399,7 @@ impl LayerMap {
                 let size = Size::new(size.w.0.max(0), size.h.0.max(0));
                 trace!("Setting layer to pos {:?} and size {:?}", location, size);
                 let size_changed = layer.0.surface.with_pending_state(|state| {
-                    state
-                        .size
-                        .replace(size)
-                        .map(|old| old != size)
-                        .unwrap_or(true)
+                    state.size.replace(size).map(|old| old != size).unwrap_or(true)
                 });
                 changed = changed || size_changed;
                 let initial_configure_sent = with_states(surface, |states| {
@@ -598,11 +589,10 @@ impl LayerSurface {
     pub fn geometry(&self) -> Rectangle<i32, Logical> {
         with_states(self.0.surface.wl_surface(), |states| {
             let data = states.data_map.get::<RendererSurfaceStateUserData>();
-            data.and_then(|d| d.lock().unwrap().view())
-                .map(|view| Rectangle {
-                    loc: view.offset,
-                    size: view.dst,
-                })
+            data.and_then(|d| d.lock().unwrap().view()).map(|view| Rectangle {
+                loc: view.offset,
+                size: view.dst,
+            })
         })
         .unwrap_or_default()
     }
@@ -627,8 +617,8 @@ impl LayerSurface {
         bounding_box
     }
 
-    /// Finds the topmost surface under this point if any and returns it together with the location
-    /// of this surface.
+    /// Finds the topmost surface under this point if any and returns it together with the location of this
+    /// surface.
     ///
     /// - `point` needs to be relative to (0,0) of the layer surface.
     pub fn surface_under<P: Into<Point<f64, Logical>>>(
@@ -642,8 +632,7 @@ impl LayerSurface {
             for (popup, location) in PopupManager::popups_for_surface(surface) {
                 let surface = popup.wl_surface();
                 let offset = location - popup.geometry().loc;
-                if let Some(result) = under_from_surface_tree(surface, point, offset, surface_type)
-                {
+                if let Some(result) = under_from_surface_tree(surface, point, offset, surface_type) {
                     return Some(result);
                 }
             }
@@ -692,12 +681,7 @@ impl LayerSurface {
         F: Fn(&wl_surface::WlSurface, &SurfaceData) -> &'a DmabufFeedback + Copy,
     {
         let surface = self.0.surface.wl_surface();
-        send_dmabuf_feedback_surface_tree(
-            surface,
-            output,
-            primary_scan_out_output,
-            select_dmabuf_feedback,
-        );
+        send_dmabuf_feedback_surface_tree(surface, output, primary_scan_out_output, select_dmabuf_feedback);
         for (popup, _) in PopupManager::popups_for_surface(surface) {
             let surface = popup.wl_surface();
             send_dmabuf_feedback_surface_tree(
@@ -739,8 +723,7 @@ impl LayerSurface {
         }
     }
 
-    /// Run a closure on all surfaces in this layer (including it's popups, if [`PopupManager`] is
-    /// used)
+    /// Run a closure on all surfaces in this layer (including it's popups, if [`PopupManager`] is used)
     pub fn with_surfaces<F>(&self, mut processor: F)
     where
         F: FnMut(&WlSurface, &SurfaceData),

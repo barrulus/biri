@@ -20,11 +20,15 @@
 //! # }
 //! ```
 
-use std::fmt;
-use std::time::{Duration, Instant};
+use std::{
+    fmt,
+    time::{Duration, Instant},
+};
 
-use calloop::timer::{TimeoutAction, Timer};
-use calloop::{LoopHandle, RegistrationToken};
+use calloop::{
+    LoopHandle, RegistrationToken,
+    timer::{TimeoutAction, Timer},
+};
 
 use super::{KeyboardHandle, Keycode};
 use crate::backend::input::{InputTime, KeyState};
@@ -41,9 +45,7 @@ pub struct KeyRepeat<D: 'static> {
 
 impl<D> fmt::Debug for KeyRepeat<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeyRepeat")
-            .field("timer", &self.timer)
-            .finish()
+        f.debug_struct("KeyRepeat").field("timer", &self.timer).finish()
     }
 }
 

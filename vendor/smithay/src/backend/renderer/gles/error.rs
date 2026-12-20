@@ -1,8 +1,8 @@
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::wl_shm;
-
 use super::*;
 use crate::backend::SwapBuffersError;
+
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::wl_shm;
 
 /// Error returned during rendering using GL ES
 #[derive(thiserror::Error, Debug)]
@@ -30,9 +30,7 @@ pub enum GlesError {
     )]
     EGLExtensionNotSupported(&'static [&'static str]),
     /// Required GL version is not available by the underlying implementation
-    #[error(
-        "The OpenGL ES version of the underlying GL implementation is too low, at least required: {0:?}"
-    )]
+    #[error("The OpenGL ES version of the underlying GL implementation is too low, at least required: {0:?}")]
     GLVersionNotSupported(version::GlVersion),
     /// The underlying egl context could not be activated
     #[error("Failed to active egl context")]

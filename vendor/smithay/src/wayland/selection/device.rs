@@ -79,12 +79,8 @@ impl SelectionDevice {
             (Self::DataDevice(device), SelectionOffer::DataDevice(offer)) => {
                 device.selection(Some(offer));
             }
-            (Self::WlrDataControl(obj), SelectionOffer::WlrDataControl(offer)) => {
-                obj.selection(Some(offer))
-            }
-            (Self::ExtDataControl(obj), SelectionOffer::ExtDataControl(offer)) => {
-                obj.selection(Some(offer))
-            }
+            (Self::WlrDataControl(obj), SelectionOffer::WlrDataControl(offer)) => obj.selection(Some(offer)),
+            (Self::ExtDataControl(obj), SelectionOffer::ExtDataControl(offer)) => obj.selection(Some(offer)),
             _ => unreachable!("non-supported configuration for setting clipboard selection."),
         }
     }

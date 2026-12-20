@@ -1,18 +1,24 @@
-use std::num::NonZeroUsize;
-use std::os::unix::io::AsRawFd;
-use std::sync::Arc;
+use crate::wayland::{
+    Dispatch2, GlobalData, GlobalDispatch2,
+    buffer::BufferHandler,
+    shm::{ShmBufferUserData, wl_bytes_per_pixel},
+};
 
-use wayland_server::backend::ClientId;
-use wayland_server::protocol::wl_buffer;
-use wayland_server::protocol::wl_shm::{self, WlShm};
-use wayland_server::protocol::wl_shm_pool::{self, WlShmPool};
-use wayland_server::{DataInit, Dispatch, DisplayHandle, New, Resource, WEnum};
+use super::{
+    BufferData, ShmHandler, ShmPoolUserData,
+    pool::{Pool, ResizeError},
+};
 
-use super::pool::{Pool, ResizeError};
-use super::{BufferData, ShmHandler, ShmPoolUserData};
-use crate::wayland::buffer::BufferHandler;
-use crate::wayland::shm::{ShmBufferUserData, wl_bytes_per_pixel};
-use crate::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
+use std::{num::NonZeroUsize, os::unix::io::AsRawFd, sync::Arc};
+use wayland_server::{
+    DataInit, Dispatch, DisplayHandle, New, Resource, WEnum,
+    backend::ClientId,
+    protocol::{
+        wl_buffer,
+        wl_shm::{self, WlShm},
+        wl_shm_pool::{self, WlShmPool},
+    },
+};
 
 impl<D> GlobalDispatch2<WlShm, D> for GlobalData
 where

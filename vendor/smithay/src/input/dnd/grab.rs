@@ -1,28 +1,33 @@
-use std::fmt;
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 #[cfg(feature = "wayland_frontend")]
 use wayland_server::DisplayHandle;
+
+#[cfg(feature = "xwayland")]
+use crate::{wayland::seat::WaylandFocus, xwayland::XWaylandClientData};
 #[cfg(feature = "xwayland")]
 use wayland_server::Resource;
 
+use crate::{
+    backend::input::InputTime,
+    input::{
+        Seat, SeatHandler,
+        dnd::OfferData,
+        pointer::{
+            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+            GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
+            MotionEvent as PointerMotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+        },
+        touch::{
+            DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchGrab,
+            TouchInnerHandle, UpEvent,
+        },
+    },
+    utils::{Logical, Point, SERIAL_COUNTER, Serial},
+};
+
 use super::{DndFocus, Source};
-use crate::backend::input::InputTime;
-use crate::input::dnd::OfferData;
-use crate::input::pointer::{
-    AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
-    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-    GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
-    MotionEvent as PointerMotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
-};
-use crate::input::touch::{
-    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchGrab,
-    TouchInnerHandle, UpEvent,
-};
-use crate::input::{Seat, SeatHandler};
-use crate::utils::{Logical, Point, SERIAL_COUNTER, Serial};
-#[cfg(feature = "xwayland")]
-use crate::{wayland::seat::WaylandFocus, xwayland::XWaylandClientData};
 
 /// Type of interaction that started a DnD grab
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -274,13 +279,7 @@ where
                 self.current_focus = Some(focus);
             } else {
                 // make a move
-                focus.motion(
-                    data,
-                    self.offer_data.as_mut(),
-                    &self.seat,
-                    Point::new(x, y),
-                    time,
-                );
+                focus.motion(data, self.offer_data.as_mut(), &self.seat, Point::new(x, y), time);
             }
         }
     }
@@ -301,10 +300,7 @@ where
 
     fn drop<'a>(&'a mut self, data: &mut D, into_target: impl Fn(&'a F) -> DndTarget<'a, D>) {
         // the user dropped, proceed to the drop
-        let validated = self
-            .offer_data
-            .as_ref()
-            .is_some_and(|data| data.validated());
+        let validated = self.offer_data.as_ref().is_some_and(|data| data.validated());
         if let Some(ref focus) = self.current_focus {
             focus.drop(data, self.offer_data.as_mut(), &self.seat);
         }
@@ -370,12 +366,7 @@ where
         handle.relative_motion(data, self.ptr_focus(), event);
     }
 
-    fn button(
-        &mut self,
-        data: &mut D,
-        handle: &mut PointerInnerHandle<'_, D>,
-        event: &ButtonEvent,
-    ) {
+    fn button(&mut self, data: &mut D, handle: &mut PointerInnerHandle<'_, D>, event: &ButtonEvent) {
         handle.button(data, event);
 
         if handle.current_pressed().is_empty() {

@@ -2,13 +2,17 @@
 // - poll POLLHUP/POLLIN on close_fd
 // - poll for accept
 
-use std::io;
-use std::os::unix::io::OwnedFd;
-use std::os::unix::net::{UnixListener, UnixStream};
-
-use calloop::generic::Generic;
-use calloop::{EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory};
+use calloop::{
+    EventSource, Interest, Mode, Poll, PostAction, Readiness, Token, TokenFactory, generic::Generic,
+};
 use rustix::fs::{FileType, fstat};
+use std::{
+    io,
+    os::unix::{
+        io::OwnedFd,
+        net::{UnixListener, UnixStream},
+    },
+};
 
 /// Security context listener event source.
 ///
@@ -35,10 +39,7 @@ impl SecurityContextListenerSource {
         // close_fd.set_nonblocking(true);
         // XXX POLLHUP
         let close_fd = Generic::new(close_fd, Interest::READ, Mode::Level);
-        Ok(Self {
-            listen_fd,
-            close_fd,
-        })
+        Ok(Self { listen_fd, close_fd })
     }
 }
 
@@ -54,40 +55,31 @@ impl EventSource for SecurityContextListenerSource {
         token: Token,
         mut callback: F,
     ) -> io::Result<PostAction> {
-        self.listen_fd
-            .process_events(readiness, token, |_, socket| {
-                loop {
-                    match socket.accept() {
-                        Ok((stream, _)) => callback(stream, &mut ()),
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            break;
-                        }
-                        Err(e) => {
-                            return Err(e);
-                        }
+        self.listen_fd.process_events(readiness, token, |_, socket| {
+            loop {
+                match socket.accept() {
+                    Ok((stream, _)) => callback(stream, &mut ()),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        break;
+                    }
+                    Err(e) => {
+                        return Err(e);
                     }
                 }
-                Ok(PostAction::Continue)
-            })?;
+            }
+            Ok(PostAction::Continue)
+        })?;
 
         self.close_fd
             .process_events(readiness, token, |_, _fd| Ok(PostAction::Remove))
     }
 
-    fn register(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn register(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.listen_fd.register(poll, token_factory)?;
         self.close_fd.register(poll, token_factory)
     }
 
-    fn reregister(
-        &mut self,
-        poll: &mut Poll,
-        token_factory: &mut TokenFactory,
-    ) -> calloop::Result<()> {
+    fn reregister(&mut self, poll: &mut Poll, token_factory: &mut TokenFactory) -> calloop::Result<()> {
         self.listen_fd.reregister(poll, token_factory)?;
         self.close_fd.reregister(poll, token_factory)
     }

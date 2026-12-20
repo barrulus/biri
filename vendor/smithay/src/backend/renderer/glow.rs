@@ -1,27 +1,8 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 //! Integration for using [`glow`] on top of smithays OpenGL ES 2 renderer
-use std::borrow::{Borrow, BorrowMut};
-use std::sync::Arc;
-
-use glow::Context;
 use tracing::warn;
-#[cfg(feature = "wayland_frontend")]
-use wayland_server::protocol::{wl_buffer, wl_shm};
 
-use super::element::RenderElement;
-use super::{ContextId, Frame, FrameContext};
-use crate::backend::allocator::dmabuf::Dmabuf;
-use crate::backend::allocator::format::FormatSet;
-use crate::backend::allocator::{Format, Fourcc};
-use crate::backend::egl::EGLContext;
-use crate::backend::renderer::element::UnderlyingStorage;
-use crate::backend::renderer::gles::element::*;
-use crate::backend::renderer::gles::*;
-use crate::backend::renderer::{
-    Bind, Blit, BlitFrame, Color32F, DebugFlags, ExportMem, ImportDma, ImportMem, Offscreen,
-    Renderer, RendererSuper, TextureFilter, sync,
-};
 #[cfg(feature = "wayland_frontend")]
 use crate::backend::renderer::{ImportDmaWl, ImportMemWl};
 #[cfg(all(
@@ -30,8 +11,31 @@ use crate::backend::renderer::{ImportDmaWl, ImportMemWl};
     feature = "use_system_lib"
 ))]
 use crate::backend::{egl::display::EGLBufferReader, renderer::ImportEgl};
-use crate::utils::user_data::UserDataMap;
-use crate::utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform};
+use crate::{
+    backend::{
+        allocator::{Format, Fourcc, dmabuf::Dmabuf, format::FormatSet},
+        egl::EGLContext,
+        renderer::{
+            Bind, Blit, BlitFrame, Color32F, DebugFlags, ExportMem, ImportDma, ImportMem, Offscreen,
+            Renderer, RendererSuper, TextureFilter,
+            element::UnderlyingStorage,
+            gles::{element::*, *},
+            sync,
+        },
+    },
+    utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform, user_data::UserDataMap},
+};
+
+#[cfg(feature = "wayland_frontend")]
+use wayland_server::protocol::{wl_buffer, wl_shm};
+
+use glow::Context;
+use std::{
+    borrow::{Borrow, BorrowMut},
+    sync::Arc,
+};
+
+use super::{ContextId, Frame, FrameContext, element::RenderElement};
 
 #[derive(Debug)]
 /// A renderer utilizing OpenGL ES 2 and [`glow`] on top for easier custom rendering.
@@ -78,11 +82,8 @@ impl GlowRenderer {
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
-    pub unsafe fn supported_capabilities(
-        context: &EGLContext,
-    ) -> Result<Vec<Capability>, GlesError> {
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
+    pub unsafe fn supported_capabilities(context: &EGLContext) -> Result<Vec<Capability>, GlesError> {
         GlesRenderer::supported_capabilities(context)
     }
 
@@ -91,8 +92,7 @@ impl GlowRenderer {
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
     ///
     /// See: [`with_capabilities`](Self::with_capabilities) for more information
     pub unsafe fn new(context: EGLContext) -> Result<GlowRenderer, GlesError> {
@@ -101,23 +101,21 @@ impl GlowRenderer {
     }
 
     /// Creates a new OpenGL ES 2 + Glow renderer from a given [`EGLContext`]
-    /// with the specified [`Capabilities`](Capability). If a requested [`Capability`] is not
-    /// supported an error will be returned.
+    /// with the specified [`Capabilities`](Capability). If a requested [`Capability`] is not supported an
+    /// error will be returned.
     ///
     /// # Safety
     ///
-    /// This operation will cause undefined behavior if the given EGLContext is active in another
-    /// thread.
+    /// This operation will cause undefined behavior if the given EGLContext is active in another thread.
     ///
     /// # Implementation details
     ///
-    /// - Texture handles created by the resulting renderer are valid for every rendered created
-    ///   with an `EGLContext` shared with the given one (see `EGLContext::new_shared`) and can be
-    ///   used on any of these renderers.
+    /// - Texture handles created by the resulting renderer are valid for every rendered created with an
+    ///   `EGLContext` shared with the given one (see `EGLContext::new_shared`) and can be used on
+    ///   any of these renderers.
     /// - This renderer has no default framebuffer, use `Bind::bind` before rendering.
     /// - Binding a new target, while another one is already bound, will replace the current target.
-    /// - Shm buffers can be released after a successful import, without the texture handle becoming
-    ///   invalid.
+    /// - Shm buffers can be released after a successful import, without the texture handle becoming invalid.
     /// - Texture filtering starts with Linear-downscaling and Linear-upscaling
     pub unsafe fn with_capabilities(
         context: EGLContext,
@@ -301,11 +299,7 @@ impl Frame for GlowFrame<'_, '_> {
     }
 
     #[profiling::function]
-    fn clear(
-        &mut self,
-        color: Color32F,
-        at: &[Rectangle<i32, Physical>],
-    ) -> Result<(), Self::Error> {
+    fn clear(&mut self, color: Color32F, at: &[Rectangle<i32, Physical>]) -> Result<(), Self::Error> {
         self.frame.as_mut().unwrap().clear(color, at)
     }
 
@@ -422,8 +416,7 @@ impl AsMut<GlowRenderer> for GlowFrameGuard<'_, '_, '_> {
     }
 }
 
-impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, GlowRenderer>
-    for GlowFrame<'frame, 'buffer>
+impl<'a, 'frame, 'buffer> FrameContext<'a, 'frame, 'buffer, GlowRenderer> for GlowFrame<'frame, 'buffer>
 where
     'frame: 'a,
 {
@@ -597,11 +590,7 @@ where
     GlesRenderer: Offscreen<T>,
 {
     #[profiling::function]
-    fn create_buffer(
-        &mut self,
-        format: Fourcc,
-        size: Size<i32, BufferCoord>,
-    ) -> Result<T, GlesError> {
+    fn create_buffer(&mut self, format: Fourcc, size: Size<i32, BufferCoord>) -> Result<T, GlesError> {
         self.gl.as_mut().create_buffer(format, size)
     }
 }
@@ -624,10 +613,7 @@ impl<'buffer> BlitFrame<GlesTarget<'buffer>> for GlowFrame<'_, 'buffer> {
         dst: Rectangle<i32, Physical>,
         filter: TextureFilter,
     ) -> Result<sync::SyncPoint, Self::Error> {
-        self.frame
-            .as_mut()
-            .unwrap()
-            .blit_from(from, src, dst, filter)
+        self.frame.as_mut().unwrap().blit_from(from, src, dst, filter)
     }
 }
 
@@ -656,15 +642,7 @@ impl RenderElement<GlowRenderer> for PixelShaderElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        RenderElement::<GlesRenderer>::draw(
-            self,
-            frame.borrow_mut(),
-            src,
-            dst,
-            damage,
-            opaque_regions,
-            cache,
-        )
+        RenderElement::<GlesRenderer>::draw(self, frame.borrow_mut(), src, dst, damage, opaque_regions, cache)
     }
 
     fn underlying_storage(&self, renderer: &mut GlowRenderer) -> Option<UnderlyingStorage<'_>> {
@@ -683,15 +661,7 @@ impl RenderElement<GlowRenderer> for TextureShaderElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        RenderElement::<GlesRenderer>::draw(
-            self,
-            frame.borrow_mut(),
-            src,
-            dst,
-            damage,
-            opaque_regions,
-            cache,
-        )
+        RenderElement::<GlesRenderer>::draw(self, frame.borrow_mut(), src, dst, damage, opaque_regions, cache)
     }
 
     fn underlying_storage(&self, renderer: &mut GlowRenderer) -> Option<UnderlyingStorage<'_>> {

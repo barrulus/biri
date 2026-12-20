@@ -43,21 +43,23 @@
 //! // Rest of the compositor goes here...
 //! ```
 
-use std::collections::HashMap;
-use std::ops;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::{
+    collections::HashMap,
+    ops,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+    time::Instant,
+};
+
+use wayland_protocols::xdg::activation::v1::server::xdg_activation_v1;
+use wayland_server::{
+    Dispatch, DisplayHandle, GlobalDispatch,
+    backend::{ClientId, GlobalId},
+    protocol::{wl_seat::WlSeat, wl_surface::WlSurface},
+};
 
 use rand::distr::{Alphanumeric, SampleString};
-use wayland_protocols::xdg::activation::v1::server::xdg_activation_v1;
-use wayland_server::backend::{ClientId, GlobalId};
-use wayland_server::protocol::wl_seat::WlSeat;
-use wayland_server::protocol::wl_surface::WlSurface;
-use wayland_server::{Dispatch, DisplayHandle, GlobalDispatch};
 
-use crate::utils::Serial;
-use crate::utils::user_data::UserDataMap;
+use crate::utils::{Serial, user_data::UserDataMap};
 use crate::wayland::GlobalData;
 
 mod dispatch;
@@ -182,8 +184,7 @@ impl XdgActivationState {
             + XdgActivationHandler
             + 'static,
     {
-        let global =
-            display.create_global::<D, xdg_activation_v1::XdgActivationV1, _>(1, GlobalData);
+        let global = display.create_global::<D, xdg_activation_v1::XdgActivationV1, _>(1, GlobalData);
 
         XdgActivationState {
             global,
@@ -191,12 +192,10 @@ impl XdgActivationState {
         }
     }
 
-    /// Create a token without any client association, e.g. for spawning processes from the
-    /// compositor.
+    /// Create a token without any client association, e.g. for spawning processes from the compositor.
     ///
     /// This will not invoke [`XdgActivationHandler::token_created`] like client-created tokens,
-    /// instead use the return arguments to handle any initialization of the data you might need and
-    /// to copy the token.
+    /// instead use the return arguments to handle any initialization of the data you might need and to copy the token.
     pub fn create_external_token(
         &mut self,
         data: impl Into<Option<XdgActivationTokenData>>,
@@ -259,12 +258,11 @@ pub trait XdgActivationHandler {
 
     /// A client has requested surface activation.
     ///
-    /// The compositor may know which client requested this by checking the token data and may
-    /// decide whether or not to follow through with the activation if it's considered unwanted.
+    /// The compositor may know which client requested this by checking the token data and may decide whether
+    /// or not to follow through with the activation if it's considered unwanted.
     ///
     /// The token remains in the pool and might be used to issue other requests
-    /// until the compositor decides to remove it using [`XdgActivationState::remove_token`] or
-    /// [`XdgActivationState::retain_tokens`].
+    /// until the compositor decides to remove it using [`XdgActivationState::remove_token`] or [`XdgActivationState::retain_tokens`].
     fn request_activation(
         &mut self,
         token: XdgActivationToken,

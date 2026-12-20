@@ -2,36 +2,30 @@
 //!
 //! This module has multiple responsibilities related to functionality provided by libEGL:
 //! Initializing EGL objects to:
-//! - initialize usage of EGL based [`WlBuffer`](wayland_server::protocol::wl_buffer::WlBuffer)s via
-//!   `wl_drm`.
+//! - initialize usage of EGL based [`WlBuffer`](wayland_server::protocol::wl_buffer::WlBuffer)s via `wl_drm`.
 //! - initialize OpenGL contexts from.
 //! - Import/Export external resources to/from OpenGL
 //!
 //! To use this module, you first need to create an [`EGLDisplay`] through a supported EGL platform
 //! as indicated by an implementation of the [`native::EGLNativeDisplay`] trait.
 //!
-//! You may bind the [`EGLDisplay`], that shall be used by clients for rendering (so pick one
-//! initialized by a fast platform) to the [`wayland_server::Display`] of your compositor. Note only
-//! one backend may be bound to any [`Display`](wayland_server::Display) at any time.
+//! You may bind the [`EGLDisplay`], that shall be used by clients for rendering (so pick one initialized by a fast platform)
+//! to the [`wayland_server::Display`] of your compositor. Note only one backend may be bound to any [`Display`](wayland_server::Display) at any time.
 //!
 //! You may then use the resulting [`display::EGLBufferReader`] to receive [`EGLBuffer`]
 //! of an EGL-based [`WlBuffer`](wayland_server::protocol::wl_buffer::WlBuffer) for rendering.
-//! Renderers implementing the [`ImportEgl`](crate::backend::renderer::ImportEgl)-trait can manage
-//! the buffer reader for you.
+//! Renderers implementing the [`ImportEgl`](crate::backend::renderer::ImportEgl)-trait can manage the buffer reader for you.
 //!
-//! **Note:** The support for binding the [`EGLDisplay`] for use by clients requires the
-//! `use_system_lib` cargo feature on Smithay.
+//! **Note:** The support for binding the [`EGLDisplay`] for use by clients requires the `use_system_lib` cargo feature on Smithay.
 //!
-//! To create OpenGL contexts you may create [`EGLContext`]s from the display and if the context is
-//! initialized with a config it may also be used to initialize an [`EGLSurface`], which can be
-//! [bound](crate::backend::renderer::Bind) to some renderers.
+//! To create OpenGL contexts you may create [`EGLContext`]s from the display and if the context is initialized with a config
+//! it may also be used to initialize an [`EGLSurface`], which can be [bound](crate::backend::renderer::Bind) to some renderers.
 //!
-//! Alternatively you may import [`dmabuf`](crate::backend::allocator::dmabuf)s using the display,
-//! which result in an [`EGLImage`], which can be rendered into by OpenGL. This is preferable to
-//! using surfaces as the dmabuf can be passed around freely making resource-management and more
-//! complex use-cases like Multi-GPU rendering easier to manage. Renderers based on EGL may support
-//! doing this for you by allowing you to [`Bind`](crate::backend::renderer::Bind) a dmabuf
-//! directly.
+//! Alternatively you may import [`dmabuf`](crate::backend::allocator::dmabuf)s using the display, which result
+//! in an [`EGLImage`], which can be rendered into by OpenGL. This is preferable to using surfaces as the dmabuf can be
+//! passed around freely making resource-management and more complex use-cases like Multi-GPU rendering easier to manage.
+//! Renderers based on EGL may support doing this for you by allowing you to [`Bind`](crate::backend::renderer::Bind) a dmabuf directly.
+//!
 
 use std::ffi::c_void;
 use std::fmt;
@@ -55,13 +49,13 @@ pub mod display;
 pub mod fence;
 pub mod native;
 pub mod surface;
-use std::ffi::CString;
-#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
-use std::sync::Arc;
-
 pub use self::device::EGLDevice;
 pub use self::display::EGLDisplay;
 pub use self::surface::EGLSurface;
+
+use std::ffi::CString;
+#[cfg(all(feature = "wayland_frontend", feature = "use_system_lib"))]
+use std::sync::Arc;
 
 /// Error that can happen on optional EGL features
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,8 +76,7 @@ impl ::std::error::Error for EglExtensionNotSupportedError {}
 
 /// Returns the address of an OpenGL function.
 ///
-/// Result is independent of displays and does not guarantee an extension is actually supported at
-/// runtime.
+/// Result is independent of displays and does not guarantee an extension is actually supported at runtime.
 ///
 /// # Safety
 ///
@@ -157,12 +150,8 @@ impl std::convert::From<SwapBuffersError> for GraphicsSwapBuffersError {
                 GraphicsSwapBuffersError::TemporaryFailure(Box::new(x))
             }
             // the rest is either never happening or are unrecoverable
-            x @ SwapBuffersError::EGLSwapBuffers(_) => {
-                GraphicsSwapBuffersError::ContextLost(Box::new(x))
-            }
-            x @ SwapBuffersError::EGLCreateSurface(_) => {
-                GraphicsSwapBuffersError::ContextLost(Box::new(x))
-            }
+            x @ SwapBuffersError::EGLSwapBuffers(_) => GraphicsSwapBuffersError::ContextLost(Box::new(x)),
+            x @ SwapBuffersError::EGLCreateSurface(_) => GraphicsSwapBuffersError::ContextLost(Box::new(x)),
         }
     }
 }

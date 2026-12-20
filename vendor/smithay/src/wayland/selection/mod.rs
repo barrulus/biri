@@ -6,10 +6,8 @@
 //!
 //! The following selection providers are supported:
 //!
-//! - The [`data_device`](data_device/index.html) module to work with the traditional clipboard
-//!   selection.
-//! - The [`primary_selection`](primary_selection/index.html) module to work with the primary
-//!   selection.
+//! - The [`data_device`](data_device/index.html) module to work with the traditional clipboard selection.
+//! - The [`primary_selection`](primary_selection/index.html) module to work with the primary selection.
 //! - The [`wlr_data_control`](wlr_data_control/index.html) module to hook data control into
 //!   clipboard and primary selection
 
@@ -36,13 +34,7 @@ pub trait SelectionHandler: Sized + SeatHandler {
 
     /// A client has set the selection
     #[allow(unused_variables)]
-    fn new_selection(
-        &mut self,
-        ty: SelectionTarget,
-        source: Option<SelectionSource>,
-        seat: Seat<Self>,
-    ) {
-    }
+    fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, seat: Seat<Self>) {}
 
     /// A client requested to read the server-set selection.
     ///
@@ -81,8 +73,8 @@ pub(crate) mod private {
     /// }
     /// ```
     ///
-    /// And `selection_dispatch!(self, other; Enum(foo), EnumNext(zoo) => foo.something(zoo))`
-    /// expands to the equivalent of
+    /// And `selection_dispatch!(self, other; Enum(foo), EnumNext(zoo) => foo.something(zoo))` expands
+    /// to the equivalent of
     /// ```ignore
     /// match (self, other) {
     ///    (Enum::DataDevice(foo), EnumNext::DataDevice(zoo))  => foo.something(zoo),
