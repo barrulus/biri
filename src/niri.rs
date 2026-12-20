@@ -1268,7 +1268,7 @@ impl State {
 
         // Should be called before refresh_layout() because that one will refresh other window
         // states and then send a pending configure.
-        self.niri.refresh_window_states();
+        self.niri.refresh_window_states(&self.backend);
 
         // Needs to be called after updating the keyboard focus.
         self.niri.refresh_layout();
@@ -2780,7 +2780,12 @@ impl State {
         self.niri.output_management_state.notify_changes(new_config);
     }
 
-    pub fn open_screenshot_ui(&mut self, show_pointer: bool, path: Option<String>) {
+    pub fn open_screenshot_ui(
+        &mut self,
+        show_pointer: bool,
+        send_notification: bool,
+        path: Option<String>,
+    ) {
         if self.niri.is_locked() || self.niri.screenshot_ui.is_open() {
             return;
         }
@@ -2806,9 +2811,14 @@ impl State {
         self.cancel_pointing_grabs();
 
         self.backend.with_primary_renderer(|renderer| {
-            self.niri
-                .screenshot_ui
-                .open(renderer, screenshots, default_output, show_pointer, path)
+            self.niri.screenshot_ui.open(
+                renderer,
+                screenshots,
+                default_output,
+                show_pointer,
+                send_notification,
+                path,
+            )
         });
 
         self.niri
@@ -2851,15 +2861,27 @@ impl State {
     }
 
     pub fn confirm_screenshot(&mut self, write_to_disk: bool) {
-        let ScreenshotUi::Open { path, .. } = &mut self.niri.screenshot_ui else {
+        let ScreenshotUi::Open {
+            send_notification,
+            path,
+            ..
+        } = &mut self.niri.screenshot_ui
+        else {
             return;
         };
+        let send_notification = *send_notification;
         let path = path.take();
 
         self.backend.with_primary_renderer(|renderer| {
             match self.niri.screenshot_ui.capture(renderer) {
                 Ok((size, pixels)) => {
-                    if let Err(err) = self.niri.save_screenshot(size, pixels, write_to_disk, path) {
+                    if let Err(err) = self.niri.save_screenshot(
+                        size,
+                        pixels,
+                        write_to_disk,
+                        send_notification,
+                        path,
+                    ) {
                         warn!("error saving screenshot: {err:?}");
                     }
                 }
@@ -3375,6 +3397,8 @@ impl Niri {
         //   changing it).
         // - Advance layout animations and clean up workspaces even when outputs are not redrawing
         //   (e.g. during power-off-monitors).
+        // - Mark invisible windows as invisible (updating the primary scanout output happens after
+        //   refresh_window_states() so it only catches up next event loop iteration).
         //
         // Some of these would be fairly easy to fix, but the advance animations one sounds harder.
         // And there isn't really a benefit to fixing these one by one instead of all at once (and
@@ -5227,12 +5251,26 @@ impl Niri {
         self.idle_notifier_state.set_is_inhibited(is_inhibited);
     }
 
-    pub fn refresh_window_states(&mut self) {
+    pub fn refresh_window_states(&mut self, backend: &Backend) {
         let _span = tracy_client::span!("Niri::refresh_window_states");
+
+        let monitors_active = self.monitors_active && backend.is_active();
+        let all_invisible = !monitors_active || self.output_state.is_empty();
 
         let config = self.config.borrow();
         self.layout.with_windows_mut(|mapped, _output| {
             mapped.update_tiled_state(config.prefer_no_csd);
+
+            // We already mark windows as visible elsewhere.
+            //
+            // The check here is to mark windows as invisible and catch various edge cases such as
+            // inactive monitors, newly mapped windows, screencast stop, etc.
+            if mapped.is_marked_visible()
+                && !mapped.is_window_cast_target()
+                && (all_invisible || !mapped.has_scanout_output())
+            {
+                mapped.mark_invisible(&self.event_loop);
+            }
         });
         drop(config);
     }
@@ -7238,7 +7276,7 @@ impl Niri {
     }
 
     pub fn update_primary_scanout_output(
-        &self,
+        &mut self,
         output: &Output,
         render_element_states: &RenderElementStates,
     ) {
@@ -7292,10 +7330,10 @@ impl Niri {
         // The reason to do this at all is that it keeps track of whether the surface is visible or
         // not in a unified way with the pointer surfaces, which makes the logic elsewhere simpler.
 
-        for mapped in self.layout.windows_for_output(output) {
+        for mapped in self.layout.windows_for_output_mut(output) {
             let win = &mapped.window;
             let offscreen_data = mapped.offscreen_data();
-            let offscreen_data = offscreen_data.as_ref();
+            let mut found_visible = false;
 
             win.with_surfaces(|surface, states| {
                 let primary_scanout_output = states
@@ -7305,7 +7343,7 @@ impl Niri {
 
                 let mut id = Id::from_wayland_resource(surface);
 
-                if let Some(data) = offscreen_data {
+                if let Some(data) = &*offscreen_data {
                     // We have offscreen data; it's likely that all surfaces are on it.
                     if data.states.element_was_presented(id.clone()) {
                         // If the surface was presented to the offscreen, use the offscreen's id.
@@ -7331,6 +7369,19 @@ impl Niri {
                     // enough to fix (need an extra check).
                 }
 
+                // Clear the output if the surface wasn't presented.
+                //
+                // update_from_render_element_states() only clears if the output matches the
+                // previous scanout output, but here we know that the surface is on the current
+                // output, and can clear unconditionally.
+                //
+                // This helps with suspended state tracking (where no output means not drawn).
+                if !render_element_states.element_was_presented(id.clone()) {
+                    *primary_scanout_output = PrimaryScanoutOutput::default();
+                    return;
+                }
+                found_visible = true;
+
                 primary_scanout_output.update_from_render_element_states(
                     id,
                     output,
@@ -7339,6 +7390,20 @@ impl Niri {
                     |_, _, output, _| output,
                 );
             });
+
+            drop(offscreen_data);
+
+            if found_visible {
+                // This runs after refresh_layout(), so the pending configures have already been
+                // sent, so we need to send our own.
+                if mapped.mark_visible(&self.event_loop) {
+                    mapped.toplevel().send_pending_configure();
+                }
+            }
+            // We mark windows invisible in refresh_window_states(). For a window that just moved to
+            // a different monitor, that check had already passed, and will only run on the next
+            // event loop iteration. But that's not a big deal; the frame callback timer runs every
+            // second anyway.
         }
 
         let xray = &self.output_state[output].xray;
@@ -8516,6 +8581,15 @@ impl Niri {
             }
 
             mapped.set_is_window_cast_target(value);
+
+            if value && mapped.mark_visible(&self.event_loop) {
+                // This runs after refresh_layout(), so the pending configures have already been
+                // sent, so we need to send our own.
+                //
+                // FIXME: if this causes window rule recomputation which then changes the tiled
+                // state, the window will get two configures in a row instead of one. Oh well.
+                mapped.send_pending_configure();
+            }
         });
     }
 
@@ -8625,6 +8699,7 @@ impl Niri {
         output: &Output,
         write_to_disk: bool,
         include_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> anyhow::Result<()> {
         let _span = tracy_client::span!("Niri::screenshot");
@@ -8653,7 +8728,7 @@ impl Niri {
             elements,
         )?;
 
-        self.save_screenshot(size, pixels, write_to_disk, path)
+        self.save_screenshot(size, pixels, write_to_disk, send_notification, path)
             .context("error saving screenshot")
     }
 
@@ -8664,6 +8739,7 @@ impl Niri {
         mapped: &Mapped,
         write_to_disk: bool,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> anyhow::Result<()> {
         let target = RenderTarget::ScreenCapture;
@@ -8728,7 +8804,7 @@ impl Niri {
             elements,
         )?;
 
-        self.save_screenshot(geo.size, pixels, write_to_disk, path)
+        self.save_screenshot(geo.size, pixels, write_to_disk, send_notification, path)
             .context("error saving screenshot")
     }
 
@@ -8737,6 +8813,7 @@ impl Niri {
         size: Size<i32, Physical>,
         pixels: Vec<u8>,
         write_to_disk: bool,
+        send_notification: bool,
         path_arg: Option<String>,
     ) -> anyhow::Result<()> {
         let path = write_to_disk
@@ -8823,9 +8900,12 @@ impl Niri {
                 debug!("not saving screenshot to disk");
             }
 
-            #[cfg(feature = "dbus")]
-            if let Err(err) = crate::utils::show_screenshot_notification(image_path.as_deref()) {
-                warn!("error showing screenshot notification: {err:?}");
+            if send_notification {
+                #[cfg(feature = "dbus")]
+                if let Err(err) = crate::utils::show_screenshot_notification(image_path.as_deref())
+                {
+                    warn!("error showing screenshot notification: {err:?}");
+                }
             }
 
             // Send screenshot completion event.

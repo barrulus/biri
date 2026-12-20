@@ -255,14 +255,32 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
     )
     .unwrap_or(&Action::MoveColumnRight(true));
 
+    let action_focus_workspace_down = find_bound_action(
+        binds,
+        &[
+            &Action::FocusWorkspaceDown(false),
+            &Action::FocusWorkspaceDown(true),
+        ],
+    )
+    .unwrap_or(&Action::FocusWorkspaceDown(false));
+
+    let action_focus_workspace_up = find_bound_action(
+        binds,
+        &[
+            &Action::FocusWorkspaceUp(false),
+            &Action::FocusWorkspaceUp(true),
+        ],
+    )
+    .unwrap_or(&Action::FocusWorkspaceUp(false));
+
     actions.extend(&[
         &Action::CloseWindow,
         &Action::FocusColumnLeft,
         &Action::FocusColumnRight,
         action_move_column_left,
         action_move_column_right,
-        &Action::FocusWorkspaceDown,
-        &Action::FocusWorkspaceUp,
+        action_focus_workspace_down,
+        action_focus_workspace_up,
     ]);
 
     // Prefer move-column-to-workspace-down, but fall back to move-window-to-workspace-down.
@@ -308,7 +326,7 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
     if let Some(action) = binds
         .iter()
         .flat_map(bind_actions)
-        .find(|action| matches!(action, Action::Screenshot(_, _)))
+        .find(|action| matches!(action, Action::Screenshot(_, _, _)))
     {
         actions.push(action);
     }
@@ -517,8 +535,8 @@ fn action_name(action: &Action) -> String {
         Action::FocusColumnRight => String::from("Focus Column to the Right"),
         Action::MoveColumnLeft(_) => String::from("Move Column Left"),
         Action::MoveColumnRight(_) => String::from("Move Column Right"),
-        Action::FocusWorkspaceDown => String::from("Switch Workspace Down"),
-        Action::FocusWorkspaceUp => String::from("Switch Workspace Up"),
+        Action::FocusWorkspaceDown(_) => String::from("Switch Workspace Down"),
+        Action::FocusWorkspaceUp(_) => String::from("Switch Workspace Up"),
         Action::MoveColumnToWorkspaceDown(_) => String::from("Move Column to Workspace Down"),
         Action::MoveColumnToWorkspaceUp(_) => String::from("Move Column to Workspace Up"),
         Action::MoveWindowToWorkspaceDown(_) => String::from("Move Window to Workspace Down"),
@@ -537,7 +555,7 @@ fn action_name(action: &Action) -> String {
             String::from("Switch Focus Between Floating and Tiling")
         }
         Action::ToggleOverview => String::from("Open the Overview"),
-        Action::Screenshot(_, _) => String::from("Take a Screenshot"),
+        Action::Screenshot(_, _, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
             "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
             args.first().unwrap_or(&String::new())
@@ -687,7 +705,7 @@ mod tests {
     #[test]
     fn test_format_bind() {
         // Not bound.
-        assert_snapshot!(check("", Action::Screenshot(true, None)), @" (not bound) : Take a Screenshot");
+        assert_snapshot!(check("", Action::Screenshot(true, true, None)), @" (not bound) : Take a Screenshot");
 
         // Bare modifier binds.
         assert_snapshot!(
@@ -803,7 +821,7 @@ mod tests {
                 r#"binds {
                     Mod+P { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super + P : Take a Screenshot"
         );
@@ -814,7 +832,7 @@ mod tests {
                 r#"binds {
                     Mod+P hotkey-overlay-title="Hello" { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super + P : Hello"
         );
@@ -826,7 +844,7 @@ mod tests {
                     Mod+P { screenshot; }
                     Print { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super + P : Take a Screenshot"
         );
@@ -838,7 +856,7 @@ mod tests {
                     Mod+P { screenshot; }
                     Print hotkey-overlay-title="My Cool Bind" { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" PrtSc : My Cool Bind"
         );
@@ -850,7 +868,7 @@ mod tests {
                     Mod+P hotkey-overlay-title="First" { screenshot; }
                     Print hotkey-overlay-title="My Cool Bind" { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super + P : First"
         );
@@ -862,7 +880,7 @@ mod tests {
                     Mod+P { screenshot; }
                     Print hotkey-overlay-title=null { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @"None"
         );
@@ -874,7 +892,7 @@ mod tests {
                     Mod+P hotkey-overlay-title="Hello" { screenshot; }
                     Print hotkey-overlay-title=null { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super + P : Hello"
         );
@@ -885,7 +903,7 @@ mod tests {
                 r#"binds {
                     Mod+Super_L { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super_L : Take a Screenshot"
         );
@@ -894,7 +912,7 @@ mod tests {
                 r#"binds {
                     Mod+Super { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super : Take a Screenshot"
         );
@@ -903,7 +921,7 @@ mod tests {
                 r#"binds {
                     Super+Mod { screenshot; }
                 }"#,
-                Action::Screenshot(true, None),
+                Action::Screenshot(true, true, None),
             ),
             @" Super : Take a Screenshot"
         );
@@ -926,7 +944,7 @@ mod tests {
         .unwrap();
 
         let actions = collect_actions(&config);
-        assert!(actions.contains(&&Action::Screenshot(true, None)));
+        assert!(actions.contains(&&Action::Screenshot(true, true, None)));
         assert!(actions.contains(&&Action::Spawn(vec![String::from("foot")])));
 
         // Release binds keep actions in the list with hide-not-bound.

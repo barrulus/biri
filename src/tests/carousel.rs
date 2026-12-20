@@ -136,7 +136,7 @@ fn rendered_workspace_rings(outputs: u8) -> Fixture {
     for output in 1..=outputs {
         f.niri_focus_output(output);
         for index in 1..3 {
-            f.niri().layout.switch_workspace_down();
+            f.niri().layout.switch_workspace_down(true);
             f.niri_complete_animations();
             let window = f.client(client).create_window();
             let surface = window.surface.clone();
@@ -151,9 +151,9 @@ fn rendered_workspace_rings(outputs: u8) -> Fixture {
             f.double_roundtrip(client);
             f.niri_complete_animations();
         }
-        f.niri().layout.switch_workspace_up();
+        f.niri().layout.switch_workspace_up(true);
         f.niri_complete_animations();
-        f.niri().layout.switch_workspace_up();
+        f.niri().layout.switch_workspace_up(true);
         f.niri_complete_animations();
     }
     f.niri_focus_output(1);

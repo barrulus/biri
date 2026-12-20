@@ -609,7 +609,7 @@ impl ExtWorkspaceHandler for State {
             if let Some(output) = output {
                 self.niri.layout.focus_output(&output);
             }
-            self.niri.layout.switch_workspace(index, false);
+            self.niri.layout.switch_workspace(index, false, true);
             // No mouse warp: assuming the layer-shell bar workspaces use-case.
 
             // FIXME: granular
@@ -663,14 +663,12 @@ impl VirtualPointerHandler for State {
 }
 
 impl DrmLeaseHandler for State {
-    fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
+    fn drm_lease_state(&mut self, node: DrmNode) -> Option<&mut DrmLeaseState> {
         self.backend
             .tty()
-            .get_device_from_node(node)
-            .unwrap()
+            .get_device_from_node(node)?
             .drm_lease_state
             .as_mut()
-            .unwrap()
     }
 
     fn lease_request(
