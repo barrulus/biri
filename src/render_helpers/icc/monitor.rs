@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Result};
-use niri_config::{output::IccIntent, OutputName};
+use niri_config::output::IccIntent;
+use niri_config::OutputName;
 use smithay::output::Output;
 use smithay::reexports::calloop::{channel, LoopHandle};
 
@@ -192,7 +193,8 @@ enum Assignment {
 
 #[cfg(feature = "dbus")]
 fn colord_profile(digest: &str) -> Option<Assignment> {
-    use zbus::blocking::{connection::Builder, Proxy};
+    use zbus::blocking::connection::Builder;
+    use zbus::blocking::Proxy;
     use zbus::zvariant::OwnedObjectPath;
     const SERVICE: &str = "org.freedesktop.ColorManager";
     let bus = Builder::system()
