@@ -5,7 +5,7 @@ use std::rc::Rc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Frame as _, FrameContext as _, Offscreen, Texture as _};
+use smithay::backend::renderer::{FrameContext as _, Offscreen, Texture as _};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
@@ -177,13 +177,13 @@ impl RenderElement<GlesRenderer> for ScopedShaderElement {
         // Establish the input texture from the source.
         let input_tex: GlesTexture = match &self.source {
             ScopedSource::Capture => {
-                let tex = {
+                let mut tex = {
                     let mut guard = frame.renderer();
                     let format = super::blend::FrameBlendState::intermediate_format(guard.as_ref());
                     guard.as_mut().create_buffer(format, buffer_size)?
                     // guard dropped here so the GlesFrame binding is restored before the blit.
                 };
-                capture::capture_framebuffer_region(frame, dst, &tex)?;
+                capture::capture_shader_region(frame, dst, &mut tex)?;
                 tex
             }
             ScopedSource::Texture(tex) => tex.clone(),
@@ -206,7 +206,7 @@ impl RenderElement<GlesRenderer> for ScopedShaderElement {
                 dst,
                 damage,
                 &[],
-                frame.transformation().invert(),
+                Transform::Normal,
                 1.,
                 None,
                 &[],

@@ -107,6 +107,7 @@ wayland-backend = "0.3"
 wayland-scanner = "0.31.11"
 wayland-server = "0.31.14"
 xcursor = "0.3.11"
+x11rb = { version = "0.14", default-features = false }
 zbus = { version = "5", optional = true }
 
 [dependencies.smithay]

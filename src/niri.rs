@@ -9105,6 +9105,34 @@ impl Niri {
             shader_time: self.window_shader_start.elapsed().as_secs_f32(),
         };
         let elements = self.render_to_vec(ctx, output, include_pointer);
+        if self
+            .output_hdr_config(output)
+            .is_some_and(|(hdr, _)| hdr.screenshots)
+            && self.output_blend_description(output).transfer == CmTransferFunction::St2084Pq
+        {
+            match crate::render_helpers::capture::render_pq(renderer, size, |renderer, target| {
+                crate::render_helpers::render_elements(
+                    renderer,
+                    target,
+                    size,
+                    scale,
+                    Transform::Normal,
+                    elements.iter().rev(),
+                )
+            }) {
+                Ok(pixels) => {
+                    return self.save_screenshot_encoded(
+                        size,
+                        pixels,
+                        write_to_disk,
+                        send_notification,
+                        path,
+                        true,
+                    )
+                }
+                Err(err) => warn!("HDR screenshot unavailable, retrying in SDR: {err:#}"),
+            }
+        }
         let elements = elements.iter().rev();
         let pixels = render_to_vec(
             renderer,
@@ -9204,6 +9232,25 @@ impl Niri {
         send_notification: bool,
         path_arg: Option<String>,
     ) -> anyhow::Result<()> {
+        self.save_screenshot_encoded(
+            size,
+            pixels,
+            write_to_disk,
+            send_notification,
+            path_arg,
+            false,
+        )
+    }
+
+    fn save_screenshot_encoded(
+        &self,
+        size: Size<i32, Physical>,
+        pixels: Vec<u8>,
+        write_to_disk: bool,
+        send_notification: bool,
+        path_arg: Option<String>,
+        pq: bool,
+    ) -> anyhow::Result<()> {
         let path = write_to_disk
             .then(|| {
                 // When given an explicit path, don't try to strftime it or create parents.
@@ -9252,7 +9299,12 @@ impl Niri {
             let mut buf = vec![];
 
             let w = std::io::Cursor::new(&mut buf);
-            if let Err(err) = write_png_rgba8(w, size.w as u32, size.h as u32, &pixels) {
+            let result = if pq {
+                crate::utils::write_png_pq(w, size.w as u32, size.h as u32, &pixels)
+            } else {
+                write_png_rgba8(w, size.w as u32, size.h as u32, &pixels)
+            };
+            if let Err(err) = result {
                 warn!("error encoding screenshot image: {err:?}");
                 return;
             }

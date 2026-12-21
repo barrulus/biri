@@ -123,6 +123,7 @@ impl Shaders {
             &[
                 UniformName::new("screen_size", UniformType::_2f),
                 UniformName::new("output_mode", UniformType::_1f),
+                UniformName::new("output_peak", UniformType::_1f),
                 UniformName::new("levels", UniformType::_1f),
             ],
             &["screen_tex", "icc_lut"],

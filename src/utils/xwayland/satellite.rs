@@ -16,6 +16,7 @@ use crate::utils::xwayland::X11Connection;
 
 pub struct Satellite {
     x11: X11Connection,
+    managed: bool,
     abstract_token: Option<RegistrationToken>,
     unix_token: Option<RegistrationToken>,
     to_main: Sender<ToMain>,
@@ -45,6 +46,11 @@ pub fn setup(state: &mut State) {
     if !test_ondemand(&xwls_config.path) {
         return;
     }
+    let managed = config
+        .outputs
+        .0
+        .iter()
+        .any(|output| output.uses_linear_compositing());
     drop(config);
 
     let x11 = match super::setup_connection() {
@@ -67,6 +73,7 @@ pub fn setup(state: &mut State) {
         .unwrap();
 
     state.niri.satellite = Some(Satellite {
+        managed,
         x11,
         abstract_token: None,
         unix_token: None,
@@ -220,6 +227,7 @@ fn spawn(path: String, xwl: &Satellite) {
         .map(|fd| fd.try_clone().unwrap());
     let unix_fd = xwl.x11.unix_fd.try_clone().unwrap();
     let to_main = xwl.to_main.clone();
+    let managed_display = xwl.managed.then(|| xwl.x11.display_name.clone());
 
     // Expand `~` at the start.
     let mut path = PathBuf::from(path);
@@ -250,7 +258,7 @@ fn spawn(path: String, xwl: &Satellite) {
     let res = thread::Builder::new()
         .name("Xwl-s Spawner".to_owned())
         .spawn(move || {
-            spawn_and_wait(&path, process, abstract_fd, unix_fd);
+            spawn_and_wait(&path, process, abstract_fd, unix_fd, managed_display);
 
             // Once xwayland-satellite crashes or fails to spawn, re-establish our X11 socket watch
             // to try again next time.
@@ -268,6 +276,7 @@ fn spawn_and_wait(
     mut process: Command,
     abstract_fd: Option<OwnedFd>,
     unix_fd: OwnedFd,
+    managed_display: Option<String>,
 ) {
     let abstract_raw = abstract_fd.as_ref().map(|fd| fd.as_raw_fd());
     let unix_raw = unix_fd.as_raw_fd();
@@ -311,6 +320,21 @@ fn spawn_and_wait(
     drop(abstract_fd);
     drop(unix_fd);
 
+    // The listen sockets are already open. Connect only after an application
+    // triggered startup and never block the satellite supervisor on X11 setup.
+    if let Some(display) = managed_display {
+        if let Err(err) = thread::Builder::new()
+            .name("X11 ICC".into())
+            .spawn(move || {
+                if let Err(err) = publish_srgb(&display) {
+                    warn!("cannot publish XWayland sRGB profile: {err:#}");
+                }
+            })
+        {
+            warn!("cannot start XWayland profile publisher: {err}");
+        }
+    }
+
     let status = match child.wait() {
         Ok(status) => status,
         Err(err) => {
@@ -321,4 +345,26 @@ fn spawn_and_wait(
 
     // This is most likely a crash, hence warn!().
     warn!("xwayland-satellite exited with: {status}");
+}
+
+// XWayland surfaces without explicit metadata are interpreted as sRGB.
+// Advertising the physical monitor profile would apply calibration twice.
+fn publish_srgb(display: &str) -> anyhow::Result<()> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let (conn, screen) = x11rb::connect(Some(display))?;
+    let root = conn.setup().roots[screen].root;
+    let atom = conn.intern_atom(false, b"_ICC_PROFILE")?.reply()?.atom;
+    if conn
+        .get_property(false, root, atom, AtomEnum::ANY, 0, 0)?
+        .reply()?
+        .type_
+        == x11rb::NONE
+    {
+        let data = lcms2::Profile::new_srgb().icc()?;
+        conn.change_property8(PropMode::REPLACE, root, atom, AtomEnum::CARDINAL, &data)?
+            .check()?;
+    }
+    Ok(())
 }

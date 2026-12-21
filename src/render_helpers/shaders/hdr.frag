@@ -80,6 +80,7 @@ vec4 niri_blend(vec4 color) {
     if (a <= 0.0) return vec4(0.0);
     vec3 c = color.rgb / a;
     // The capture resolve samples the premultiplied linear scene directly.
+    if (niri_linear == 9.0) return vec4(niri_pq_inv_eotf(c * niri_ref_lum_scale) * a, a);
     if (niri_linear == 8.0) return vec4(niri_sdr(c) * a, a);
     float ref = niri_ref_lum_scale > 0.0 ? niri_ref_lum_scale : 0.0203;
     bool pq = niri_hdr_to_sdr > 0.5 || niri_linear == 6.0;

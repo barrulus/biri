@@ -313,6 +313,54 @@ pub fn make_screenshot_path(config: &Config) -> anyhow::Result<Option<PathBuf>> 
     Ok(Some(path))
 }
 
+/// Store full-range BT.2020 PQ without applying the monitor calibration.
+pub fn write_png_pq(
+    w: impl Write,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(w, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Sixteen);
+    let mut writer = encoder.write_header()?;
+    writer.write_chunk(png::chunk::ChunkType(*b"cICP"), &[9, 16, 0, 1])?;
+    let mut data = Vec::with_capacity(pixels.len() / 4 * 6);
+    for pixel in pixels.as_chunks::<4>().0 {
+        let word = u32::from_ne_bytes(*pixel);
+        for shift in [0, 10, 20] {
+            let v = ((word >> shift) & 1023) as u16;
+            data.extend_from_slice(&((v << 6) | (v >> 4)).to_be_bytes());
+        }
+    }
+    writer.write_image_data(&data)
+}
+
+#[test]
+fn pq_png_roundtrip() {
+    let mut png = Vec::new();
+    let pixel = 1023u32 | (512 << 10) | (3 << 30);
+    write_png_pq(&mut png, 1, 1, &pixel.to_ne_bytes()).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let info = reader.info();
+    assert!(info.srgb.is_none());
+    let signal = info.coding_independent_code_points.as_ref().unwrap();
+    assert_eq!(
+        (
+            signal.color_primaries,
+            signal.transfer_function,
+            signal.matrix_coefficients
+        ),
+        (9, 16, 0)
+    );
+    assert!(signal.is_video_full_range_image);
+    let mut bytes = [0; 6];
+    reader.next_frame(&mut bytes).unwrap();
+    assert_eq!(bytes, [255, 255, 128, 32, 0, 0]);
+}
+
 pub fn write_png_rgba8(
     w: impl Write,
     width: u32,

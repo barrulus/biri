@@ -129,12 +129,12 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
         let buffer_size = dst.size.to_logical(1).to_buffer(1, Transform::Normal);
 
         // Capture the composited screen below: niri_source for all passes, niri_screen for pass 0.
-        let source_tex = {
+        let mut source_tex = {
             let mut guard = frame.renderer();
             guard.as_mut().create_buffer(format, buffer_size)?
             // guard dropped here so the GlesFrame binding is restored before the blit.
         };
-        capture::capture_framebuffer_region(frame, dst, &source_tex)?;
+        capture::capture_shader_region(frame, dst, &mut source_tex)?;
         // Stash this frame's screen capture for next frame's niri_screen_prev.
         *self.screen_result.borrow_mut() = Some(source_tex.clone());
 
@@ -299,11 +299,11 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
                     &[],
                     None,
                 )?;
-                let result_tex = {
+                let mut result_tex = {
                     let mut guard = frame.renderer();
                     guard.as_mut().create_buffer(format, buffer_size)?
                 };
-                capture::capture_framebuffer_region(frame, dst, &result_tex)?;
+                capture::capture_shader_region(frame, dst, &mut result_tex)?;
                 *pass.result.borrow_mut() = Some(result_tex);
             }
         }
