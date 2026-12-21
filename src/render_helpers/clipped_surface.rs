@@ -244,12 +244,8 @@ impl RenderElement<GlesRenderer> for ClippedSurfaceRenderElement<GlesRenderer> {
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
         let mut uniforms = self.compute_uniforms();
-        uniforms.extend(FrameBlendState::uniforms_for_content(
-            frame,
-            self.content.clone(),
-        ));
         self.content.bind_icc(frame)?;
-        uniforms.extend(self.content.icc_uniforms());
+        uniforms.extend(FrameBlendState::texture_uniforms(frame, &self.content));
         let saved = frame.take_tex_program_override();
         frame.override_default_tex_program(self.program.clone(), uniforms);
         let res = RenderElement::<GlesRenderer>::draw(
@@ -287,12 +283,8 @@ impl<'render> RenderElement<TtyRenderer<'render>>
     ) -> Result<(), TtyRendererError<'render>> {
         let gles_frame = frame.as_gles_frame();
         let mut uniforms = self.compute_uniforms();
-        uniforms.extend(FrameBlendState::uniforms_for_content(
-            gles_frame,
-            self.content.clone(),
-        ));
         self.content.bind_icc(gles_frame)?;
-        uniforms.extend(self.content.icc_uniforms());
+        uniforms.extend(FrameBlendState::texture_uniforms(gles_frame, &self.content));
         let saved = gles_frame.take_tex_program_override();
         gles_frame.override_default_tex_program(self.program.clone(), uniforms);
         let res = RenderElement::draw(&self.inner, frame, src, dst, damage, opaque_regions, cache);

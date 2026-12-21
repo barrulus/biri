@@ -702,3 +702,50 @@ fn wide_sdr_primaries_do_not_engage_hdr() {
         assert!(f.niri().output_hdr_image_description(&output).is_none());
     }
 }
+
+#[test]
+fn parametric_description_damages_retained_buffer() {
+    use smithay::backend::renderer::utils::with_renderer_surface_state;
+
+    let mut f = fixture_with_hdr_mode(niri_config::output::HdrMode::Auto);
+    let id = f.add_client();
+    let surface = fullscreen_window(&mut f, id);
+    let output = f.niri_output(1);
+    let server = f
+        .niri()
+        .layout
+        .windows_for_output(&output)
+        .next()
+        .unwrap()
+        .toplevel()
+        .wl_surface()
+        .clone();
+    let commit = || with_renderer_surface_state(&server, |state| state.current_commit()).unwrap();
+    let before = commit();
+    let cm = f.client(id).create_and_attach_hdr_description(
+        &surface,
+        TransferFunction::CompoundPower24,
+        Primaries::DisplayP3,
+        RenderIntent::Perceptual,
+    );
+    // Only the description changes. No attach or explicit surface damage.
+    surface.commit();
+    f.double_roundtrip(id);
+    let check_full_damage = |since| {
+        let (damage, full) = with_renderer_surface_state(&server, |state| {
+            (state.damage_since(Some(since)), state.damage_since(None))
+        })
+        .unwrap();
+        assert!(!full.is_empty());
+        assert_eq!(&*damage, &*full);
+    };
+    check_full_damage(before);
+    let p3 = commit();
+    surface.commit();
+    f.double_roundtrip(id);
+    assert_eq!(commit(), p3);
+    cm.unset_image_description();
+    surface.commit();
+    f.double_roundtrip(id);
+    check_full_damage(p3);
+}

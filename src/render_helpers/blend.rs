@@ -186,6 +186,16 @@ impl FrameBlendState {
         Self::uniforms_for_content(frame, ContentColor::Sdr)
     }
 
+    /// Blend, gamut and ICC uniforms for a source texture.
+    pub(super) fn texture_uniforms(
+        frame: &GlesFrame,
+        content: &ContentColor,
+    ) -> impl Iterator<Item = Uniform<'static>> {
+        Self::uniforms_for_content(frame, content.clone())
+            .into_iter()
+            .chain(content.icc_uniforms())
+    }
+
     /// The `niri_blend` uniform values for a draw in this frame; [`ContentColor::HdrPq`]
     /// exempts client content already encoded in HDR PQ from SDR-to-HDR conversion,
     /// [`ContentColor::Linear`] selects the absolute extended-linear encode. HDR PQ content is
@@ -401,9 +411,7 @@ fn adjust_tex_program_for_content(
                 // Shader failed to compile at startup (already warned); render raw.
                 return None;
             };
-            let mut uniforms =
-                FrameBlendState::uniforms_for_content(frame, content.clone()).to_vec();
-            uniforms.extend(content.icc_uniforms());
+            let uniforms = FrameBlendState::texture_uniforms(frame, &content).collect();
             frame.set_tex_program_override(Some((program, uniforms)));
             Some(saved)
         }
