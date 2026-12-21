@@ -320,9 +320,6 @@ pub struct Niri {
     // while `monitors_active` is true.
     pub power_off_skip_isolated: bool,
 
-    // Whether to clean up the renderer cache at the end of this event loop iteration.
-    pub cleanup_renderer_cache: bool,
-
     /// Whether the laptop lid is closed.
     ///
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
@@ -1257,12 +1254,6 @@ impl State {
 
         #[cfg(feature = "dbus")]
         self.niri.update_locked_hint();
-
-        // Clean up the renderer cache after everything else.
-        if self.niri.cleanup_renderer_cache {
-            self.niri.cleanup_renderer_cache = false;
-            self.backend.cleanup_texture_cache();
-        }
 
         // Clear the time so it's fetched afresh next iteration.
         self.niri.clock.clear();
@@ -3728,13 +3719,6 @@ impl Niri {
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
                     let throttle_fps = state.niri.send_throttle_frame_callbacks();
-
-                    // Let's also clean up the texture cache here so DMA-BUFs don't build up
-                    // when some client keeps making new ones. Normally the cleanup runs during
-                    // rendering, but if there's no rendering for a while (for example, the monitors
-                    // are powered off), then buffers start building up.
-                    state.niri.cleanup_renderer_cache = true;
-
                     // Keep this timer running at least once a second.
                     let secs = 1. / f64::max(throttle_fps, 1.);
                     TimeoutAction::ToDuration(Duration::from_secs_f64(secs))
@@ -3843,7 +3827,6 @@ impl Niri {
             blocker_cleared_rx,
             monitors_active: true,
             power_off_skip_isolated: false,
-            cleanup_renderer_cache: false,
             is_lid_closed: false,
             ignore_power_key_until: None,
             touchpad_disabled_by_toggle: false,
@@ -9122,34 +9105,6 @@ impl Niri {
             shader_time: self.window_shader_start.elapsed().as_secs_f32(),
         };
         let elements = self.render_to_vec(ctx, output, include_pointer);
-        if self
-            .output_hdr_config(output)
-            .is_some_and(|(hdr, _)| hdr.screenshots)
-            && self.output_blend_description(output).transfer == CmTransferFunction::St2084Pq
-        {
-            match crate::render_helpers::capture::render_pq(renderer, size, |renderer, target| {
-                crate::render_helpers::render_elements(
-                    renderer,
-                    target,
-                    size,
-                    scale,
-                    Transform::Normal,
-                    elements.iter().rev(),
-                )
-            }) {
-                Ok(pixels) => {
-                    return self.save_screenshot_encoded(
-                        size,
-                        pixels,
-                        write_to_disk,
-                        send_notification,
-                        path,
-                        true,
-                    )
-                }
-                Err(err) => warn!("HDR screenshot unavailable, retrying in SDR: {err:#}"),
-            }
-        }
         let elements = elements.iter().rev();
         let pixels = render_to_vec(
             renderer,
@@ -9249,25 +9204,6 @@ impl Niri {
         send_notification: bool,
         path_arg: Option<String>,
     ) -> anyhow::Result<()> {
-        self.save_screenshot_encoded(
-            size,
-            pixels,
-            write_to_disk,
-            send_notification,
-            path_arg,
-            false,
-        )
-    }
-
-    fn save_screenshot_encoded(
-        &self,
-        size: Size<i32, Physical>,
-        pixels: Vec<u8>,
-        write_to_disk: bool,
-        send_notification: bool,
-        path_arg: Option<String>,
-        pq: bool,
-    ) -> anyhow::Result<()> {
         let path = write_to_disk
             .then(|| {
                 // When given an explicit path, don't try to strftime it or create parents.
@@ -9316,12 +9252,7 @@ impl Niri {
             let mut buf = vec![];
 
             let w = std::io::Cursor::new(&mut buf);
-            let result = if pq {
-                crate::utils::write_png_pq(w, size.w as u32, size.h as u32, &pixels)
-            } else {
-                write_png_rgba8(w, size.w as u32, size.h as u32, &pixels)
-            };
-            if let Err(err) = result {
+            if let Err(err) = write_png_rgba8(w, size.w as u32, size.h as u32, &pixels) {
                 warn!("error encoding screenshot image: {err:?}");
                 return;
             }

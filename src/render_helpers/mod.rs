@@ -460,7 +460,7 @@ pub fn clear_dmabuf(renderer: &mut GlesRenderer, mut dmabuf: Dmabuf) -> anyhow::
     frame.finish().context("error finishing frame")
 }
 
-pub(crate) fn render_elements(
+fn render_elements(
     renderer: &mut GlesRenderer,
     target: &mut GlesTarget,
     size: Size<i32, Physical>,

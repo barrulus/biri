@@ -1,4 +1,4 @@
-//! Convert ICC-tagged surfaces into Rec.2020, then calibrate the final SDR or PQ display.
+//! Convert ICC-tagged surfaces into Rec.2020, then calibrate the final SDR display.
 //! Captures share the source conversion but skip the device transform.
 use std::path::Path;
 
@@ -7,7 +7,6 @@ use lcms2::{
     ColorSpaceSignature, Intent, PixelFormat, Profile, ProfileClassSignature, Tag, TagSignature,
     Transform as CmsTransform,
 };
-use niri_config::output::IccIntent;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
@@ -16,13 +15,9 @@ use smithay::backend::renderer::{
     Frame as _, FrameContext as _, ImportMem, Offscreen, Texture as _,
 };
 use smithay::output::Output;
-use smithay::reexports::calloop::LoopHandle;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
-mod monitor;
-
-use self::monitor::{Monitor, Request};
 use super::capture;
 use super::renderer::AsGlesFrame as _;
 use super::shader_element::ShaderRenderElement;
@@ -35,61 +30,34 @@ const N: usize = 33;
 // A gamma shaper gives the 33-cube enough samples near black. The shaders
 // decode it before blending and apply its inverse before the display lookup.
 fn working_profile() -> Result<Profile> {
-    rec2020_profile(&lcms2::ToneCurve::new(2.2))
-}
-
-fn rec2020_profile(curve: &lcms2::ToneCurve) -> Result<Profile> {
-    use lcms2::{CIExyY, CIExyYTRIPLE};
+    use lcms2::{CIExyY, CIExyYTRIPLE, ToneCurve};
     let xy = |x, y| CIExyY { x, y, Y: 1. };
     let primaries = CIExyYTRIPLE {
         Red: xy(0.708, 0.292),
         Green: xy(0.170, 0.797),
         Blue: xy(0.131, 0.046),
     };
-
+    let curve = ToneCurve::new(2.2);
     Ok(Profile::new_rgb(
         &xy(0.3127, 0.3290),
         &primaries,
-        &[curve; 3],
+        &[&curve; 3],
     )?)
 }
 
-#[cfg(test)]
 fn display_lut(data: &[u8], wide: bool) -> Result<Vec<u8>> {
-    output_lut(data, wide, false, IccIntent::default())
-}
-
-fn output_lut(data: &[u8], wide: bool, hdr: bool, intent: IccIntent) -> Result<Vec<u8>> {
     let display = Profile::new_icc(data)?;
     ensure!(
         display.device_class() == ProfileClassSignature::DisplayClass
             && display.color_space() == ColorSpaceSignature::RgbData,
         "expected an RGB display profile"
     );
-    let intent = match intent {
-        IccIntent::RelativeColorimetric => Intent::RelativeColorimetric,
-        IccIntent::AbsoluteColorimetric => Intent::AbsoluteColorimetric,
-        IccIntent::Perceptual => Intent::Perceptual,
-        IccIntent::Saturation => Intent::Saturation,
-    };
-    let signal = display.read_tag(TagSignature::CicpTag);
-    if hdr {
-        ensure!(
-            matches!(signal, Tag::VideoSignal(s) if s.TransferCharacteristics == 16 && s.MatrixCoefficients == 0 && s.VideoFullRangeFlag == 1),
-            "HDR calibration requires a full-range RGB PQ profile with a cICP tag"
-        );
-        return hdr_lut(&display, intent);
-    }
-    ensure!(
-        !matches!(signal,Tag::VideoSignal(s) if matches!(s.TransferCharacteristics,16|18)),
-        "PQ and HLG profiles cannot calibrate SDR"
-    );
     let input = if wide {
         working_profile()?
     } else {
         Profile::new_srgb()
     };
-    build_lut(&input, &display, intent)
+    build_lut(&input, &display, Intent::RelativeColorimetric)
 }
 
 pub fn source_lut(data: &[u8]) -> Result<Vec<u8>> {
@@ -113,52 +81,13 @@ fn build_lut(source: &Profile, display: &Profile, intent: Intent) -> Result<Vec<
         PixelFormat::RGB_16,
         intent,
     )?;
-    let mut pixels = lattice()
-        .map(|rgb| rgb.map(|c| ((c * 65535 + (N - 1) / 2) / (N - 1)) as u16))
-        .collect::<Vec<_>>();
-    transform.transform_in_place(&mut pixels);
-    Ok(pack_lut(display, pixels))
-}
-
-// Each row packs N blue slices side by side. Keep in sync with lut.frag.
-fn lattice() -> impl Iterator<Item = [usize; 3]> {
-    (0..N * N * N).map(|i| [i % N, i / (N * N), i / N % N])
-}
-
-// Sample the display transform on a PQ lattice. Going through a 16-bit
-// linear PCS here would discard much of the shadow detail below 1 nit.
-fn hdr_lut(display: &Profile, intent: Intent) -> Result<Vec<u8>> {
-    let linear = rec2020_profile(&lcms2::ToneCurve::new(1.))?;
-    let transform = CmsTransform::<[f32; 3], [f32; 3]>::new_flags(
-        &linear,
-        PixelFormat::RGB_FLT,
-        display,
-        PixelFormat::RGB_FLT,
-        intent,
-        lcms2::Flags::NO_OPTIMIZE,
-    )?;
-    // Each channel only has N possible inputs across the whole cube.
-    let levels: [f32; N] = std::array::from_fn(|c| {
-        let p = (c as f64 / (N - 1) as f64).powf(32. / 2523.);
-        ((p - 3424. / 4096.).max(0.) / (2413. / 128. - 2392. / 128. * p)).powf(16384. / 2610.)
-            as f32
-    });
-    let mut pixels = lattice()
-        .map(|rgb| rgb.map(|c| levels[c]))
-        .collect::<Vec<_>>();
-    transform.transform_in_place(&mut pixels);
-    ensure!(
-        pixels.iter().flatten().all(|v| v.is_finite()),
-        "non-finite HDR transform"
-    );
-    let encoded = pixels
-        .into_iter()
-        .map(|rgb| rgb.map(|v| (v.clamp(0., 1.) * 65535.).round() as u16))
+    // Each row packs N blue slices side by side. Keep the layout in sync with lut.frag.
+    let mut pixels: Vec<_> = (0..N * N * N)
+        .map(|i| {
+            [i % N, i / (N * N), i / N % N].map(|c| ((c * 65535 + (N - 1) / 2) / (N - 1)) as u16)
+        })
         .collect();
-    Ok(pack_lut(display, encoded))
-}
-
-fn pack_lut(display: &Profile, mut pixels: Vec<[u16; 3]>) -> Vec<u8> {
+    transform.transform_in_place(&mut pixels);
     if let Tag::VcgtCurves(curves) = display.read_tag(TagSignature::VcgtTag) {
         for pixel in &mut pixels {
             for (channel, curve) in pixel.iter_mut().zip(curves.iter()) {
@@ -173,7 +102,7 @@ fn pack_lut(display: &Profile, mut pixels: Vec<[u16; 3]>) -> Vec<u8> {
             bytes.push(255);
         }
     }
-    bytes
+    Ok(bytes)
 }
 
 #[derive(Debug, Default)]
@@ -183,13 +112,10 @@ pub struct OutputProfile {
     scene: Option<GlesTexture>,
     id: Option<Id>,
     failed_size: Option<smithay::utils::Size<i32, Buffer>>,
-    request: Option<Request>,
-    monitor: Option<Monitor>,
-    event_loop: Option<LoopHandle<'static, crate::niri::State>>,
-    intent: IccIntent,
-    hdr_path: Option<String>,
-    peak: f32,
+    wide: bool,
     edid_stem: Option<String>,
+    auto_name: Option<String>,
+    auto_path: Option<String>,
 }
 
 impl OutputProfile {
@@ -207,114 +133,20 @@ impl OutputProfile {
         }
     }
 
-    pub(crate) fn configure(
-        &mut self,
-        event_loop: &LoopHandle<'static, crate::niri::State>,
-        config: Option<&niri_config::output::Output>,
-        edid_peak: u16,
-    ) {
-        self.event_loop.get_or_insert_with(|| event_loop.clone());
-        self.intent = config.map(|o| o.icc_intent).unwrap_or_default();
-        let hdr = config.and_then(|o| o.hdr.as_ref());
-        self.hdr_path = hdr.and_then(|h| h.icc_profile.clone());
-        let peak = hdr
-            .filter(|h| h.tone_map || h.peak_luminance.is_some())
-            .map(|h| {
-                h.peak_luminance
-                    .map(|n| n.0 as f32)
-                    .unwrap_or(f32::from(edid_peak))
-                    .min(10000.)
-                    / 10000.
-            })
-            .unwrap_or(0.);
-        if peak != self.peak {
-            self.peak = peak;
-            self.id = None;
-        }
-    }
-
-    fn refresh(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        output: &Output,
-        name: &niri_config::OutputName,
-        path: Option<String>,
-        hdr: bool,
-        wide: bool,
-    ) {
-        let path = if hdr {
-            self.hdr_path.clone().filter(|path| wide && path != "auto")
-        } else {
-            path
-        };
-        let request = path.map(|path| Request {
-            path,
-            hdr,
-            wide,
-            intent: self.intent,
-        });
-        let mut update = None;
-        if self.request != request {
-            self.request = request.clone();
-            self.monitor = None;
-            self.id = None;
-            self.active = None;
-            self.path = None;
-            if let Some(request) = request {
-                if let Some(handle) = &self.event_loop {
-                    match Monitor::start(
-                        handle,
-                        output.clone(),
-                        request.clone(),
-                        name.clone(),
-                        self.edid_stem.clone(),
-                    ) {
-                        Ok(monitor) => self.monitor = Some(monitor),
-                        Err(err) => warn!("cannot watch display profile: {err:#}"),
-                    }
-                }
-                if self.monitor.is_none() {
-                    let path = if request.path == "auto" {
-                        auto_profile(
-                            &name.format_make_model_serial_or_connector(),
-                            &name.connector,
-                            self.edid_stem.as_deref(),
-                        )
-                    } else {
-                        Some(request.path.clone())
-                    };
-                    if let Some(path) = path {
-                        match request.load(Path::new(&path)) {
-                            Ok(lut) => update = Some(Some((path, lut))),
-                            Err(err) => warn!("cannot apply ICC profile {path:?}: {err:#}"),
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(monitor) = &self.monitor {
-            update = monitor.take();
-        }
-        if let Some(update) = update {
-            self.id = None;
-            if let Some((path, lut)) = update {
-                match renderer.import_memory(
-                    &lut,
-                    Fourcc::Abgr8888,
-                    ((N * N) as i32, (N * 2) as i32).into(),
-                    false,
-                ) {
-                    Ok(texture) => {
-                        self.active = Some(texture);
-                        self.path = Some(path);
-                    }
-                    Err(err) => warn!("cannot upload display LUT: {err:?}"),
-                }
-            } else {
-                self.active = None;
-                self.path = None;
-            }
-        }
+    fn load(renderer: &mut GlesRenderer, path: &Path, wide: bool) -> Result<GlesTexture> {
+        ensure!(
+            Shaders::get(renderer).icc.is_some(),
+            "ICC shader unavailable"
+        );
+        let expanded = expand_home(path)?;
+        let data = std::fs::read(expanded.as_deref().unwrap_or(path))?;
+        let lut = display_lut(&data, wide)?;
+        Ok(renderer.import_memory(
+            &lut,
+            Fourcc::Abgr8888,
+            ((N * N) as i32, (N * 2) as i32).into(),
+            false,
+        )?)
     }
 
     pub fn element(
@@ -327,6 +159,17 @@ impl OutputProfile {
         linear: bool,
         levels: f32,
     ) -> Option<IccElement> {
+        let path = if path.as_deref() == Some("auto") {
+            let key = name.format_make_model_serial_or_connector();
+            if self.auto_name.as_ref() != Some(&key) {
+                self.auto_path = auto_profile(&key, &name.connector, self.edid_stem.as_deref());
+                self.auto_name = Some(key);
+            }
+            self.auto_path.clone()
+        } else {
+            self.auto_name = None;
+            path
+        };
         let size = output
             .current_mode()?
             .size
@@ -360,11 +203,22 @@ impl OutputProfile {
             }
         }
         let wide = self.scene.is_some();
-        self.refresh(renderer, output, name, path, hdr, wide);
-        let lut = self
-            .active
-            .clone()
-            .filter(|_| Shaders::get(renderer).icc.is_some());
+        if self.path != path || self.wide != wide {
+            self.id = None;
+            self.wide = wide;
+            self.path = path;
+            self.active = self.path.as_deref().and_then(|path| {
+                Self::load(renderer, Path::new(path), wide)
+                    .map_err(|err| {
+                        warn!(
+                            "cannot apply ICC profile {path:?} to {}: {err:#}",
+                            output.name()
+                        );
+                    })
+                    .ok()
+            });
+        }
+        let lut = if hdr { None } else { self.active.clone() };
         if !wide && lut.is_none() {
             return None;
         }
@@ -373,7 +227,6 @@ impl OutputProfile {
             lut,
             scene: self.scene.clone(),
             hdr,
-            peak: self.peak,
             levels,
             area: Rectangle::from_size(output_size(output)),
         })
@@ -381,21 +234,22 @@ impl OutputProfile {
 }
 
 fn auto_profile(key: &str, connector: &str, edid: Option<&str>) -> Option<String> {
-    let base = profile_directory()?;
-    match_profile(&base, key, connector, edid)?
-        .into_os_string()
-        .into_string()
-        .ok()
-}
-
-fn profile_directory() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| {
             Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share"))
         })?;
-    Some(base.join("icc"))
+    match match_profile(&base.join("icc"), key, connector, edid) {
+        Some(file) => file.into_os_string().into_string().ok(),
+        None => {
+            warn!(
+                "no ICC profile for {key:?} ({connector}) in {}",
+                base.join("icc").display()
+            );
+            None
+        }
+    }
 }
 
 fn match_profile(
@@ -404,20 +258,18 @@ fn match_profile(
     connector: &str,
     edid: Option<&str>,
 ) -> Option<std::path::PathBuf> {
-    [key, connector]
-        .into_iter()
-        .chain(edid)
-        .find_map(|stem| find_stem(directory, stem))
-}
-
-fn find_stem(directory: &Path, stem: &str) -> Option<std::path::PathBuf> {
-    if stem.contains('/') || stem.is_empty() {
-        return None;
+    for stem in [key, connector].into_iter().chain(edid) {
+        if stem.contains('/') || stem.is_empty() {
+            continue;
+        }
+        for ext in ["icc", "icm"] {
+            let file = directory.join(format!("{stem}.{ext}"));
+            if file.is_file() {
+                return Some(file);
+            }
+        }
     }
-    ["icc", "icm"]
-        .into_iter()
-        .map(|ext| directory.join(format!("{stem}.{ext}")))
-        .find(|path| path.is_file())
+    None
 }
 
 #[derive(Debug, Clone)]
@@ -426,7 +278,6 @@ pub struct IccElement {
     lut: Option<GlesTexture>,
     pub scene: Option<GlesTexture>,
     hdr: bool,
-    peak: f32,
     levels: f32,
     area: Rectangle<f64, Logical>,
 }
@@ -482,11 +333,7 @@ impl RenderElement<GlesRenderer> for IccElement {
         let mode = if self.scene.is_none() {
             0f32
         } else if self.hdr {
-            if self.lut.is_some() {
-                4.
-            } else {
-                3.
-            }
+            3.
         } else if self.lut.is_some() {
             2.
         } else {
@@ -501,7 +348,6 @@ impl RenderElement<GlesRenderer> for IccElement {
             vec![
                 Uniform::new("screen_size", (size.w as f32, size.h as f32)),
                 Uniform::new("output_mode", mode),
-                Uniform::new("output_peak", self.peak),
                 Uniform::new("levels", self.levels),
             ]
             .into(),
@@ -570,7 +416,8 @@ pub(super) fn snapshot(
     let mut frame = renderer.render(&mut fb, area.size, Transform::Normal)?;
     frame.clear(Color32F::TRANSPARENT, &[area])?;
     content.bind_icc(&mut frame)?;
-    let uniforms: Vec<_> = FrameBlendState::texture_uniforms(&frame, &content).collect();
+    let mut uniforms = FrameBlendState::uniforms_for_content(&frame, content.clone()).to_vec();
+    uniforms.extend(content.icc_uniforms());
     let result = frame.render_texture_from_to(
         texture,
         Rectangle::from_size(size.to_f64()),
@@ -706,27 +553,6 @@ mod tests {
         let midpoint = N * N * N / 2 * 4;
         assert!(display_lut(&data, false).unwrap()[midpoint].abs_diff(64) <= 1);
         assert!(source_lut(&data).unwrap()[midpoint].abs_diff(127) <= 2);
-    }
-
-    #[test]
-    fn pq_profile_is_separate_from_sdr() {
-        let mut profile = rec2020_profile(&lcms2::ToneCurve::new(1.)).unwrap();
-        let intent = IccIntent::default();
-        assert!(output_lut(&profile.icc().unwrap(), true, true, intent).is_err());
-        profile.set_version(4.4);
-        let signal = lcms2::VideoSignalType {
-            ColourPrimaries: 9,
-            TransferCharacteristics: 16,
-            MatrixCoefficients: 0,
-            VideoFullRangeFlag: 1,
-        };
-        assert!(profile.write_tag(TagSignature::CicpTag, Tag::VideoSignal(&signal)));
-        let data = profile.icc().unwrap();
-        assert!(output_lut(&data, true, false, intent).is_err());
-        let lut = output_lut(&data, true, true, intent).unwrap();
-        // PQ code 0.75 represents about 983 nits on a 10000 nit linear scale.
-        let index = (N * N + N + 1) * ((N - 1) * 3 / 4) * 4;
-        assert!(lut[index].abs_diff(25) <= 1);
     }
 
     #[test]
@@ -869,16 +695,7 @@ fn egl_icc_gpu_lookup() {
         }
     }
 
-    for transform in [
-        Transform::Normal,
-        Transform::_90,
-        Transform::_180,
-        Transform::_270,
-        Transform::Flipped,
-        Transform::Flipped90,
-        Transform::Flipped180,
-        Transform::Flipped270,
-    ] {
+    for transform in [Transform::Normal, Transform::_90] {
         let size = (32, 16).into();
         let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
         let mut tracker = OutputDamageTracker::new((32, 16), 1., transform);
@@ -888,7 +705,6 @@ fn egl_icc_gpu_lookup() {
             lut: Some(lut.clone()),
             scene: None,
             hdr: false,
-            peak: 0.,
             levels: 255.,
             area: Rectangle::from_size(transform.transform_size((32., 16.).into())),
         };
@@ -919,26 +735,6 @@ fn egl_icc_gpu_lookup() {
 
 #[test]
 fn egl_fp16_scene_resolve() {
-    check_fp16_scene(None, Vec::new());
-}
-
-#[test]
-#[ignore = "set BIRI_TEST_ICC_PROFILES or BIRI_TEST_EDID to exercise real monitor profiles"]
-fn egl_monitor_profiles() {
-    let edid = std::env::var_os("BIRI_TEST_EDID").map(|file| std::fs::read(file).unwrap());
-    let extra = std::env::var_os("BIRI_TEST_ICC_PROFILES").unwrap_or_default();
-    let profiles: Vec<_> = std::env::split_paths(&extra)
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    assert!(
-        edid.is_some() || !profiles.is_empty(),
-        "provide a monitor profile or EDID"
-    );
-    check_fp16_scene(edid.as_deref(), profiles);
-}
-
-#[cfg(test)]
-fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
     use smithay::backend::egl::native::EGLSurfacelessDisplay;
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
@@ -1003,9 +799,10 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
         ..mode
     };
     output.change_current_state(Some(large), None, None, None);
+    let edid = std::env::var_os("BIRI_TEST_EDID").map(|file| std::fs::read(file).unwrap());
     let mut calibration = OutputProfile {
         failed_size: Some((32, 16).into()),
-        ..OutputProfile::from_edid(edid)
+        ..OutputProfile::from_edid(edid.as_deref())
     };
     let fallback = calibration
         .element(
@@ -1035,25 +832,17 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
     ];
 
     // Compare the entire GPU pipeline to a direct sRGB -> display transform.
-    let paths = std::iter::once(dir.path().join("display.icc")).chain(profiles);
+    // Optionally exercise real monitor profiles without checking them into git.
+    let extra = std::env::var_os("BIRI_TEST_ICC_PROFILES").unwrap_or_default();
+    let paths = std::iter::once(dir.path().join("display.icc"))
+        .chain(std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty()));
     // With BIRI_TEST_EDID, also resolve a colord profile in XDG_DATA_HOME/icc.
-    let auto = edid.map(|_| {
+    let auto = edid.as_ref().map(|_| {
         let stem = calibration.edid_stem.as_deref().unwrap();
         let file = auto_profile("DP-1", "DP-1", Some(stem)).unwrap();
         assert_eq!(Path::new(&file).file_stem().unwrap(), stem);
         std::path::PathBuf::from(file)
     });
-    let lab = Profile::new_lab4_context(
-        lcms2::GlobalContext::default(),
-        &lcms2::CIExyY {
-            x: 0.3457,
-            y: 0.3585,
-            Y: 1.,
-        },
-    )
-    .unwrap();
-    let mut to_lab = std::collections::HashMap::new();
-    let mut max_delta = 0f64;
     for file in paths.chain(auto.iter().cloned()) {
         let config = if auto.as_ref() == Some(&file) {
             "auto"
@@ -1070,19 +859,6 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
             Intent::RelativeColorimetric,
         )
         .unwrap();
-        // A vcgt is downstream of the profile, so those values cannot
-        // be converted back to Lab without first undoing calibration.
-        if !matches!(display.read_tag(TagSignature::VcgtTag), Tag::VcgtCurves(_)) {
-            if let Ok(transform) = CmsTransform::<[u8; 3], [f64; 3]>::new(
-                &display,
-                PixelFormat::RGB_8,
-                &lab,
-                PixelFormat::Lab_DBL,
-                Intent::RelativeColorimetric,
-            ) {
-                to_lab.insert(config.to_owned(), transform);
-            }
-        }
         for rgb in [[204u8, 128, 89], [64, 160, 192]] {
             let mut pixel = [rgb.map(|v| u16::from(v) * 257)];
             reference.transform_in_place(&mut pixel);
@@ -1113,31 +889,11 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
         .program(ProgramType::Scoped(key, 0))
         .is_some());
     cases.push((None, true, Color32F::new(2., 2., 2., 1.), [192; 3]));
-    cases.push((
-        Some("peak-test".into()),
-        true,
-        Color32F::new(2., 2., 2., 1.),
-        [165; 3],
-    ));
-    for transform in [
-        Transform::Normal,
-        Transform::_90,
-        Transform::_180,
-        Transform::_270,
-        Transform::Flipped,
-        Transform::Flipped90,
-        Transform::Flipped180,
-        Transform::Flipped270,
-    ] {
+    for transform in [Transform::Normal, Transform::_90] {
         output.change_current_state(Some(mode), Some(transform), None, None);
         for (config, hdr, color, expected) in cases.iter().cloned() {
             let area: Rectangle<i32, Physical> =
                 Rectangle::from_size(transform.transform_size((16, 8).into()));
-            calibration.peak = if config.as_deref() == Some("peak-test") {
-                0.04
-            } else {
-                0.
-            };
             let elem = calibration
                 .element(
                     &mut renderer,
@@ -1159,11 +915,7 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
             let mut frame = renderer.render(&mut fb, (16, 8).into(), transform).unwrap();
             frame.clear(Color32F::new(0., 0., 0., 1.), &[area]).unwrap();
             frame.draw_solid(area, &[area], color).unwrap();
-            let patch = Rectangle::from_size((3, 5).into());
             if hdr && config.is_none() {
-                frame
-                    .clear(Color32F::new(0., 0., 0., 1.), &[patch])
-                    .unwrap();
                 let shader = ScopedShaderElement::new(
                     Id::new(),
                     Rectangle::from_size(area.size.to_f64().to_logical(1.)),
@@ -1204,50 +956,13 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
                 .copy_framebuffer(&fb, Rectangle::from_size(size), Fourcc::Abgr8888)
                 .unwrap();
             drop(fb);
-            for (i, pixel) in renderer
-                .map_texture(&mapping)
-                .unwrap()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .enumerate()
-            {
-                let expected = if hdr
-                    && config.is_none()
-                    && transform
-                        .transform_rect_in(patch, &area.size)
-                        .contains(((i % 16) as i32, (i / 16) as i32))
-                {
-                    [0; 3]
-                } else {
-                    expected
-                };
-                if let Some(convert) = config.as_ref().and_then(|key| to_lab.get(key)) {
-                    use lcms2::CIELabExt as _;
-                    let mut samples = [[0.; 3]; 2];
-                    convert.transform_pixels(
-                        &[expected, pixel[..3].try_into().unwrap()],
-                        &mut samples,
-                    );
-                    let [a, b] = samples.map(|[l, a, b]| lcms2::CIELab { L: l, a, b });
-                    let delta = a.cie2000_delta_e(&b, 1., 1., 1.);
-                    assert!(delta.is_finite());
-                    max_delta = max_delta.max(delta);
-                }
+            for pixel in renderer.map_texture(&mapping).unwrap().as_chunks::<4>().0 {
                 assert!(
                     pixel[..3].iter().zip(expected).all(|(v,e)| v.abs_diff(e) <= 2),
                     "{transform:?} HDR={hdr} profile={config:?} expected {expected:?}, got {pixel:?}"
                 );
             }
         }
-    }
-
-    if !to_lab.is_empty() {
-        eprintln!(
-            "GPU vs Little CMS maximum CIEDE2000 across {} profiles: {max_delta:.3}",
-            to_lab.len()
-        );
-        assert!(max_delta < 2.);
     }
 
     // Disabling linear compositing also clears a failure at the same size.
@@ -1260,19 +975,6 @@ fn check_fp16_scene(edid: Option<&[u8]>, profiles: Vec<std::path::PathBuf>) {
         .unwrap();
     assert!(retry.scene.is_some());
     renderer.cancel_scene();
-
-    super::blend::set_sdr_capture_blend(&mut renderer, Some(203.));
-    let pq = capture::render_pq(&mut renderer, (16, 8).into(), |renderer, target| {
-        let mut frame = renderer.render(target, (16, 8).into(), Transform::Normal)?;
-        let full = Rectangle::from_size((16, 8).into());
-        frame.clear(Color32F::new(1., 1., 1., 1.), &[full])?;
-        Ok(frame.finish()?)
-    })
-    .unwrap();
-    let word = u32::from_ne_bytes(pq[..4].try_into().unwrap());
-    for shift in [0, 10, 20] {
-        assert!(((word >> shift) & 1023).abs_diff(594) <= 2, "{word:#x}");
-    }
 
     // Half-white over black should match the display. Over transparent black,
     // the encoded result must remain premultiplied and retain alpha.

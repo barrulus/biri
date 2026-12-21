@@ -2319,11 +2319,6 @@ impl Tty {
             let config = self.config.borrow();
             let output_config = config.outputs.find(&surface.name);
             let icc_path = output_config.and_then(|o| o.icc_profile.clone());
-            surface.icc.configure(
-                &niri.event_loop,
-                output_config,
-                surface.edid_hdr.max_luminance,
-            );
             let linear = output_config.is_some_and(|o| o.uses_linear_compositing());
             let hdr_config = output_config.and_then(|o| o.hdr.clone());
             let hdr_allowed = hdr_config.is_some() && surface.hdr_supported;
@@ -2686,12 +2681,6 @@ impl Tty {
             surface,
         ) {
             warn!("error doing early import: {err:?}");
-        }
-    }
-
-    pub fn cleanup_texture_cache(&mut self) {
-        if let Err(err) = self.gpu_manager.cleanup_texture_cache() {
-            warn!("error cleaning up renderer cache: {err:?}");
         }
     }
 
