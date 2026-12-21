@@ -24,6 +24,7 @@
           libGL,
           libdisplay-info,
           libinput,
+          lcms2,
           seatd,
           libxkbcommon,
           libgbm,
@@ -88,6 +89,7 @@
               libGL
               libdisplay-info
               libinput
+              lcms2
               seatd
               libxkbcommon
               libgbm

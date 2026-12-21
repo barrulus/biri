@@ -875,6 +875,12 @@ impl GammaControlHandler for State {
 }
 
 impl ColorManagementHandler for State {
+    fn import_icc(&mut self, data: &[u8]) -> Option<std::sync::Arc<[u8]>> {
+        crate::render_helpers::icc::source_lut(data)
+            .ok()
+            .map(Into::into)
+    }
+
     fn color_management_state(&mut self) -> &mut ColorManagementState {
         &mut self.niri.color_management_state
     }

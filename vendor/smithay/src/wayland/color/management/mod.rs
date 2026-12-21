@@ -10,8 +10,8 @@
 //! [`ConnectorColorState`](crate::backend::drm::ConnectorColorState) for signalling HDR on a
 //! DRM connector.
 //!
-//! Only *parametric* image descriptions with *named* transfer functions are supported;
-//! ICC-file descriptions are rejected with `unsupported_feature`. The pre-defined
+//! Parametric image descriptions support named transfer functions.
+//! ICC-file descriptions are validated by the compositor. The pre-defined
 //! Windows-scRGB and Windows-BT.2100 descriptions are available via
 //! [`Feature::WindowsScrgb`] / [`Feature::WindowsBt2100`] and are flagged as
 //! [`windows_scrgb`](ImageDescription::windows_scrgb) /
@@ -32,7 +32,8 @@
 //! macro. In your rendering/output logic, read the committed description of relevant
 //! surfaces with [`get_surface_description`].
 
-use std::sync::Mutex;
+use std::os::unix::fs::FileExt;
+use std::sync::{Arc, Mutex};
 
 use tracing::{debug, trace};
 use wayland_protocols::wp::color_management::v1::server::{
@@ -40,6 +41,7 @@ use wayland_protocols::wp::color_management::v1::server::{
     wp_color_management_surface_feedback_v1::{self, WpColorManagementSurfaceFeedbackV1},
     wp_color_management_surface_v1::{self, WpColorManagementSurfaceV1},
     wp_color_manager_v1::{self, WpColorManagerV1},
+    wp_image_description_creator_icc_v1::{self, WpImageDescriptionCreatorIccV1},
     wp_image_description_creator_params_v1::{self, WpImageDescriptionCreatorParamsV1},
     wp_image_description_info_v1::WpImageDescriptionInfoV1,
     wp_image_description_v1::{self, WpImageDescriptionV1},
@@ -366,8 +368,10 @@ impl ImageDescription {
 }
 
 /// Double-buffered per-surface color management state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColorManagementSurfaceCachedState {
+    /// Compositor-provided source transform for an ICC description.
+    pub icc: Option<Arc<[u8]>>,
     /// The image description attached to the surface, if any.
     pub description: Option<ImageDescription>,
     /// The rendering intent the client prefers for mapping the surface to outputs.
@@ -378,6 +382,7 @@ impl Default for ColorManagementSurfaceCachedState {
     fn default() -> Self {
         Self {
             description: None,
+            icc: None,
             render_intent: RenderIntent::Perceptual,
         }
     }
@@ -385,7 +390,7 @@ impl Default for ColorManagementSurfaceCachedState {
 
 impl Cacheable for ColorManagementSurfaceCachedState {
     fn commit(&mut self, _dh: &DisplayHandle) -> Self {
-        *self
+        self.clone()
     }
 
     fn merge_into(self, into: &mut Self, _dh: &DisplayHandle) {
@@ -396,10 +401,11 @@ impl Cacheable for ColorManagementSurfaceCachedState {
 /// Returns the committed image description and rendering intent of a surface.
 pub fn get_surface_description(surface: &WlSurface) -> (Option<ImageDescription>, RenderIntent) {
     compositor::with_states(surface, |states| {
-        let state = *states
+        let state = states
             .cached_state
             .get::<ColorManagementSurfaceCachedState>()
-            .current();
+            .current()
+            .clone();
         (state.description, state.render_intent)
     })
 }
@@ -418,6 +424,7 @@ struct ColorManagementSurfaceData {
 /// User data of a `wp_image_description_v1`: the parsed description it represents.
 #[derive(Debug)]
 pub struct ImageDescriptionData {
+    icc: Option<Arc<[u8]>>,
     /// `None` for objects that got the `failed` event instead of `ready`; those can only be
     /// destroyed.
     desc: Option<ImageDescription>,
@@ -458,6 +465,11 @@ impl std::fmt::Debug for ColorManagementGlobalData {
 
 /// Handler trait for wp-color-management-v1.
 pub trait ColorManagementHandler {
+    /// Validate an ICC file and return the compositor-specific source transform.
+    fn import_icc(&mut self, _data: &[u8]) -> Option<Arc<[u8]>> {
+        None
+    }
+
     /// Returns the [`ColorManagementState`].
     fn color_management_state(&mut self) -> &mut ColorManagementState;
 
@@ -515,7 +527,12 @@ pub fn send_image_description_info(info: &WpImageDescriptionInfoV1, desc: &Image
     if let Some(named) = desc.primaries.named {
         info.primaries_named(named);
     }
-    info.tf_named(desc.transfer);
+    // The ambiguous sRGB name was retired in protocol version 2.
+    info.tf_named(match desc.transfer {
+        TransferFunction::Srgb if info.version() >= 2 => TransferFunction::CompoundPower24,
+        TransferFunction::CompoundPower24 if info.version() < 2 => TransferFunction::Srgb,
+        tf => tf,
+    });
     // The primary color volume luminances must always be sent; clients (e.g. winewayland's
     // HDR display detection) read the reference white from here.
     let (min_lum, max_lum, reference_lum) = desc.luminances_or_default();
@@ -742,6 +759,7 @@ where
     D: Dispatch<WpColorManagementOutputV1, WlOutput>,
     D: Dispatch<WpColorManagementSurfaceV1, Weak<WlSurface>>,
     D: Dispatch<WpColorManagementSurfaceFeedbackV1, Weak<WlSurface>>,
+    D: Dispatch<WpImageDescriptionCreatorIccV1, IccBuilder>,
     D: Dispatch<WpImageDescriptionCreatorParamsV1, Mutex<ImageDescriptionBuilder>>,
     D: Dispatch<WpImageDescriptionV1, ImageDescriptionData>,
     D: ColorManagementHandler,
@@ -794,11 +812,16 @@ where
             Request::CreateParametricCreator { obj } => {
                 data_init.init(obj, Mutex::new(ImageDescriptionBuilder::default()));
             }
-            Request::CreateIccCreator { .. } => {
-                resource.post_error(
-                    wp_color_manager_v1::Error::UnsupportedFeature,
-                    "ICC image descriptions are not supported",
-                );
+            Request::CreateIccCreator { obj } => {
+                if state
+                    .color_management_state()
+                    .supported_features
+                    .contains(&Feature::IccV2V4)
+                {
+                    data_init.init(obj, IccBuilder::default());
+                } else {
+                    resource.post_error(wp_color_manager_v1::Error::UnsupportedFeature, "ICC disabled");
+                }
             }
             Request::CreateWindowsScrgb { image_description } => {
                 if !state
@@ -937,7 +960,10 @@ where
                     return;
                 };
 
-                if set_pending_description(&surface, Some(desc), render_intent) {
+                let icc = image_description
+                    .data::<ImageDescriptionData>()
+                    .and_then(|d| d.icc.clone());
+                if set_pending_description(&surface, Some(desc), render_intent, icc) {
                     if desc.is_hdr() {
                         debug!(surface = ?surface.id(), ?desc, "client attached an HDR image description");
                     } else {
@@ -954,7 +980,7 @@ where
                     );
                     return;
                 };
-                if set_pending_description(&surface, None, RenderIntent::Perceptual) {
+                if set_pending_description(&surface, None, RenderIntent::Perceptual, None) {
                     state.image_description_changed(&surface);
                 }
             }
@@ -996,11 +1022,13 @@ fn set_pending_description(
     surface: &WlSurface,
     description: Option<ImageDescription>,
     render_intent: RenderIntent,
+    icc: Option<Arc<[u8]>>,
 ) -> bool {
     compositor::with_states(surface, |states| {
         let mut guard = states.cached_state.get::<ColorManagementSurfaceCachedState>();
         let pending = guard.pending();
         let new = ColorManagementSurfaceCachedState {
+            icc,
             description,
             render_intent,
         };
@@ -1059,6 +1087,103 @@ where
                     data.feedbacks.lock().unwrap().retain(|f| f != resource);
                 }
             });
+        }
+    }
+}
+
+/// A bounded, seekable file range retained only until create.
+#[derive(Debug, Default)]
+pub struct IccBuilder(Mutex<Option<(std::fs::File, u64, usize)>>);
+
+impl<D> Dispatch2<WpImageDescriptionCreatorIccV1, D> for IccBuilder
+where
+    D: Dispatch<WpImageDescriptionV1, ImageDescriptionData> + ColorManagementHandler + 'static,
+{
+    fn request(
+        &self,
+        state: &mut D,
+        _client: &Client,
+        resource: &WpImageDescriptionCreatorIccV1,
+        request: <WpImageDescriptionCreatorIccV1 as Resource>::Request,
+        _dhandle: &DisplayHandle,
+        data_init: &mut DataInit<'_, D>,
+    ) {
+        use wp_image_description_creator_icc_v1::{Error, Request};
+        match request {
+            Request::SetIccFile {
+                icc_profile,
+                offset,
+                length,
+            } => {
+                let mut slot = self.0.lock().unwrap();
+                if slot.is_some() {
+                    resource.post_error(Error::AlreadySet, "ICC file already set");
+                    return;
+                }
+                if !(1..=32 * 1024 * 1024).contains(&length) {
+                    resource.post_error(Error::BadSize, "invalid ICC length");
+                    return;
+                }
+                let file = std::fs::File::from(icc_profile);
+                let Ok(meta) = file.metadata() else {
+                    resource.post_error(Error::BadFd, "invalid ICC file");
+                    return;
+                };
+                if !meta.is_file() || file.read_at(&mut [], 0).is_err() {
+                    resource.post_error(Error::BadFd, "ICC file must be readable and seekable");
+                    return;
+                }
+                if u64::from(offset) + u64::from(length) > meta.len() {
+                    resource.post_error(Error::OutOfFile, "ICC range outside file");
+                    return;
+                }
+                *slot = Some((file, offset.into(), length as usize));
+            }
+            Request::Create { image_description } => {
+                let Some((file, offset, length)) = self.0.lock().unwrap().take() else {
+                    resource.post_error(Error::IncompleteSet, "missing ICC file");
+                    return;
+                };
+                let mut data = vec![0; length];
+                if file.read_exact_at(&mut data, offset).is_err() {
+                    let image = data_init.init(
+                        image_description,
+                        ImageDescriptionData {
+                            desc: None,
+                            icc: None,
+                        },
+                    );
+                    image.failed(
+                        wp_image_description_v1::Cause::OperatingSystem,
+                        "ICC read failed".into(),
+                    );
+                    return;
+                }
+                let Some(icc) = state.import_icc(&data) else {
+                    make_failed_description(
+                        image_description,
+                        "invalid or unsupported ICC profile",
+                        data_init,
+                    );
+                    return;
+                };
+                let image = data_init.init(
+                    image_description,
+                    ImageDescriptionData {
+                        desc: Some(ImageDescription::SRGB),
+                        icc: Some(icc),
+                    },
+                );
+                // Reserve the upper identity range for ICC objects, without retaining files.
+                static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1 << 31);
+                let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if image.version() >= 2 {
+                    image.ready2(0, id);
+                } else {
+                    image.ready(id);
+                }
+            }
+            _ => unreachable!(),
         }
     }
 }
@@ -1332,7 +1457,7 @@ where
                 };
                 // The protocol forbids get_information on descriptions from
                 // create_windows_scrgb and create_windows_bt2100.
-                if desc.windows_scrgb || desc.windows_bt2100 {
+                if self.icc.is_some() || desc.windows_scrgb || desc.windows_bt2100 {
                     resource.post_error(
                         wp_image_description_v1::Error::NoInformation,
                         "this image description does not allow get_information",
@@ -1378,7 +1503,13 @@ fn make_ready_description<D>(
     D: Dispatch<WpImageDescriptionV1, ImageDescriptionData> + ColorManagementHandler + 'static,
 {
     let identity = state.color_management_state().identity_for(desc);
-    let image = data_init.init(image_description, ImageDescriptionData { desc: Some(desc) });
+    let image = data_init.init(
+        image_description,
+        ImageDescriptionData {
+            icc: None,
+            desc: Some(desc),
+        },
+    );
     if image.version() >= 2 {
         // Identities are never recycled (the table grows monotonically), as ready2 requires.
         image.ready2(0, identity);
@@ -1396,7 +1527,13 @@ fn make_failed_description<D>(
 ) where
     D: Dispatch<WpImageDescriptionV1, ImageDescriptionData> + 'static,
 {
-    let image = data_init.init(image_description, ImageDescriptionData { desc: None });
+    let image = data_init.init(
+        image_description,
+        ImageDescriptionData {
+            icc: None,
+            desc: None,
+        },
+    );
     image.failed(wp_image_description_v1::Cause::Unsupported, msg.into());
 }
 

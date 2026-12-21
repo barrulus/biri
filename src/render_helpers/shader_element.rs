@@ -177,6 +177,9 @@ impl ShaderProgram {
         // output is correct on HDR outputs. The uniforms are set per draw from the frame's
         // blend state.
         let mut src = src.to_string();
+        // Decoration and animation shaders always produce sRGB. Only client
+        // texture programs need the parametric and ICC input branches.
+        src.push_str("\n#define NIRI_SRGB_INPUT\n");
         src.push_str(include_str!("shaders/hdr.frag"));
         let mut additional_uniforms = additional_uniforms.to_vec();
         additional_uniforms.push(UniformName::new("niri_hdr_pq", UniformType::_1f));

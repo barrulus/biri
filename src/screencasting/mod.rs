@@ -239,7 +239,7 @@ impl State {
                 let cursor_data =
                     CursorData::compute(&elements, main_start, pointer_location, scale);
 
-                let reference_luminance = self.niri.output_capture_reference_luminance(output);
+                let reference_luminance = self.niri.linear_capture_reference(output);
                 if cast.dequeue_buffer_and_render(
                     renderer,
                     &elements,
@@ -602,7 +602,7 @@ impl Niri {
             }
             let cursor_data = cursor_data.as_ref().unwrap();
 
-            let reference_luminance = self.output_capture_reference_luminance(output);
+            let reference_luminance = self.linear_capture_reference(output);
             if cast.dequeue_buffer_and_render(
                 renderer,
                 &elements,
@@ -698,7 +698,7 @@ impl Niri {
 
             let cursor_data = CursorData::compute(&elements, main_start, pointer_location, scale);
 
-            let reference_luminance = self.output_capture_reference_luminance(output);
+            let reference_luminance = self.linear_capture_reference(output);
             if cast.dequeue_buffer_and_render(
                 renderer,
                 &elements,

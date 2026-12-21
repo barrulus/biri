@@ -96,6 +96,7 @@ pub struct State {
     pub preferred_changed: Vec<u32>,
     /// Identities received in wp_image_description_v1.ready events, in order.
     pub ready_identities: Vec<u32>,
+    pub failed_descriptions: usize,
     /// Named transfer function / primaries from the latest image description info exchange.
     pub info_tf: Option<TransferFunction>,
     pub info_primaries: Option<Primaries>,
@@ -334,6 +335,7 @@ impl Client {
             surface_feedbacks: Vec::new(),
             preferred_changed: Vec::new(),
             ready_identities: Vec::new(),
+            failed_descriptions: 0,
             info_tf: None,
             info_primaries: None,
             info_luminances: None,
@@ -1451,6 +1453,7 @@ impl Dispatch<WpImageDescriptionV1, ()> for State {
     ) {
         match event {
             // v1 event; sent to clients binding wp_color_manager_v1 version 1.
+            wp_image_description_v1::Event::Failed { .. } => state.failed_descriptions += 1,
             wp_image_description_v1::Event::Ready { identity } => {
                 state.ready_identities.push(identity);
             }
@@ -1548,3 +1551,5 @@ impl Dispatch<WpColorManagementSurfaceV1, ()> for State {
         // No events.
     }
 }
+
+wayland_client::delegate_noop!(State: ignore smithay::reexports::wayland_protocols::wp::color_management::v1::client::wp_image_description_creator_icc_v1::WpImageDescriptionCreatorIccV1);

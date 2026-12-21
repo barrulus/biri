@@ -66,6 +66,10 @@ pub struct Output {
     pub max_bpc: Option<MaxBpc>,
     #[knuffel(child)]
     pub hdr: Option<Hdr>,
+    #[knuffel(child, unwrap(argument))]
+    pub icc_profile: Option<String>,
+    #[knuffel(child)]
+    pub linear_compositing: bool,
     #[knuffel(child)]
     pub mode: Option<Mode>,
     #[knuffel(child)]
@@ -92,6 +96,10 @@ pub struct Output {
 }
 
 impl Output {
+    pub fn uses_linear_compositing(&self) -> bool {
+        self.linear_compositing || self.icc_profile.is_some() || self.hdr.is_some()
+    }
+
     pub fn is_vrr_always_on(&self) -> bool {
         self.variable_refresh_rate == Some(Vrr { on_demand: false })
     }
@@ -119,6 +127,8 @@ impl Default for Output {
             position: None,
             max_bpc: None,
             hdr: None,
+            icc_profile: None,
+            linear_compositing: false,
             mode: None,
             modeline: None,
             variable_refresh_rate: None,

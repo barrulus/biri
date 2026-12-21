@@ -38,6 +38,8 @@ pub type RendererSurfaceStateUserData = Mutex<RendererSurfaceState>;
 /// Surface state for rendering related data
 #[derive(Default, Debug)]
 pub struct RendererSurfaceState {
+    description: Option<crate::wayland::color::management::ImageDescription>,
+    icc: Option<std::sync::Weak<[u8]>>,
     pub(crate) buffer_dimensions: Option<Size<i32, BufferCoord>>,
     pub(crate) buffer_scale: i32,
     pub(crate) buffer_transform: Transform,
@@ -194,6 +196,25 @@ impl RendererSurfaceState {
         let surface_size = buffer_dimensions.to_logical(self.buffer_scale, self.buffer_transform);
         let surface_view = SurfaceView::from_states(states, surface_size, attrs.client_scale);
         let surface_view_changed = self.surface_view.replace(surface_view) != Some(surface_view);
+
+        // A color change reinterprets the entire buffer, even on a commit without attach.
+        let (description, icc) = {
+            let mut color = states
+                .cached_state
+                .get::<crate::wayland::color::management::ColorManagementSurfaceCachedState>();
+            let current = color.current();
+            (current.description, current.icc.as_ref().map(Arc::downgrade))
+        };
+        let icc_changed = match (&self.icc, &icc) {
+            (Some(a), Some(b)) => !a.ptr_eq(b),
+            (None, None) => false,
+            _ => true,
+        };
+        if icc_changed || self.description != description {
+            self.description = description;
+            self.icc = icc;
+            self.damage.add([Rectangle::from_size(buffer_dimensions)]);
+        }
 
         // if we received a new buffer also process the attached damage
         if new_buffer {

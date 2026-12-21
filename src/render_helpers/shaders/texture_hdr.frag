@@ -8,9 +8,9 @@
 
 precision highp float;
 #if defined(EXTERNAL)
-uniform samplerExternalOES tex;
+uniform highp samplerExternalOES tex;
 #else
-uniform sampler2D tex;
+uniform highp sampler2D tex;
 #endif
 
 uniform float alpha;
@@ -21,6 +21,8 @@ uniform float tint;
 #endif
 
 vec4 niri_blend(vec4 color);
+uniform float niri_icc;
+vec3 icc_lookup(vec3 rgb);
 
 // Same as the default texture shader, but encoding into the output blend space. Installed
 // as the frame-wide default texture program on HDR outputs.
@@ -33,6 +35,8 @@ void main() {
     color = color * alpha;
 #endif
 
+    if (niri_icc > 0.5 && color.a > 0.0)
+        color.rgb = icc_lookup(color.rgb / color.a) * color.a;
     color = niri_blend(color);
 
 #if defined(DEBUG_FLAGS)

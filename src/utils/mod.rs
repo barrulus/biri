@@ -320,6 +320,7 @@ pub fn write_png_rgba8(
     pixels: &[u8],
 ) -> Result<(), png::EncodingError> {
     let mut encoder = png::Encoder::new(w, width, height);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
 

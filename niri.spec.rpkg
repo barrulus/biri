@@ -69,6 +69,7 @@ BuildRequires:  pkgconfig(gbm)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  wayland-devel
 BuildRequires:  pkgconfig(libinput)
+BuildRequires:  pkgconfig(lcms2)
 BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(systemd)
 BuildRequires:  pkgconfig(libseat)

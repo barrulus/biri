@@ -2,11 +2,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Frame as _, FrameContext as _, Offscreen, Texture as _};
+use smithay::backend::renderer::{FrameContext as _, Offscreen};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
@@ -126,14 +125,13 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
     ) -> Result<(), GlesError> {
         let _span = tracy_client::span!("GlobalShaderElement::draw");
 
+        let format = super::blend::FrameBlendState::intermediate_format(frame.renderer().as_ref());
         let buffer_size = dst.size.to_logical(1).to_buffer(1, Transform::Normal);
 
         // Capture the composited screen below: niri_source for all passes, niri_screen for pass 0.
         let source_tex = {
             let mut guard = frame.renderer();
-            guard
-                .as_mut()
-                .create_buffer(Fourcc::Abgr8888, buffer_size)?
+            guard.as_mut().create_buffer(format, buffer_size)?
             // guard dropped here so the GlesFrame binding is restored before the blit.
         };
         capture::capture_framebuffer_region(frame, dst, &source_tex)?;
@@ -149,17 +147,8 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
                     .is_some()
             });
         if !chain_ready {
-            return frame.render_texture_from_to(
-                &source_tex,
-                Rectangle::from_size(source_tex.size().to_f64()),
-                dst,
-                damage,
-                &[],
-                frame.transformation().invert(),
-                1.,
-                None,
-                &[],
-            );
+            // The original screen is still in the framebuffer.
+            return Ok(());
         }
 
         // Empty-feedback seed: on the first frame a pass's niri_prev / niri_buffer has no prior
@@ -312,9 +301,7 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
                 )?;
                 let result_tex = {
                     let mut guard = frame.renderer();
-                    guard
-                        .as_mut()
-                        .create_buffer(Fourcc::Abgr8888, buffer_size)?
+                    guard.as_mut().create_buffer(format, buffer_size)?
                 };
                 capture::capture_framebuffer_region(frame, dst, &result_tex)?;
                 *pass.result.borrow_mut() = Some(result_tex);

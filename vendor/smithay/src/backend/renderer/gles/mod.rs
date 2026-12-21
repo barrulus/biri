@@ -175,7 +175,7 @@ enum GlesTargetInternal<'a> {
     },
     Texture {
         texture: GlesTexture,
-        sync_lock: RwLockWriteGuard<'a, TextureSync>,
+        sync_lock: Option<RwLockWriteGuard<'a, TextureSync>>,
         fbo: ffi::types::GLuint,
         destruction_callback_sender: Sender<CleanupResource>,
     },
@@ -406,6 +406,7 @@ pub struct GlesRenderer {
 
     // frame defaults
     default_tex_program_override: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
+    scene: Option<GlesTarget<'static>>,
     solid_color_transform: Option<Box<dyn Fn(Color32F) -> Color32F>>,
 
     // caches
@@ -437,6 +438,7 @@ pub struct GlesRenderer {
 pub struct GlesFrame<'frame, 'buffer> {
     renderer: &'frame mut GlesRenderer,
     target: &'frame mut GlesTarget<'buffer>,
+    destination: Option<GlesTargetInternal<'buffer>>,
     current_projection: Mat3,
     transform: Transform,
     size: Size<i32, Physical>,
@@ -747,6 +749,7 @@ impl GlesRenderer {
             tex_program,
             solid_program,
             default_tex_program_override: None,
+            scene: None,
             solid_color_transform: None,
             vbos,
             min_filter: TextureFilter::Linear,
@@ -770,15 +773,37 @@ impl GlesRenderer {
     }
 
     fn bind_texture<'a>(&mut self, texture: &'a GlesTexture) -> Result<GlesTarget<'a>, GlesError> {
+        let lock = texture.0.sync.write().unwrap();
+        self.attach_texture(texture, Some(lock))
+    }
+
+    /// Stage a context-local intermediate for the next frame. The caller must
+    /// resolve it before finishing and keep this texture local to this context.
+    pub fn stage_scene(&mut self, texture: &GlesTexture) -> Result<(), GlesError> {
+        self.scene = Some(self.attach_texture(texture, None)?);
+        Ok(())
+    }
+
+    /// Discard an unconsumed intermediate (for example on a no-damage frame).
+    pub fn cancel_scene(&mut self) {
+        self.scene = None;
+    }
+
+    fn attach_texture<'a>(
+        &mut self,
+        texture: &GlesTexture,
+        mut sync_lock: Option<RwLockWriteGuard<'a, TextureSync>>,
+    ) -> Result<GlesTarget<'a>, GlesError> {
         unsafe {
             self.egl.make_current()?;
         }
 
         let bind = || {
-            let mut sync_lock = texture.0.sync.write().unwrap();
             let mut fbo = 0;
             unsafe {
-                sync_lock.wait_for_all(&self.gl);
+                if let Some(lock) = &mut sync_lock {
+                    lock.wait_for_all(&self.gl);
+                }
                 self.gl.GenFramebuffers(1, &mut fbo as *mut _);
                 self.gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
 
@@ -2343,6 +2368,7 @@ impl Renderer for GlesRenderer {
 
         let tex_program_override = self.default_tex_program_override.clone();
         Ok(GlesFrame {
+            destination: None,
             renderer: self,
             target,
             // output transformation passed in by the user
@@ -2472,6 +2498,12 @@ impl Frame for GlesFrame<'_, '_> {
     #[instrument(level = "trace", parent = &self.span, skip(self))]
     #[profiling::function]
     fn clear(&mut self, color: Color32F, at: &[Rectangle<i32, Physical>]) -> Result<(), GlesError> {
+        // The damage tracker always calls clear, even for an empty clear region.
+        // Merely binding a test frame during multi-GPU allocation must not consume it.
+        if let Some(scene) = self.renderer.scene.take() {
+            scene.0.make_current(&self.renderer.gl, &self.renderer.egl)?;
+            self.destination = Some(mem::replace(&mut self.target.0, scene.0));
+        }
         if at.is_empty() {
             return Ok(());
         }
@@ -2577,8 +2609,21 @@ impl Frame for GlesFrame<'_, '_> {
 }
 
 impl GlesFrame<'_, '_> {
+    /// Restore the original framebuffer before the final output transform.
+    pub fn resolve_scene(&mut self) -> Result<bool, GlesError> {
+        let Some(destination) = self.destination.take() else {
+            return Ok(false);
+        };
+        self.target.0 = destination;
+        self.target
+            .0
+            .make_current(&self.renderer.gl, &self.renderer.egl)?;
+        Ok(true)
+    }
+
     #[profiling::function]
     fn finish_internal(&mut self) -> Result<SyncPoint, GlesError> {
+        self.resolve_scene()?;
         let _guard = self.span.enter();
 
         if self.finished.swap(true, Ordering::SeqCst) {
@@ -2594,7 +2639,10 @@ impl GlesFrame<'_, '_> {
             self.renderer.gl.Disable(ffi::BLEND);
         }
 
-        if let GlesTargetInternal::Texture { sync_lock, .. } = &mut self.target.0
+        if let GlesTargetInternal::Texture {
+            sync_lock: Some(sync_lock),
+            ..
+        } = &mut self.target.0
             && self.renderer.capabilities.contains(&Capability::Fencing)
         {
             sync_lock.update_write(&self.renderer.gl);

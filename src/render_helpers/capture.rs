@@ -1,6 +1,9 @@
-use smithay::backend::renderer::gles::{ffi, GlesError, GlesFrame, GlesTexture};
+use smithay::backend::renderer::gles::{
+    ffi, GlesError, GlesFrame, GlesRenderer, GlesTarget, GlesTexture,
+};
+use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::Texture as _;
-use smithay::utils::{Physical, Rectangle};
+use smithay::utils::{Physical, Rectangle, Size};
 
 /// Blit the `dst` region of the frame's current DRAW framebuffer into `into`.
 ///
@@ -59,4 +62,81 @@ pub fn capture_framebuffer_region(
             Ok(())
         }
     })?
+}
+
+// Retain one scratch texture per context for repeated screencast frames.
+// Take it out while drawing so nested captures cannot alias the active target.
+#[derive(Default)]
+struct CaptureScratch(std::cell::Cell<Option<GlesTexture>>);
+
+impl CaptureScratch {
+    fn get(renderer: &GlesRenderer) -> &Self {
+        let data = renderer.egl_context().user_data();
+        data.insert_if_missing(Self::default);
+        data.get().unwrap()
+    }
+}
+
+/// Capture targets are redrawn with buffer age zero. Render in native target
+/// coordinates and encode once, preserving transparency for window captures.
+pub(super) fn render_sdr(
+    renderer: &mut GlesRenderer,
+    target: &mut GlesTarget,
+    size: Size<i32, Physical>,
+    draw: impl FnOnce(&mut GlesRenderer, &mut GlesTarget) -> anyhow::Result<SyncPoint>,
+) -> anyhow::Result<SyncPoint> {
+    use smithay::backend::allocator::Fourcc;
+    use smithay::backend::renderer::gles::Uniform;
+    use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer};
+    use smithay::utils::Transform;
+
+    use super::blend::{begin_linear_capture, set_sdr_capture_blend, FrameBlendState};
+    use super::shaders::Shaders;
+
+    let Some(reference) = FrameBlendState::capture_reference(renderer) else {
+        return draw(renderer, target);
+    };
+    let Some(program) = Shaders::get(renderer).texture_hdr.clone() else {
+        return draw(renderer, target);
+    };
+    let buffer_size = size.to_logical(1).to_buffer(1, Transform::Normal);
+    let cached = CaptureScratch::get(renderer).0.take();
+    let mut scene = match cached.filter(|tex| tex.size() == buffer_size) {
+        Some(tex) => tex,
+        None => match renderer.create_buffer(Fourcc::Abgr16161616f, buffer_size) {
+            Ok(tex) => tex,
+            Err(_) => return draw(renderer, target),
+        },
+    };
+    let Ok(mut fb) = renderer.bind(&mut scene) else {
+        return draw(renderer, target);
+    };
+    begin_linear_capture(renderer, reference);
+    let result = draw(renderer, &mut fb);
+    drop(fb);
+    set_sdr_capture_blend(renderer, Some(reference));
+    let _sync = result?;
+
+    let area = Rectangle::from_size(size);
+    let mut frame = renderer.render(target, size, Transform::Normal)?;
+    frame.clear(Color32F::TRANSPARENT, &[area])?;
+    frame.render_texture_from_to(
+        &scene,
+        Rectangle::from_size(buffer_size.to_f64()),
+        area,
+        &[area],
+        &[],
+        Transform::Normal,
+        1.,
+        Some(&program),
+        &[
+            Uniform::new("niri_hdr_pq", 0f32),
+            Uniform::new("niri_linear", 8f32),
+            Uniform::new("niri_icc", 0f32),
+            Uniform::new("icc_lut", 1i32),
+        ],
+    )?;
+    let sync = frame.finish()?;
+    CaptureScratch::get(renderer).0.set(Some(scene));
+    Ok(sync)
 }

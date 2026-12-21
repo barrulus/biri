@@ -137,7 +137,10 @@ fn feedback_preferred_defaults_to_srgb() {
     f.double_roundtrip(id);
 
     let client = f.client(id);
-    assert_eq!(client.state.info_tf, Some(TransferFunction::Srgb));
+    assert_eq!(
+        client.state.info_tf,
+        Some(TransferFunction::CompoundPower24)
+    );
     assert_eq!(client.state.info_primaries, Some(Primaries::Srgb));
 }
 
@@ -501,7 +504,7 @@ fn auto_hdr_follows_fullscreen_content_across_mixed_outputs() {
         let tf = if expected_hdr {
             TransferFunction::St2084Pq
         } else {
-            TransferFunction::Srgb
+            TransferFunction::CompoundPower24
         };
         assert_eq!(f.client(id).state.info_tf, Some(tf));
     }
@@ -605,7 +608,10 @@ fn subsurface_receives_color_feedback_when_moving_to_sdr() {
     assert_eq!(f.client(id).state.preferred_changed.len(), 1);
     f.client(id).requery_preferred();
     f.double_roundtrip(id);
-    assert_eq!(f.client(id).state.info_tf, Some(TransferFunction::Srgb));
+    assert_eq!(
+        f.client(id).state.info_tf,
+        Some(TransferFunction::CompoundPower24)
+    );
     assert_eq!(f.client(id).state.preferred_changed.len(), 1);
 }
 
@@ -639,4 +645,107 @@ fn changing_hdr_reference_white_updates_only_the_configured_output() {
     assert_eq!(f.niri().output_capture_reference_luminance(&hdr), 250.);
     assert_eq!(f.niri().output_capture_reference_luminance(&sdr), 203.);
     assert!(!f.niri().output_blend_description(&sdr).is_hdr());
+}
+
+#[test]
+fn icc_file_range_and_surface_lifetime() {
+    use std::os::fd::AsFd;
+
+    use smithay::utils::SealedFile;
+
+    let config = Config::parse_mem(r#"output "headless-1" { icc-profile "test.icc"; }"#).unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (800, 600));
+    let id = f.add_client();
+    f.double_roundtrip(id);
+    let client = f.client(id);
+    let surface = client.create_window().surface.clone();
+    let manager = client.state.color_manager.as_ref().unwrap();
+    let creator = manager.create_icc_creator(&client.qh, ());
+    let data = lcms2::Profile::new_srgb().icc().unwrap();
+    let file = SealedFile::with_data(c"icc", &[b"prefix".as_slice(), &data].concat()).unwrap();
+    creator.set_icc_file(file.as_fd(), 6, data.len() as u32);
+    let image = creator.create(&client.qh, ());
+    let cm = manager.get_surface(&surface, &client.qh, ());
+    let invalid = manager.create_icc_creator(&client.qh, ());
+    invalid.set_icc_file(file.as_fd(), 0, 6);
+    let failed = invalid.create(&client.qh, ());
+    f.double_roundtrip(id);
+    assert_eq!(f.client(id).state.ready_identities.len(), 1);
+    assert_eq!(f.client(id).state.failed_descriptions, 1);
+    failed.destroy();
+    cm.set_image_description(&image, RenderIntent::Perceptual);
+    image.destroy();
+    surface.commit();
+    f.double_roundtrip(id);
+    cm.unset_image_description();
+    surface.commit();
+    f.double_roundtrip(id);
+}
+
+#[test]
+fn wide_sdr_primaries_do_not_engage_hdr() {
+    for primaries in [Primaries::DisplayP3, Primaries::Bt2020] {
+        let mut f = fixture_with_hdr_mode(niri_config::output::HdrMode::Auto);
+        let id = f.add_client();
+        let surface = fullscreen_window(&mut f, id);
+        let _cm = f.client(id).create_and_attach_hdr_description(
+            &surface,
+            TransferFunction::CompoundPower24,
+            primaries,
+            RenderIntent::Perceptual,
+        );
+        f.roundtrip(id);
+        surface.commit();
+        f.double_roundtrip(id);
+        let output = f.niri_output(1);
+        assert!(f.niri().output_hdr_image_description(&output).is_none());
+    }
+}
+
+#[test]
+fn parametric_description_damages_retained_buffer() {
+    use smithay::backend::renderer::utils::with_renderer_surface_state;
+
+    let mut f = fixture_with_hdr_mode(niri_config::output::HdrMode::Auto);
+    let id = f.add_client();
+    let surface = fullscreen_window(&mut f, id);
+    let output = f.niri_output(1);
+    let server = f
+        .niri()
+        .layout
+        .windows_for_output(&output)
+        .next()
+        .unwrap()
+        .toplevel()
+        .wl_surface()
+        .clone();
+    let commit = || with_renderer_surface_state(&server, |state| state.current_commit()).unwrap();
+    let before = commit();
+    let cm = f.client(id).create_and_attach_hdr_description(
+        &surface,
+        TransferFunction::CompoundPower24,
+        Primaries::DisplayP3,
+        RenderIntent::Perceptual,
+    );
+    // Only the description changes. No attach or explicit surface damage.
+    surface.commit();
+    f.double_roundtrip(id);
+    let check_full_damage = |since| {
+        let (damage, full) = with_renderer_surface_state(&server, |state| {
+            (state.damage_since(Some(since)), state.damage_since(None))
+        })
+        .unwrap();
+        assert!(!full.is_empty());
+        assert_eq!(&*damage, &*full);
+    };
+    check_full_damage(before);
+    let p3 = commit();
+    surface.commit();
+    f.double_roundtrip(id);
+    assert_eq!(commit(), p3);
+    cm.unset_image_description();
+    surface.commit();
+    f.double_roundtrip(id);
+    check_full_damage(p3);
 }

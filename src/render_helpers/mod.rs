@@ -41,10 +41,12 @@ pub mod effect_buffer;
 pub mod framebuffer_effect;
 pub mod global_shader_element;
 pub mod gradient_fade_texture;
+pub mod icc;
 pub mod memory;
 pub mod offscreen;
 pub mod panel;
 pub mod panel_quad;
+mod primaries;
 pub mod primary_gpu_texture;
 pub mod render_elements;
 pub mod renderer;
@@ -257,7 +259,9 @@ pub fn render_to_texture(
             .bind(&mut texture)
             .context("error binding texture")?;
 
-        render_elements(renderer, &mut target, size, scale, transform, elements)?
+        capture::render_sdr(renderer, &mut target, size, |renderer, target| {
+            render_elements(renderer, target, size, scale, transform, elements)
+        })?
     };
 
     Ok((texture, sync_point))
@@ -278,8 +282,9 @@ pub fn render_and_download(
         .bind(&mut texture)
         .context("error binding texture")?;
 
-    let _sync = render_elements(renderer, &mut target, size, scale, transform, elements)
-        .context("error rendering")?;
+    let _sync = capture::render_sdr(renderer, &mut target, size, |renderer, target| {
+        render_elements(renderer, target, size, scale, transform, elements)
+    })?;
 
     copy_framebuffer(renderer, &target, fourcc).context("error copying framebuffer")
 }
@@ -299,16 +304,12 @@ pub fn render_and_download_with_damage(
         .bind(&mut texture)
         .context("error binding texture")?;
 
-    let _res = damage_tracker
-        .render_output_with_states(
-            renderer,
-            &mut target,
-            0,
-            elements,
-            Color32F::TRANSPARENT,
-            states,
-        )
-        .context("error rendering")?;
+    let _res = capture::render_sdr(renderer, &mut target, size, |renderer, target| {
+        let result = damage_tracker
+            .render_output_with_states(renderer, target, 0, elements, Color32F::TRANSPARENT, states)
+            .context("error rendering capture")?;
+        Ok(result.sync)
+    })?;
 
     copy_framebuffer(renderer, &target, fourcc).context("error copying framebuffer")
 }
@@ -346,17 +347,13 @@ pub fn render_to_dmabuf(
     );
 
     let mut target = renderer.bind(&mut dmabuf).context("error binding dmabuf")?;
-    let res = damage_tracker
-        .render_output_with_states(
-            renderer,
-            &mut target,
-            0,
-            elements,
-            Color32F::TRANSPARENT,
-            states,
-        )
-        .context("error rendering to dmabuf")?;
-    Ok(res.sync)
+    let res = capture::render_sdr(renderer, &mut target, size, |renderer, target| {
+        let result = damage_tracker
+            .render_output_with_states(renderer, target, 0, elements, Color32F::TRANSPARENT, states)
+            .context("error rendering capture")?;
+        Ok(result.sync)
+    })?;
+    Ok(res)
 }
 
 pub fn render_to_shm(
@@ -407,16 +404,19 @@ pub fn render_to_shm(
             .bind(&mut texture)
             .context("error binding texture")?;
 
-        let _res = damage_tracker
-            .render_output_with_states(
-                renderer,
-                &mut target,
-                0,
-                elements,
-                Color32F::TRANSPARENT,
-                states,
-            )
-            .context("error rendering")?;
+        let _res = capture::render_sdr(renderer, &mut target, size, |renderer, target| {
+            let result = damage_tracker
+                .render_output_with_states(
+                    renderer,
+                    target,
+                    0,
+                    elements,
+                    Color32F::TRANSPARENT,
+                    states,
+                )
+                .context("error rendering capture")?;
+            Ok(result.sync)
+        })?;
 
         let mapping =
             copy_framebuffer(renderer, &target, fourcc).context("error copying framebuffer")?;

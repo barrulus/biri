@@ -420,6 +420,7 @@ struct Surface {
     /// The last color state we tried to stage and the driver rejected. Tracked so a rejected
     /// state isn't re-tested every frame (each test is an atomic TEST_ONLY commit).
     failed_color_state: Option<ConnectorColorState>,
+    icc: crate::render_helpers::icc::OutputProfile,
     /// The blend space of the last rendered frame: `Some(reference luminance)` = HDR, `None`
     /// = SDR. Blend changes alter shader output without damaging anything, so a change forces
     /// a full redraw.
@@ -1498,7 +1499,11 @@ impl Tty {
         let supports_hdr_metadata = surface
             .hdr_metadata_supported(connector.handle())
             .unwrap_or(false);
-        let edid_hdr = get_edid_info(&device.drm, connector.handle())
+        let edid = get_edid_data(&device.drm, connector.handle()).ok();
+        let icc = crate::render_helpers::icc::OutputProfile::from_edid(edid.as_deref());
+        let edid_hdr = edid
+            .as_deref()
+            .and_then(|data| libdisplay_info::info::Info::parse_edid(data).ok())
             .map(|info| EdidHdrInfo::from_edid(&info))
             .unwrap_or_default();
         let hdr_supported = supports_bt2020 && supports_hdr_metadata && edid_hdr.pq;
@@ -1936,6 +1941,7 @@ impl Tty {
             edid_hdr,
             max_bpc_range,
             failed_color_state: None,
+            icc,
             last_blend: None,
             compositor,
             dmabuf_feedback,
@@ -2309,9 +2315,11 @@ impl Tty {
         // The connector state is only *staged* here; smithay applies it inside its own commit
         // as a single atomic modeset together with mode, CRTC and plane state (committing
         // connector color properties standalone hangs some drivers, notably nvidia).
-        let (blend_hdr, hdr_content, reference_luminance) = {
+        let (blend_hdr, hdr_content, reference_luminance, icc_path, linear) = {
             let config = self.config.borrow();
             let output_config = config.outputs.find(&surface.name);
+            let icc_path = output_config.and_then(|o| o.icc_profile.clone());
+            let linear = output_config.is_some_and(|o| o.uses_linear_compositing());
             let hdr_config = output_config.and_then(|o| o.hdr.clone());
             let hdr_allowed = hdr_config.is_some() && surface.hdr_supported;
             let max_bpc = output_config
@@ -2388,6 +2396,8 @@ impl Tty {
                     .is_some(),
                 hdr_desc.is_some(),
                 reference_luminance,
+                icc_path,
+                linear,
             )
         };
 
@@ -2419,6 +2429,24 @@ impl Tty {
             shader_time: niri.window_shader_start.elapsed().as_secs_f32(),
         };
         let mut elements = niri.render_to_vec(ctx, output, true);
+        let levels = match surface.compositor.format() {
+            Fourcc::Argb2101010
+            | Fourcc::Abgr2101010
+            | Fourcc::Xrgb2101010
+            | Fourcc::Xbgr2101010 => 1023.,
+            _ => 255.,
+        };
+        let icc = surface.icc.element(
+            renderer.as_gles_renderer(),
+            output,
+            &surface.name,
+            icc_path,
+            blend_hdr,
+            linear,
+            levels,
+        );
+        let scene = icc.as_ref().is_some_and(|elem| elem.scene.is_some());
+        let calibrated = icc.is_some();
 
         // Visualize the damage, if enabled.
         if niri.debug_draw_damage {
@@ -2427,6 +2455,11 @@ impl Tty {
             } else {
                 error!("missing output state for output {}", output.name());
             }
+        }
+
+        // The resolve must run after every draw, including damage overlays.
+        if let Some(elem) = icc {
+            elements.insert(0, elem.into());
         }
 
         // Overlay planes are disabled by default as they cause weird performance issues on my
@@ -2448,11 +2481,11 @@ impl Tty {
             if debug.enable_overlay_planes {
                 flags.insert(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
             }
-            if debug.disable_direct_scanout {
+            if calibrated || debug.disable_direct_scanout {
                 flags.remove(primary_scanout_flag);
                 flags.remove(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT);
             }
-            if debug.disable_cursor_plane || global_shader_reads_cursor {
+            if calibrated || debug.disable_cursor_plane || global_shader_reads_cursor {
                 flags.remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
             }
             if debug.skip_cursor_only_updates_during_vrr {
@@ -2481,11 +2514,12 @@ impl Tty {
         };
 
         // Hand them over to the DRM.
-        set_frame_blend(renderer.as_gles_renderer(), blend);
+        set_frame_blend(renderer.as_gles_renderer(), blend, scene);
         let drm_compositor = &mut surface.compositor;
         let render_frame_result =
             drm_compositor.render_frame::<_, _>(&mut renderer, &elements, [0.; 4], flags);
-        set_frame_blend(renderer.as_gles_renderer(), None);
+        renderer.as_gles_renderer().cancel_scene();
+        set_frame_blend(renderer.as_gles_renderer(), None, false);
         match render_frame_result {
             Ok(res) => {
                 // Global post-process shader ping-pong: the element wrote each pass's captured
@@ -4212,10 +4246,7 @@ fn pick_mode(
     mode.map(|m| (*m, fallback))
 }
 
-fn get_edid_info(
-    device: &DrmDevice,
-    connector: connector::Handle,
-) -> anyhow::Result<libdisplay_info::info::Info> {
+fn get_edid_data(device: &DrmDevice, connector: connector::Handle) -> anyhow::Result<Vec<u8>> {
     let (_, info, value) =
         find_drm_property(device, connector, "EDID").context("no EDID property")?;
     let blob = info
@@ -4223,10 +4254,9 @@ fn get_edid_info(
         .convert_value(value)
         .as_blob()
         .context("EDID was not blob type")?;
-    let data = device
+    device
         .get_property_blob(blob)
-        .context("error getting EDID blob value")?;
-    libdisplay_info::info::Info::parse_edid(&data).context("error parsing EDID")
+        .context("error getting EDID blob value")
 }
 
 /// Builds the HDR static metadata to signal on the connector for a client's image description:
@@ -4408,7 +4438,10 @@ fn make_output_name(
     connector: connector::Handle,
     connector_name: String,
 ) -> OutputName {
-    let info = get_edid_info(device, connector)
+    let info = get_edid_data(device, connector)
+        .and_then(|data| {
+            libdisplay_info::info::Info::parse_edid(&data).context("error parsing EDID")
+        })
         .map_err(|err| warn!("error getting EDID info for {connector_name}: {err:?}"))
         .ok();
     OutputName {

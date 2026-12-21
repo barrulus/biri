@@ -17,12 +17,12 @@ use crate::render_helpers::blur::BlurProgram;
 
 pub struct Shaders {
     pub texture_hdr: Option<GlesTexProgram>,
-    pub texture_hdr_to_sdr: Option<GlesTexProgram>,
     pub border: Option<ShaderProgram>,
     pub decoration_light: Option<ShaderProgram>,
     pub decorations: RefCell<HashMap<u64, ShaderProgram>>,
     pub panel: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
+    pub icc: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
@@ -47,6 +47,7 @@ pub enum ProgramType {
     Decoration(u64),
     Panel,
     Shadow,
+    Icc,
     Resize,
     DragPhysics,
     Close,
@@ -64,28 +65,25 @@ impl Shaders {
 
         let texture_hdr = renderer
             .compile_custom_texture_shader(
-                concat!(include_str!("texture_hdr.frag"), include_str!("hdr.frag"),),
+                concat!(
+                    include_str!("texture_hdr.frag"),
+                    include_str!("lut.frag"),
+                    include_str!("hdr.frag"),
+                ),
                 &[
                     UniformName::new("niri_hdr_pq", UniformType::_1f),
                     UniformName::new("niri_ref_lum_scale", UniformType::_1f),
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_gamut", UniformType::Matrix3x3),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
             .map_err(|err| {
                 warn!("error compiling HDR texture shader: {err:?}");
-            })
-            .ok();
-
-        let texture_hdr_to_sdr = renderer
-            .compile_custom_texture_shader(
-                include_str!("texture_hdr_to_sdr.frag"),
-                &[UniformName::new("niri_ref_lum_scale", UniformType::_1f)],
-            )
-            .map_err(|err| {
-                warn!("error compiling HDR-to-SDR texture shader: {err:?}");
             })
             .ok();
 
@@ -119,6 +117,19 @@ impl Shaders {
         })
         .ok();
 
+        let icc = ShaderProgram::compile(
+            renderer,
+            concat!(include_str!("icc.frag"), include_str!("lut.frag")),
+            &[
+                UniformName::new("screen_size", UniformType::_2f),
+                UniformName::new("output_mode", UniformType::_1f),
+                UniformName::new("levels", UniformType::_1f),
+            ],
+            &["screen_tex", "icc_lut"],
+        )
+        .map_err(|err| warn!("error compiling ICC shader: {err:?}"))
+        .ok();
+
         let shadow = ShaderProgram::compile(
             renderer,
             concat!(
@@ -146,6 +157,7 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("lut.frag"),
                     include_str!("rounding_alpha.frag"),
                     include_str!("hdr.frag"),
                     "\nvec4 postprocess(vec4 color) { return color; }",
@@ -160,6 +172,9 @@ impl Shaders {
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_gamut", UniformType::Matrix3x3),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
@@ -172,6 +187,7 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("lut.frag"),
                     include_str!("rounding_alpha.frag"),
                     include_str!("postprocess.frag"),
                     include_str!("hdr.frag"),
@@ -193,6 +209,9 @@ impl Shaders {
                     UniformName::new("niri_linear", UniformType::_1f),
                     UniformName::new("niri_linear_scale", UniformType::_1f),
                     UniformName::new("niri_linear_to_ref", UniformType::_1f),
+                    UniformName::new("icc_lut", UniformType::_1i),
+                    UniformName::new("niri_gamut", UniformType::Matrix3x3),
+                    UniformName::new("niri_icc", UniformType::_1f),
                     UniformName::new("niri_hdr_to_sdr", UniformType::_1f),
                 ],
             )
@@ -259,12 +278,12 @@ impl Shaders {
 
         Self {
             texture_hdr,
-            texture_hdr_to_sdr,
             border,
             decoration_light,
             decorations: RefCell::new(HashMap::new()),
             panel,
             shadow,
+            icc,
             clipped_surface,
             postprocess_and_clip,
             resize,
@@ -328,6 +347,7 @@ impl Shaders {
                 .or_else(|| self.border.clone()),
             ProgramType::Panel => self.panel.clone(),
             ProgramType::Shadow => self.shadow.clone(),
+            ProgramType::Icc => self.icc.clone(),
             ProgramType::Resize => self
                 .custom_resize
                 .borrow()

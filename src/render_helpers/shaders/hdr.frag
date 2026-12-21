@@ -1,14 +1,3 @@
-// Blend-space transform for HDR outputs: encodes electrical sRGB content into PQ/BT.2020.
-//
-// niri_hdr_pq = 1.0 enables the transform, 0.0 passes through (SDR outputs; uniforms
-// default to 0). niri_ref_lum_scale = reference luminance / 10000 (PQ peak).
-//
-// niri_linear selects extended-linear content handling (Windows scRGB or a parametric
-// ext_linear image description): 0 = off, 1 = BT.709/sRGB container primaries, 2 = BT.2020.
-// Encoded 1.0 corresponds to max_lum cd/m²; niri_linear_scale = max_lum / 10000 and
-// niri_linear_to_ref = max_lum / reference_lum. Unlike other content it is also transformed
-// on SDR outputs, since its raw linear values are meaningless there.
-
 uniform float niri_hdr_pq;
 uniform float niri_ref_lum_scale;
 uniform float niri_linear;
@@ -38,74 +27,78 @@ vec3 niri_pq_eotf(vec3 pq) {
     return pow(n / d, vec3(1.0 / pq_m1));
 }
 
-// Premultiplied in, premultiplied out.
-vec4 niri_blend(vec4 color) {
-    if (niri_hdr_to_sdr > 0.5) {
-        float a = color.a;
-        vec3 rgb = a > 0.0 ? color.rgb / a : color.rgb;
+// Output modes 0 and 1 are encoded sRGB and PQ. Modes 2 and 3 use linear
+// Rec.2020 with SDR or HDR headroom respectively.
+// Only parametric inputs (modes 4..7) use this matrix.
+uniform mat3 niri_gamut;
+const mat3 niri_to_2020 = mat3(
+    0.627404, 0.069097, 0.016391,
+    0.329283, 0.919540, 0.088013,
+    0.043313, 0.011362, 0.895595);
+const mat3 niri_to_709 = mat3(
+    1.660491,-0.124550,-0.018151,
+   -0.587641, 1.132900,-0.100579,
+   -0.072850,-0.008349, 1.118730);
 
-        rgb = niri_pq_eotf(rgb);
-
-        // BT.2020 -> BT.709, linear light, D65 (column-major).
-        const mat3 to_bt709 = mat3(
-            1.660491, -0.124550, -0.018151,
-           -0.587641,  1.132900, -0.100579,
-           -0.072850, -0.008349,  1.118730);
-        rgb = to_bt709 * rgb;
-
-        float ref_scale = niri_ref_lum_scale > 0.0 ? niri_ref_lum_scale : 0.0203;
-        rgb = clamp(rgb / ref_scale, 0.0, 1.0);
-        rgb = pow(rgb, vec3(1.0 / 2.2));
-        return vec4(rgb * a, a);
-    }
-
-    if (niri_hdr_pq < 0.5 && niri_linear < 0.5)
-        return color;
-
-    float a = color.a;
-    vec3 rgb = a > 0.0 ? color.rgb / a : color.rgb;
-
-    // BT.709 -> BT.2020 primaries, linear light, D65 (column-major).
-    const mat3 to_bt2020 = mat3(
-        0.627404, 0.069097, 0.016391,
-        0.329283, 0.919540, 0.088013,
-        0.043313, 0.011362, 0.895595);
-
-    if (niri_linear > 0.5) {
-        if (niri_hdr_pq > 0.5) {
-            // Extended-linear content on an HDR output: already linear light; negative
-            // values escape the container gamut. The mapping to PQ is absolute
-            // (max_lum / 10000 per channel) and deliberately independent of the SDR
-            // reference luminance: scRGB-style content is display-referred for a
-            // BT.2100/PQ-mode screen and must never be tone mapped, only clamped to the
-            // output volume (which niri_pq_inv_eotf does).
-            if (niri_linear < 1.5)
-                rgb = to_bt2020 * rgb;
-            rgb = niri_pq_inv_eotf(rgb * niri_linear_scale);
-        } else {
-            // Extended-linear content on an SDR output: rendering the raw linear values
-            // would blow out (any channel above 1.0 clamps to full-scale in the
-            // framebuffer, turning bright colors into white). Anchor the reference white
-            // to display white, clamp the HDR headroom away, and gamma-encode.
-            //
-            // BT.2020 -> BT.709 primaries, linear light, D65 (column-major).
-            const mat3 to_bt709 = mat3(
-                1.660491, -0.124550, -0.018151,
-                -0.587641, 1.132900, -0.100579,
-                -0.072850, -0.008349, 1.118730);
-            if (niri_linear > 1.5)
-                rgb = to_bt709 * rgb;
-            rgb = pow(clamp(rgb * niri_linear_to_ref, 0.0, 1.0), vec3(1.0 / 2.2));
-        }
-        return vec4(rgb * a, a);
-    }
-
-    // Pure 2.2 power decode: matches how SDR displays actually respond to the signal
-    // (the piecewise sRGB curve would lift shadows).
-    rgb = pow(max(rgb, vec3(0.0)), vec3(2.2));
-
-    rgb = to_bt2020 * rgb;
-
-    rgb = niri_pq_inv_eotf(rgb * niri_ref_lum_scale);
-    return vec4(rgb * a, a);
+vec3 niri_decode(vec3 c) {
+    return mix(c / 12.92, pow(max((c + 0.055) / 1.055, 0.0), vec3(2.4)),
+               step(vec3(0.04045), c));
 }
+
+vec3 niri_sdr(vec3 linear) {
+    vec3 c = niri_to_709 * linear;
+    // Shrink out-of-gamut chroma toward equal-luma gray.
+    float y = dot(c, vec3(0.2126,0.7152,0.0722));
+    if (y <= 0.0) return vec3(0.0);
+    if (y > 1.0) c /= y;
+    y = min(y, 1.0);
+    vec3 delta = c - y;
+    float low = max(-min(delta.r,min(delta.g,delta.b)), 0.000001);
+    float high = max(max(delta.r,max(delta.g,delta.b)), 0.000001);
+    c = clamp(y + delta * min(1.0,min(y/low,(1.0-y)/high)), 0.0, 1.0);
+    return mix(12.92*c, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(vec3(0.0031308),c));
+}
+
+vec3 niri_tone_map(vec3 c) {
+    float y = dot(c, vec3(0.2627,0.6780,0.0593));
+    if (y <= 0.75) return c;
+    return c * ((1.0 - 0.0625 / (y - 0.5)) / y);
+}
+
+vec4 niri_blend(vec4 color) {
+#ifdef NIRI_SRGB_INPUT
+    if (niri_hdr_pq < 0.5) return color;
+    if (color.a <= 0.0) return vec4(0.0);
+    vec3 linear = niri_to_2020 * niri_decode(color.rgb / color.a);
+    if (niri_hdr_pq == 1.0)
+        linear = niri_pq_inv_eotf(linear * niri_ref_lum_scale);
+    return vec4(linear * color.a, color.a);
+#else
+    if (niri_hdr_pq < 0.5 && niri_linear < 0.5 && niri_hdr_to_sdr < 0.5)
+        return color;
+    float a = color.a;
+    if (a <= 0.0) return vec4(0.0);
+    vec3 c = color.rgb / a;
+    // The capture resolve samples the premultiplied linear scene directly.
+    if (niri_linear == 8.0) return vec4(niri_sdr(c) * a, a);
+    float ref = niri_ref_lum_scale > 0.0 ? niri_ref_lum_scale : 0.0203;
+    bool pq = niri_hdr_to_sdr > 0.5 || niri_linear == 6.0;
+    bool extended = niri_linear == 1.0 || niri_linear == 2.0 || niri_linear == 7.0;
+    if (pq) c = niri_pq_eotf(c) / ref;
+    else if (extended) c *= (niri_hdr_pq == 1.0 || niri_hdr_pq == 3.0) ? niri_linear_scale / ref : niri_linear_to_ref;
+    else if (niri_linear == 3.0 || niri_linear == 5.0)
+        c = pow(max(c,0.0),vec3(2.2));
+    else c = niri_decode(c);
+
+    if (niri_linear >= 4.0) c = niri_gamut * c;
+    else if (niri_linear < 1.5 && !pq) c = niri_to_2020 * c;
+
+    if (niri_hdr_pq == 1.0) c = niri_pq_inv_eotf(c * ref);
+    else {
+        if (niri_hdr_pq < 3.0 && (pq || extended)) c = niri_tone_map(c);
+        if (niri_hdr_pq < 0.5) c = niri_sdr(c);
+    }
+    return vec4(c*a,a);
+#endif
+}
+float reference_scale() { return niri_ref_lum_scale; }

@@ -20,6 +20,7 @@ pub struct Blur {
     ///
     /// Created lazily and stored here to avoid recreating blur textures frequently.
     textures: Vec<GlesTexture>,
+    source_format: Option<Fourcc>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -100,6 +101,7 @@ impl Blur {
             program,
             renderer_context_id: renderer.context_id(),
             textures: Vec::new(),
+            source_format: None,
         })
     }
 
@@ -117,7 +119,17 @@ impl Blur {
 
         let passes = options.passes.clamp(1, 31) as usize;
         let size = source.size();
+        let format = if source.format() == Some(Fourcc::Abgr16161616f) {
+            Fourcc::Abgr16161616f
+        } else {
+            Fourcc::Abgr8888
+        };
 
+        // Bloom can deliberately allocate higher precision than its source.
+        // Invalidate on a source format change, not on that persistent difference.
+        if self.source_format.replace(format) != Some(format) {
+            self.textures.clear();
+        }
         if let Some(output) = self.textures.first_mut() {
             let old_size = output.size();
             if old_size != size {
@@ -153,7 +165,7 @@ impl Blur {
             // debug!("creating texture for step {i} sized {w} × {h}");
 
             let texture: GlesTexture =
-                create_texture(Fourcc::Abgr8888, size).context("error creating texture")?;
+                create_texture(format, size).context("error creating texture")?;
             self.textures.push(texture);
         }
 

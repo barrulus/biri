@@ -82,6 +82,7 @@ git-version = "0.3.9"
 glam = "0.34"
 input = { version = "0.10.0", features = ["libinput_1_21"] }
 keyframe = { version = "1.1.1", default-features = false }
+lcms2 = "6.3.0"
 libc = "0.2.189"
 libdisplay-info = "0.3.0"
 log = { version = "0.4", features = ["max_level_trace", "release_max_level_debug"] }
@@ -194,9 +195,10 @@ assets = [
 [package.metadata.generate-rpm.requires]
 alacritty = "*"
 fuzzel = "*"
+lcms2 = "*"
 
 [package.metadata.deb]
-depends = "alacritty, fuzzel"
+depends = "alacritty, fuzzel, liblcms2-2"
 assets = [
     ["target/release/niri", "usr/bin/", "755"],
     ["resources/niri-session", "usr/bin/", "755"],

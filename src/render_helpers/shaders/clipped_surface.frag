@@ -8,9 +8,9 @@
 
 precision highp float;
 #if defined(EXTERNAL)
-uniform samplerExternalOES tex;
+uniform highp samplerExternalOES tex;
 #else
-uniform sampler2D tex;
+uniform highp sampler2D tex;
 #endif
 
 uniform float alpha;
@@ -30,6 +30,8 @@ float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
 vec4 postprocess(vec4 color);
 
 vec4 niri_blend(vec4 color);
+uniform float niri_icc;
+vec3 icc_lookup(vec3 rgb);
 
 void main() {
     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
@@ -40,6 +42,8 @@ void main() {
     color = vec4(color.rgb, 1.0);
 #endif
 
+    if (niri_icc > 0.5 && color.a > 0.0)
+        color.rgb = icc_lookup(color.rgb / color.a) * color.a;
     color = postprocess(color);
 
     if (coords_geo.x < 0.0 || 1.0 < coords_geo.x || coords_geo.y < 0.0 || 1.0 < coords_geo.y) {

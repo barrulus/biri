@@ -38,6 +38,7 @@ vec2 physics_offset(vec2 uv) {
     return physics_row(p.y, a, b, c, d);
 }
 
+vec4 niri_blend(vec4 color);
 void main() {
     vec2 target = area.xy + niri_v_coords * area.zw;
     vec2 source = target;
@@ -47,6 +48,6 @@ void main() {
     if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, source_rect.zw))) {
         gl_FragColor = vec4(0.0);
     } else {
-        gl_FragColor = texture2D(niri_tex, p / texture_size) * niri_alpha;
+        gl_FragColor = niri_blend(texture2D(niri_tex, p / texture_size) * niri_alpha);
     }
 }

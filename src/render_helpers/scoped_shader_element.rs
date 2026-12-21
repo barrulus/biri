@@ -2,7 +2,6 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
@@ -180,9 +179,8 @@ impl RenderElement<GlesRenderer> for ScopedShaderElement {
             ScopedSource::Capture => {
                 let tex = {
                     let mut guard = frame.renderer();
-                    guard
-                        .as_mut()
-                        .create_buffer(Fourcc::Abgr8888, buffer_size)?
+                    let format = super::blend::FrameBlendState::intermediate_format(guard.as_ref());
+                    guard.as_mut().create_buffer(format, buffer_size)?
                     // guard dropped here so the GlesFrame binding is restored before the blit.
                 };
                 capture::capture_framebuffer_region(frame, dst, &tex)?;

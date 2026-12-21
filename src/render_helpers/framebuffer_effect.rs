@@ -3,7 +3,6 @@ use std::sync::Once;
 
 use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
-use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, RenderElement};
 use smithay::backend::renderer::gles::{
     ffi, Capability, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
@@ -194,6 +193,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             let supports_blit = frame.capabilities().contains(&Capability::Blit);
             let mut guard = frame.renderer();
 
+            let format = FrameBlendState::intermediate_format(guard.as_ref());
             let inner = cache
                 .get_or_insert::<RefCell<Inner>, _>(|| RefCell::new(Inner::new(guard.as_mut())));
             let mut inner = inner.borrow_mut();
@@ -252,7 +252,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             if inner
                 .framebuffer
                 .as_ref()
-                .is_some_and(|fb| fb.size() != size)
+                .is_some_and(|fb| fb.size() != size || fb.format() != Some(format))
             {
                 inner.framebuffer = None;
             }
@@ -261,7 +261,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             } else {
                 trace!("creating framebuffer texture sized {} × {}", size.w, size.h);
                 let renderer = guard.as_mut();
-                let texture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
+                let texture = renderer.create_buffer(format, size)?;
                 inner.framebuffer.insert(texture)
             };
 
