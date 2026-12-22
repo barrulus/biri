@@ -786,20 +786,22 @@ impl GlesRenderer {
     /// resolve it before finishing and keep this texture local to this context.
     pub fn stage_scene(&mut self, texture: &GlesTexture) -> Result<(), GlesError> {
         let key = Arc::downgrade(&texture.0);
-        self.scene = Some(if let Some((_, fbo)) = self.scene_fbos.iter().find(|(k, _)| k.ptr_eq(&key)) {
-            GlesTarget(GlesTargetInternal::Texture {
-                texture: texture.clone(),
-                sync_lock: None,
-                fbo: fbo.clone(),
-            })
-        } else {
-            let target = self.attach_texture(texture, None)?;
-            let GlesTargetInternal::Texture { fbo, .. } = &target.0 else {
-                unreachable!()
-            };
-            self.scene_fbos.push((key, fbo.clone()));
-            target
-        });
+        self.scene = Some(
+            if let Some((_, fbo)) = self.scene_fbos.iter().find(|(k, _)| k.ptr_eq(&key)) {
+                GlesTarget(GlesTargetInternal::Texture {
+                    texture: texture.clone(),
+                    sync_lock: None,
+                    fbo: fbo.clone(),
+                })
+            } else {
+                let target = self.attach_texture(texture, None)?;
+                let GlesTargetInternal::Texture { fbo, .. } = &target.0 else {
+                    unreachable!()
+                };
+                self.scene_fbos.push((key, fbo.clone()));
+                target
+            },
+        );
         Ok(())
     }
 
@@ -2863,7 +2865,11 @@ impl GlesFrame<'_, '_> {
 
                 gl.DrawArraysInstanced(ffi::TRIANGLE_STRIP, 0, 4, damage_len);
             } else {
-                draw_damage_batches(gl, self.renderer.solid_program.attrib_position as u32, &self.renderer.vertices);
+                draw_damage_batches(
+                    gl,
+                    self.renderer.solid_program.attrib_position as u32,
+                    &self.renderer.vertices,
+                );
             }
 
             gl.DisableVertexAttribArray(self.renderer.solid_program.attrib_vert as u32);
