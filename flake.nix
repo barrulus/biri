@@ -72,6 +72,8 @@
             # NOTE: This is only used for Git dependencies
             allowBuiltinFetchGit = true;
             lockFile = ./Cargo.lock;
+            # The pinned libdisplay-info revision is no longer on a branch.
+            outputHashes."libdisplay-info-0.3.0" = "sha256-aP/ZTATArRJDxAf8vXTVBh+UFQTVungUYXk5ifr70rI=";
           };
 
           strictDeps = true;
