@@ -2074,26 +2074,32 @@ impl Tty {
             presentation_time
         };
 
-        let message = if presentation_time.is_zero() {
-            format!("vblank on {name}, presentation time unknown")
-        } else if presentation_time > now {
-            let diff = presentation_time - now;
-            tracy_client::Client::running().unwrap().plot(
-                surface.time_since_presentation_plot_name,
-                -diff.as_secs_f64() * 1000.,
-            );
-            format!("vblank on {name}, presentation is {diff:?} later")
-        } else {
-            let diff = now - presentation_time;
-            tracy_client::Client::running().unwrap().plot(
-                surface.time_since_presentation_plot_name,
-                diff.as_secs_f64() * 1000.,
-            );
-            format!("vblank on {name}, presentation was {diff:?} ago")
-        };
-        tracy_client::Client::running()
-            .unwrap()
-            .message(&message, 0);
+        // Formatting a Duration allocates even when Tracy is compiled out.
+        if cfg!(any(
+            feature = "profile-with-tracy",
+            feature = "profile-with-tracy-ondemand"
+        )) {
+            let message = if presentation_time.is_zero() {
+                format!("vblank on {name}, presentation time unknown")
+            } else if presentation_time > now {
+                let diff = presentation_time - now;
+                tracy_client::Client::running().unwrap().plot(
+                    surface.time_since_presentation_plot_name,
+                    -diff.as_secs_f64() * 1000.,
+                );
+                format!("vblank on {name}, presentation is {diff:?} later")
+            } else {
+                let diff = now - presentation_time;
+                tracy_client::Client::running().unwrap().plot(
+                    surface.time_since_presentation_plot_name,
+                    diff.as_secs_f64() * 1000.,
+                );
+                format!("vblank on {name}, presentation was {diff:?} ago")
+            };
+            tracy_client::Client::running()
+                .unwrap()
+                .message(&message, 0);
+        }
 
         let Some(output) = niri
             .global_space
@@ -2125,7 +2131,7 @@ impl Tty {
 
         if output_state
             .vblank_throttle
-            .throttle(refresh_interval, time, move |state| {
+            .throttle(refresh_interval, time, now, move |state| {
                 let meta = DrmEventMetadata {
                     sequence: meta.sequence,
                     time: DrmEventTime::Monotonic(Duration::ZERO),
@@ -2201,6 +2207,16 @@ impl Tty {
                     flags.insert(wp_presentation_feedback::Kind::HwClock);
                 }
 
+                debug!(
+                    target: "biri_frame",
+                    output = %name,
+                    sequence = seq,
+                    presentation_ns = time.as_nanos() as u64,
+                    hardware_clock = !presentation_time.is_zero(),
+                    dispatch_ns = now.as_nanos() as u64,
+                    vrr = output_state.frame_clock.vrr(),
+                    "presented"
+                );
                 feedback.presented::<_, smithay::utils::Monotonic>(time, refresh, seq, flags);
 
                 if !presentation_time.is_zero() {
@@ -2516,6 +2532,8 @@ impl Tty {
         // Hand them over to the DRM.
         set_frame_blend(renderer.as_gles_renderer(), blend, scene);
         let drm_compositor = &mut surface.compositor;
+        let timing = tracing::enabled!(target: "biri_frame", tracing::Level::DEBUG);
+        let render_start = timing.then(get_monotonic_time);
         let render_frame_result =
             drm_compositor.render_frame::<_, _>(&mut renderer, &elements, [0.; 4], flags);
         renderer.as_gles_renderer().cancel_scene();
@@ -2550,6 +2568,8 @@ impl Tty {
                         .borrow()
                         .debug
                         .wait_for_frame_completion_before_queueing;
+                let direct = matches!(res.primary_element, PrimaryPlaneElement::Element(_));
+                let wait_start = (timing && needs_sync && !direct).then(get_monotonic_time);
                 if needs_sync {
                     if let PrimaryPlaneElement::Swapchain(element) = res.primary_element {
                         let _span = tracy_client::span!("wait for completion");
@@ -2557,6 +2577,18 @@ impl Tty {
                             warn!("error waiting for frame completion: {err:?}");
                         }
                     }
+                }
+
+                if let Some(start) = render_start {
+                    let end = get_monotonic_time();
+                    debug!(
+                        target: "biri_frame",
+                        output = %surface.name.connector,
+                        direct, calibrated, scene, hdr = blend_hdr, empty = res.is_empty,
+                        render_us = (wait_start.unwrap_or(end) - start).as_micros() as u64,
+                        wait_us = (end - wait_start.unwrap_or(end)).as_micros() as u64,
+                        "rendered"
+                    );
                 }
 
                 niri.update_primary_scanout_output(output, &res.states);

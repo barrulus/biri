@@ -34,6 +34,7 @@ impl VBlankThrottle {
         &mut self,
         refresh_interval: Option<Duration>,
         timestamp: Duration,
+        now: Duration,
         mut call_vblank: impl FnMut(&mut State) + 'static,
     ) -> bool {
         if let Some(token) = self.throttle_timer_token.take() {
@@ -52,7 +53,9 @@ impl VBlankThrottle {
                     );
                 }
 
-                let remaining = refresh - passed;
+                // The event can already have spent part of the interval in
+                // the DRM queue. Don't add that latency a second time.
+                let remaining = throttle_delay(refresh, passed, timestamp, now);
                 let token = self
                     .event_loop
                     .insert_source(Timer::from_duration(remaining), move |_, _, state| {
@@ -68,4 +71,32 @@ impl VBlankThrottle {
         self.last_vblank_timestamp = Some(timestamp);
         false
     }
+}
+
+impl Drop for VBlankThrottle {
+    fn drop(&mut self) {
+        // A disconnected output's CRTC can be reused before this timer fires.
+        if let Some(token) = self.throttle_timer_token.take() {
+            self.event_loop.remove(token);
+        }
+    }
+}
+
+fn throttle_delay(
+    refresh: Duration,
+    passed: Duration,
+    timestamp: Duration,
+    now: Duration,
+) -> Duration {
+    (refresh - passed).saturating_sub(now.saturating_sub(timestamp))
+}
+
+#[test]
+fn early_vblank_accounts_for_dispatch_latency() {
+    let ms = Duration::from_millis;
+    let delay = |now| throttle_delay(ms(8), ms(2), ms(102), ms(now));
+    assert_eq!(delay(101), ms(6));
+    assert_eq!(delay(102), ms(6));
+    assert_eq!(delay(105), ms(3));
+    assert_eq!(delay(110), Duration::ZERO);
 }

@@ -735,6 +735,16 @@ fn egl_icc_gpu_lookup() {
 
 #[test]
 fn egl_fp16_scene_resolve() {
+    check_scene_resolve(false);
+}
+
+#[test]
+fn egl_fp16_scene_batched_damage() {
+    check_scene_resolve(true);
+}
+
+#[cfg(test)]
+fn check_scene_resolve(force_batches: bool) {
     use smithay::backend::egl::native::EGLSurfacelessDisplay;
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
@@ -745,7 +755,12 @@ fn egl_fp16_scene_resolve() {
 
     let mut renderer = unsafe {
         let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();
-        GlesRenderer::new(EGLContext::new(&display).unwrap()).unwrap()
+        let context = EGLContext::new(&display).unwrap();
+        let mut caps = GlesRenderer::supported_capabilities(&context).unwrap();
+        if force_batches {
+            caps.retain(|cap| *cap != smithay::backend::renderer::gles::Capability::Instancing);
+        }
+        GlesRenderer::with_capabilities(context, caps).unwrap()
     };
     super::resources::init(&mut renderer);
     super::shaders::init(&mut renderer);
@@ -889,6 +904,7 @@ fn egl_fp16_scene_resolve() {
         .program(ProgramType::Scoped(key, 0))
         .is_some());
     cases.push((None, true, Color32F::new(2., 2., 2., 1.), [192; 3]));
+    let mut scene_fbo = None;
     for transform in [Transform::Normal, Transform::_90] {
         output.change_current_state(Some(mode), Some(transform), None, None);
         for (config, hdr, color, expected) in cases.iter().cloned() {
@@ -914,7 +930,29 @@ fn egl_fp16_scene_resolve() {
             let mut fb = renderer.bind(&mut target).unwrap();
             let mut frame = renderer.render(&mut fb, (16, 8).into(), transform).unwrap();
             frame.clear(Color32F::new(0., 0., 0., 1.), &[area]).unwrap();
-            frame.draw_solid(area, &[area], color).unwrap();
+            let bound = frame
+                .with_context(|gl| unsafe {
+                    let mut id = 0;
+                    gl.GetIntegerv(
+                        smithay::backend::renderer::gles::ffi::FRAMEBUFFER_BINDING,
+                        &mut id,
+                    );
+                    id
+                })
+                .unwrap();
+            assert_ne!(bound, 0);
+            assert_eq!(*scene_fbo.get_or_insert(bound), bound);
+            // Exceed the ten-quad static VBO in both solid and ICC draws.
+            let damage = if force_batches {
+                (0..area.size.h)
+                    .flat_map(|y| {
+                        (0..area.size.w).map(move |x| Rectangle::new((x, y).into(), (1, 1).into()))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                vec![area]
+            };
+            frame.draw_solid(area, &damage, color).unwrap();
             if hdr && config.is_none() {
                 let shader = ScopedShaderElement::new(
                     Id::new(),
@@ -945,7 +983,7 @@ fn egl_fp16_scene_resolve() {
                 &mut frame,
                 elem.src(),
                 area,
-                &[area],
+                &damage,
                 &[],
                 None,
             )
@@ -970,6 +1008,13 @@ fn egl_fp16_scene_resolve() {
     assert!(calibration
         .element(&mut renderer, &output, &name, None, false, false, 255.)
         .is_none());
+    // Releasing the output scene must also release its cached GL attachment.
+    renderer.cleanup_texture_cache().unwrap();
+    renderer
+        .with_context(|gl| unsafe {
+            assert_eq!(gl.IsFramebuffer(scene_fbo.unwrap() as u32), 0);
+        })
+        .unwrap();
     let retry = calibration
         .element(&mut renderer, &output, &name, None, false, true, 255.)
         .unwrap();

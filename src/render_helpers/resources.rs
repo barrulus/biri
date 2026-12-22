@@ -16,7 +16,7 @@ static INSTANCED_VERTS: [ffi::types::GLfloat; 8] = [
 ];
 
 /// Vertices for rendering individual triangles.
-const MAX_RECTS_PER_DRAW: usize = 10;
+pub(super) const MAX_RECTS_PER_DRAW: usize = 10;
 const TRIANGLE_VERTS: [ffi::types::GLfloat; 12 * MAX_RECTS_PER_DRAW] = triangle_verts();
 const fn triangle_verts() -> [ffi::types::GLfloat; 12 * MAX_RECTS_PER_DRAW] {
     let mut verts = [0.; 12 * MAX_RECTS_PER_DRAW];

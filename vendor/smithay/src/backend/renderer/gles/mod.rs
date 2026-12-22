@@ -176,8 +176,7 @@ enum GlesTargetInternal<'a> {
     Texture {
         texture: GlesTexture,
         sync_lock: Option<RwLockWriteGuard<'a, TextureSync>>,
-        fbo: ffi::types::GLuint,
-        destruction_callback_sender: Sender<CleanupResource>,
+        fbo: Rc<TextureFramebuffer>,
     },
     Renderbuffer {
         buf: &'a mut GlesRenderbuffer,
@@ -249,7 +248,7 @@ impl GlesTargetInternal<'_> {
                 egl.make_current()?;
                 match self {
                     GlesTargetInternal::Image { buf, .. } => gl.BindFramebuffer(ffi::FRAMEBUFFER, buf.0.fbo),
-                    GlesTargetInternal::Texture { fbo, .. } => gl.BindFramebuffer(ffi::FRAMEBUFFER, *fbo),
+                    GlesTargetInternal::Texture { fbo, .. } => gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo.id),
                     GlesTargetInternal::Renderbuffer { fbo, .. } => {
                         gl.BindFramebuffer(ffi::FRAMEBUFFER, *fbo)
                     }
@@ -261,23 +260,25 @@ impl GlesTargetInternal<'_> {
     }
 }
 
+#[derive(Debug)]
+struct TextureFramebuffer {
+    id: ffi::types::GLuint,
+    sender: Sender<CleanupResource>,
+}
+
+impl Drop for TextureFramebuffer {
+    fn drop(&mut self) {
+        let _ = self.sender.send(CleanupResource::FramebufferObject(self.id));
+    }
+}
+
 impl Drop for GlesTargetInternal<'_> {
     fn drop(&mut self) {
-        match self {
-            GlesTargetInternal::Texture {
-                fbo,
-                destruction_callback_sender,
-                ..
-            } => {
-                let _ = destruction_callback_sender.send(CleanupResource::FramebufferObject(*fbo));
-            }
-            GlesTargetInternal::Renderbuffer { buf, fbo, .. } => {
-                let _ = buf
-                    .0
-                    .destruction_callback_sender
-                    .send(CleanupResource::FramebufferObject(*fbo));
-            }
-            _ => {}
+        if let GlesTargetInternal::Renderbuffer { buf, fbo, .. } = self {
+            let _ = buf
+                .0
+                .destruction_callback_sender
+                .send(CleanupResource::FramebufferObject(*fbo));
         }
     }
 }
@@ -407,6 +408,9 @@ pub struct GlesRenderer {
     // frame defaults
     default_tex_program_override: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
     scene: Option<GlesTarget<'static>>,
+    // FBOs are context-local. Weak keys avoid pinning full-resolution FP16
+    // allocations when an output changes mode or is disconnected.
+    scene_fbos: Vec<(std::sync::Weak<GlesTextureInternal>, Rc<TextureFramebuffer>)>,
     solid_color_transform: Option<Box<dyn Fn(Color32F) -> Color32F>>,
 
     // caches
@@ -750,6 +754,7 @@ impl GlesRenderer {
             solid_program,
             default_tex_program_override: None,
             scene: None,
+            scene_fbos: Vec::new(),
             solid_color_transform: None,
             vbos,
             min_filter: TextureFilter::Linear,
@@ -780,7 +785,21 @@ impl GlesRenderer {
     /// Stage a context-local intermediate for the next frame. The caller must
     /// resolve it before finishing and keep this texture local to this context.
     pub fn stage_scene(&mut self, texture: &GlesTexture) -> Result<(), GlesError> {
-        self.scene = Some(self.attach_texture(texture, None)?);
+        let key = Arc::downgrade(&texture.0);
+        self.scene = Some(if let Some((_, fbo)) = self.scene_fbos.iter().find(|(k, _)| k.ptr_eq(&key)) {
+            GlesTarget(GlesTargetInternal::Texture {
+                texture: texture.clone(),
+                sync_lock: None,
+                fbo: fbo.clone(),
+            })
+        } else {
+            let target = self.attach_texture(texture, None)?;
+            let GlesTargetInternal::Texture { fbo, .. } = &target.0 else {
+                unreachable!()
+            };
+            self.scene_fbos.push((key, fbo.clone()));
+            target
+        });
         Ok(())
     }
 
@@ -841,8 +860,10 @@ impl GlesRenderer {
             Ok(GlesTarget(GlesTargetInternal::Texture {
                 texture: texture.clone(),
                 sync_lock,
-                destruction_callback_sender: self.gles_cleanup().sender.clone(),
-                fbo,
+                fbo: Rc::new(TextureFramebuffer {
+                    id: fbo,
+                    sender: self.gles_cleanup().sender.clone(),
+                }),
             }))
         };
 
@@ -870,6 +891,7 @@ impl GlesRenderer {
 
     #[profiling::function]
     fn cleanup(&mut self) -> Result<(), GlesError> {
+        self.scene_fbos.retain(|(texture, _)| texture.strong_count() != 0);
         self.dmabuf_cache.retain(|entry, _tex| !entry.is_gone());
         self.buffers.retain(|buffer| !buffer.0.dmabuf.is_gone());
         self.gles_cleanup().cleanup(&self.egl, &self.gl)?;
@@ -1891,7 +1913,7 @@ impl Blit for GlesRenderer {
                 self.gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, buf.0.fbo)
             },
             GlesTargetInternal::Texture { fbo, .. } => unsafe {
-                self.gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, *fbo)
+                self.gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, fbo.id)
             },
             GlesTargetInternal::Renderbuffer { fbo, .. } => unsafe {
                 self.gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, *fbo)
@@ -1903,7 +1925,7 @@ impl Blit for GlesRenderer {
                 self.gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, buf.0.fbo)
             },
             GlesTargetInternal::Texture { fbo, .. } => unsafe {
-                self.gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, *fbo)
+                self.gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo.id)
             },
             GlesTargetInternal::Renderbuffer { fbo, .. } => unsafe {
                 self.gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, *fbo)
@@ -2427,6 +2449,7 @@ impl Renderer for GlesRenderer {
     #[profiling::function]
     fn invalidate_caches(&mut self) -> Result<(), Self::Error> {
         self.dmabuf_cache.clear();
+        self.scene_fbos.clear();
         self.buffers.clear();
         self.cleanup()
     }
@@ -2477,6 +2500,18 @@ const fn triangle_verts() -> [ffi::types::GLfloat; 12 * MAX_RECTS_PER_DRAW] {
         }
     }
     verts
+}
+
+// The static position VBO holds only MAX_RECTS_PER_DRAW quads. Advance
+// the per-vertex damage attribute for each batch, using the active program.
+unsafe fn draw_damage_batches(gl: &ffi::Gles2, position: u32, vertices: &[f32]) {
+    for (index, batch) in vertices.chunks(MAX_RECTS_PER_DRAW * 6 * 4).enumerate() {
+        // The caller already bound the first batch.
+        if index != 0 {
+            gl.VertexAttribPointer(position, 4, ffi::FLOAT, ffi::FALSE, 0, batch.as_ptr().cast());
+        }
+        gl.DrawArrays(ffi::TRIANGLES, 0, (batch.len() / 4) as i32);
+    }
 }
 
 /// Vertices for output rendering.
@@ -2828,24 +2863,7 @@ impl GlesFrame<'_, '_> {
 
                 gl.DrawArraysInstanced(ffi::TRIANGLE_STRIP, 0, 4, damage_len);
             } else {
-                // When we have more than 10 rectangles, draw them in batches of 10.
-                for i in 0..(damage_len - 1) / 10 {
-                    gl.DrawArrays(ffi::TRIANGLES, 0, 60);
-
-                    // Set damage pointer to the next 10 rectangles.
-                    gl.VertexAttribPointer(
-                        self.renderer.solid_program.attrib_position as u32,
-                        4,
-                        ffi::FLOAT,
-                        ffi::FALSE,
-                        0,
-                        self.renderer.vertices.as_ptr().add((i + 1) as usize * 60 * 4) as *const _,
-                    );
-                }
-
-                // Draw the up to 10 remaining rectangles.
-                let count = ((damage_len - 1) % 10 + 1) * 6;
-                gl.DrawArrays(ffi::TRIANGLES, 0, count);
+                draw_damage_batches(gl, self.renderer.solid_program.attrib_position as u32, &self.renderer.vertices);
             }
 
             gl.DisableVertexAttribArray(self.renderer.solid_program.attrib_vert as u32);
@@ -3169,24 +3187,7 @@ impl GlesFrame<'_, '_> {
                     .profiler
                     .scope(gpu_span_location!("draw batched"), gl);
 
-                // When we have more than 10 rectangles, draw them in batches of 10.
-                for i in 0..(damage_len - 1) / 10 {
-                    gl.DrawArrays(ffi::TRIANGLES, 0, 60);
-
-                    // Set damage pointer to the next 10 rectangles.
-                    gl.VertexAttribPointer(
-                        self.renderer.solid_program.attrib_position as u32,
-                        4,
-                        ffi::FLOAT,
-                        ffi::FALSE,
-                        0,
-                        self.renderer.vertices.as_ptr().add((i + 1) * 60 * 4) as *const _,
-                    );
-                }
-
-                // Draw the up to 10 remaining rectangles.
-                let count = ((damage_len - 1) % 10 + 1) * 6;
-                gl.DrawArrays(ffi::TRIANGLES, 0, count as i32);
+                draw_damage_batches(gl, program.attrib_vert_position as u32, &self.renderer.vertices);
             }
 
             gl.BindTexture(target, 0);
@@ -3347,8 +3348,7 @@ impl GlesFrame<'_, '_> {
 
                 gl.DrawArraysInstanced(ffi::TRIANGLE_STRIP, 0, 4, damage_len);
             } else {
-                let count = damage_len * 6;
-                gl.DrawArrays(ffi::TRIANGLES, 0, count);
+                draw_damage_batches(gl, program.attrib_position as u32, &self.renderer.vertices);
             }
 
             gl.DisableVertexAttribArray(program.attrib_vert as u32);

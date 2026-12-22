@@ -15,7 +15,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use super::blend::FrameBlendState;
 use super::renderer::AsGlesFrame;
-use super::resources::Resources;
+use super::resources::{Resources, MAX_RECTS_PER_DRAW};
 use super::shaders::{ProgramType, Shaders};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::aux_texture;
@@ -554,13 +554,9 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
                     gl.VertexAttribDivisor(program.attrib_vert_position as u32, 1);
                     gl.DrawArraysInstanced(ffi::TRIANGLE_STRIP, 0, 4, damage_len);
                 } else {
-                    // When we have more than 10 rectangles, draw them in batches of 10.
-                    for i in 0..(damage_len - 1) / 10 {
-                        gl.DrawArrays(ffi::TRIANGLES, 0, 6);
-
-                        // Set damage pointer to the next 10 rectangles.
-                        let offset =
-                            (i + 1) as usize * 6 * 4 * std::mem::size_of::<ffi::types::GLfloat>();
+                    // The static VBO holds a fixed number of quads. Advance
+                    // the damage VBO by the full batch, not just one quad.
+                    for (offset, count) in damage_batches(damage.len()) {
                         gl.VertexAttribPointer(
                             program.attrib_vert_position as u32,
                             4,
@@ -569,11 +565,8 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
                             0,
                             offset as *const _,
                         );
+                        gl.DrawArrays(ffi::TRIANGLES, 0, count);
                     }
-
-                    // Draw the up to 10 remaining rectangles.
-                    let count = ((damage_len - 1) % 10 + 1) * 6;
-                    gl.DrawArrays(ffi::TRIANGLES, 0, count);
                 }
 
                 if self.screen_blend {
@@ -632,5 +625,26 @@ impl<'render> RenderElement<TtyRenderer<'render>> for ShaderRenderElement {
         // If scanout for things other than Wayland buffers is implemented, this will need to take
         // the target GPU into account.
         None
+    }
+}
+
+fn damage_batches(rects: usize) -> impl Iterator<Item = (usize, i32)> {
+    (0..rects).step_by(MAX_RECTS_PER_DRAW).map(move |start| {
+        let offset = start * 6 * std::mem::size_of::<[f32; 4]>();
+        let count = (rects - start).min(MAX_RECTS_PER_DRAW) * 6;
+        (offset, count as i32)
+    })
+}
+
+#[test]
+fn shader_damage_batches_cover_every_quad_once() {
+    for rects in 0..=3 * MAX_RECTS_PER_DRAW + 1 {
+        let mut drawn = 0;
+        for (offset, count) in damage_batches(rects) {
+            assert_eq!(offset, drawn * 4 * std::mem::size_of::<f32>());
+            assert!((1..=6 * MAX_RECTS_PER_DRAW).contains(&(count as usize)));
+            drawn += count as usize;
+        }
+        assert_eq!(drawn, rects * 6);
     }
 }
