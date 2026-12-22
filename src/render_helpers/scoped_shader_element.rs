@@ -5,7 +5,7 @@ use std::rc::Rc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Frame as _, FrameContext as _, Offscreen, Texture as _};
+use smithay::backend::renderer::{FrameContext as _, Texture as _};
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
@@ -172,20 +172,8 @@ impl RenderElement<GlesRenderer> for ScopedShaderElement {
     ) -> Result<(), GlesError> {
         let _span = tracy_client::span!("ScopedShaderElement::draw");
 
-        let buffer_size = dst.size.to_logical(1).to_buffer(1, Transform::Normal);
-
-        // Establish the input texture from the source.
-        let input_tex: GlesTexture = match &self.source {
-            ScopedSource::Capture => {
-                let tex = {
-                    let mut guard = frame.renderer();
-                    let format = super::blend::FrameBlendState::intermediate_format(guard.as_ref());
-                    guard.as_mut().create_buffer(format, buffer_size)?
-                    // guard dropped here so the GlesFrame binding is restored before the blit.
-                };
-                capture::capture_framebuffer_region(frame, dst, &tex)?;
-                tex
-            }
+        let input_tex = match &self.source {
+            ScopedSource::Capture => capture::capture_shader_input(frame, dst)?,
             ScopedSource::Texture(tex) => tex.clone(),
         };
 
@@ -199,14 +187,17 @@ impl RenderElement<GlesRenderer> for ScopedShaderElement {
             });
 
         if !chain_ready {
-            // Passthrough: blit the source texture unchanged.
+            // Captured pixels are already in the framebuffer.
+            if matches!(self.source, ScopedSource::Capture) {
+                return Ok(());
+            }
             return frame.render_texture_from_to(
                 &input_tex,
                 Rectangle::from_size(input_tex.size().to_f64()),
                 dst,
                 damage,
                 &[],
-                frame.transformation().invert(),
+                Transform::Normal,
                 1.,
                 None,
                 &[],

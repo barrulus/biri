@@ -5,7 +5,7 @@ use std::rc::Rc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{FrameContext as _, Offscreen};
+use smithay::backend::renderer::FrameContext as _;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
@@ -125,16 +125,7 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
     ) -> Result<(), GlesError> {
         let _span = tracy_client::span!("GlobalShaderElement::draw");
 
-        let format = super::blend::FrameBlendState::intermediate_format(frame.renderer().as_ref());
-        let buffer_size = dst.size.to_logical(1).to_buffer(1, Transform::Normal);
-
-        // Capture the composited screen below: niri_source for all passes, niri_screen for pass 0.
-        let source_tex = {
-            let mut guard = frame.renderer();
-            guard.as_mut().create_buffer(format, buffer_size)?
-            // guard dropped here so the GlesFrame binding is restored before the blit.
-        };
-        capture::capture_framebuffer_region(frame, dst, &source_tex)?;
+        let source_tex = capture::capture_shader_input(frame, dst)?;
         // Stash this frame's screen capture for next frame's niri_screen_prev.
         *self.screen_result.borrow_mut() = Some(source_tex.clone());
 
@@ -299,11 +290,7 @@ impl RenderElement<GlesRenderer> for GlobalShaderElement {
                     &[],
                     None,
                 )?;
-                let result_tex = {
-                    let mut guard = frame.renderer();
-                    guard.as_mut().create_buffer(format, buffer_size)?
-                };
-                capture::capture_framebuffer_region(frame, dst, &result_tex)?;
+                let result_tex = capture::capture_shader_input(frame, dst)?;
                 *pass.result.borrow_mut() = Some(result_tex);
             }
         }

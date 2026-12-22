@@ -5,6 +5,54 @@ use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::Texture as _;
 use smithay::utils::{Physical, Rectangle, Size};
 
+/// Shader chains sample in output coordinates, while GL blits read the
+/// underlying framebuffer. Normalize the capture once, before any pass or
+/// feedback texture consumes it. Normal outputs need only the original blit.
+pub(super) fn capture_shader_input(
+    frame: &mut GlesFrame<'_, '_>,
+    dst: Rectangle<i32, Physical>,
+) -> Result<GlesTexture, GlesError> {
+    use smithay::backend::renderer::{Bind, Frame, FrameContext, Offscreen, Renderer};
+    use smithay::utils::Transform;
+
+    let transform = frame.transformation();
+    let src = transform.transform_rect_in(dst, &frame.output_size());
+    let format = super::blend::FrameBlendState::intermediate_format(frame.renderer().as_ref());
+    let raw_size = src.size.to_logical(1).to_buffer(1, Transform::Normal);
+    let raw = frame.renderer().as_mut().create_buffer(format, raw_size)?;
+    capture_framebuffer_region(frame, src, &raw)?;
+    if transform == Transform::Normal {
+        return Ok(raw);
+    }
+
+    let mut guard = frame.renderer();
+    let renderer = guard.as_mut();
+    let mut upright = renderer.create_buffer(
+        format,
+        dst.size.to_logical(1).to_buffer(1, Transform::Normal),
+    )?;
+    {
+        let mut target = renderer.bind(&mut upright)?;
+        let mut copy = renderer.render(&mut target, dst.size, Transform::Normal)?;
+        // Preserve the existing blend space and alpha, including HDR highlights.
+        copy.clear_tex_program_override();
+        let area = Rectangle::from_size(dst.size);
+        copy.render_texture_from_to(
+            &raw,
+            Rectangle::from_size(raw_size.to_f64()),
+            area,
+            &[area],
+            &[area],
+            transform.invert(),
+            1.,
+            None,
+            &[],
+        )?;
+        let _sync = copy.finish()?;
+    }
+    Ok(upright)
+}
+
 /// Blit the `dst` region of the frame's current DRAW framebuffer into `into`.
 ///
 /// Binds a temporary FBO with `into` as `COLOR_ATTACHMENT0`, disables the scissor test,
@@ -139,4 +187,69 @@ pub(super) fn render_sdr(
     let sync = frame.finish()?;
     CaptureScratch::get(renderer).0.set(Some(scene));
     Ok(sync)
+}
+
+#[test]
+fn egl_shader_capture_preserves_output_coordinates() {
+    use smithay::backend::allocator::Fourcc;
+    use smithay::backend::egl::native::EGLSurfacelessDisplay;
+    use smithay::backend::egl::{EGLContext, EGLDisplay};
+    use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Offscreen, Renderer};
+    use smithay::utils::Transform;
+
+    let mut renderer = unsafe {
+        let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();
+        GlesRenderer::new(EGLContext::new(&display).unwrap()).unwrap()
+    };
+    super::blend::FrameBlendState::init(&mut renderer);
+    let format = Fourcc::Abgr8888;
+    let mut target: GlesTexture = renderer.create_buffer(format, (13, 10).into()).unwrap();
+    let region = Rectangle::new((2, 3).into(), (6, 4).into());
+    for transform in [
+        Transform::Normal,
+        Transform::_90,
+        Transform::_180,
+        Transform::_270,
+        Transform::Flipped,
+        Transform::Flipped90,
+        Transform::Flipped180,
+        Transform::Flipped270,
+    ] {
+        let mut fb = renderer.bind(&mut target).unwrap();
+        let mut frame = renderer
+            .render(&mut fb, (13, 10).into(), transform)
+            .unwrap();
+        let full = Rectangle::from_size(frame.output_size());
+        frame.clear(Color32F::TRANSPARENT, &[full]).unwrap();
+        for y in 0..4 {
+            for x in 0..6 {
+                let rect = Rectangle::new((2 + x, 3 + y).into(), (1, 1).into());
+                frame
+                    .clear(Color32F::new(x as f32 / 5., y as f32 / 3., 0., 1.), &[rect])
+                    .unwrap();
+            }
+        }
+        let mut tex = capture_shader_input(&mut frame, region).unwrap();
+        let _sync = frame.finish().unwrap();
+        drop(fb);
+        let fb = renderer.bind(&mut tex).unwrap();
+        let map = renderer
+            .copy_framebuffer(&fb, Rectangle::from_size((6, 4).into()), format)
+            .unwrap();
+        drop(fb);
+        for (i, pixel) in renderer
+            .map_texture(&map)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                *pixel,
+                [51 * (i % 6) as u8, 85 * (i / 6) as u8, 0, 255],
+                "{transform:?} pixel {i}"
+            );
+        }
+    }
 }
