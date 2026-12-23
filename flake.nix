@@ -24,7 +24,6 @@
           libglvnd,
           libdisplay-info,
           libinput,
-          lcms2,
           eudev,
           seatd,
           libxkbcommon,
@@ -55,7 +54,6 @@
               ./niri-visual-tests
               ./resources
               ./src
-              ./vendor/smithay
               ./Cargo.toml
               ./Cargo.lock
               ./build.rs
@@ -90,7 +88,6 @@
             libglvnd
             libdisplay-info
             libinput
-            lcms2
             seatd
             libxkbcommon
             libgbm

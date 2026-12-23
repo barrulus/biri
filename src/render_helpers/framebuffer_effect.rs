@@ -3,6 +3,7 @@ use std::sync::Once;
 
 use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, RenderElement};
 use smithay::backend::renderer::gles::{
     ffi, Capability, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
@@ -15,7 +16,6 @@ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::{AlphaMask, RenderParams, ALPHA_MASK_UNIT};
-use crate::render_helpers::blend::FrameBlendState;
 use crate::render_helpers::blur::{Blur, BlurOptions};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
@@ -193,7 +193,6 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             let supports_blit = frame.capabilities().contains(&Capability::Blit);
             let mut guard = frame.renderer();
 
-            let format = FrameBlendState::intermediate_format(guard.as_ref());
             let inner = cache
                 .get_or_insert::<RefCell<Inner>, _>(|| RefCell::new(Inner::new(guard.as_mut())));
             let mut inner = inner.borrow_mut();
@@ -252,7 +251,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             if inner
                 .framebuffer
                 .as_ref()
-                .is_some_and(|fb| fb.size() != size || fb.format() != Some(format))
+                .is_some_and(|fb| fb.size() != size)
             {
                 inner.framebuffer = None;
             }
@@ -261,7 +260,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             } else {
                 trace!("creating framebuffer texture sized {} × {}", size.w, size.h);
                 let renderer = guard.as_mut();
-                let texture = renderer.create_buffer(format, size)?;
+                let texture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
                 inner.framebuffer.insert(texture)
             };
 
@@ -379,12 +378,9 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         );
 
         let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
-        let uniforms = program.is_some().then(|| {
-            let mut uniforms = self.compute_uniforms(crop, frame.transformation()).to_vec();
-            // The sampled framebuffer content is already in the frame blend space.
-            uniforms.extend(FrameBlendState::uniforms_for_blend_space(frame));
-            uniforms
-        });
+        let uniforms = program
+            .is_some()
+            .then(|| self.compute_uniforms(crop, frame.transformation()));
         let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
 
         let surface_tex_id = self

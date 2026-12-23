@@ -6,7 +6,6 @@ use smithay::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions}
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Rectangle, Scale, Transform};
 
-use super::blend::FrameBlendState;
 use super::texture::TextureRenderElement;
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::renderer::AsGlesFrame as _;
@@ -100,11 +99,9 @@ impl RenderElement<GlesRenderer> for GradientFadeTextureRenderElement {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        let mut uniforms = vec![Uniform::new("cutoff", self.cutoff)];
-        uniforms.extend(FrameBlendState::uniforms(frame));
-        let saved = frame.take_tex_program_override();
+        let uniforms = vec![Uniform::new("cutoff", self.cutoff)];
         frame.override_default_tex_program(self.program.0.clone(), uniforms);
-        let res = RenderElement::<GlesRenderer>::draw(
+        RenderElement::<GlesRenderer>::draw(
             &self.inner,
             frame,
             src,
@@ -112,9 +109,9 @@ impl RenderElement<GlesRenderer> for GradientFadeTextureRenderElement {
             damage,
             opaque_regions,
             cache,
-        );
-        frame.set_tex_program_override(saved);
-        res
+        )?;
+        frame.clear_tex_program_override();
+        Ok(())
     }
 
     fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {

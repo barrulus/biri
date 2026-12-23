@@ -5,10 +5,8 @@ use smithay::backend::renderer::utils::{import_surface, RendererSurfaceStateUser
 use smithay::backend::renderer::{ImportAll, Renderer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Scale};
-use smithay::wayland::color::management::ColorManagementSurfaceCachedState;
 use smithay::wayland::compositor::{with_surface_tree_downward, TraversalAction};
 
-use super::blend::{BlendSurfaceRenderElement, ContentColor};
 use super::texture::TextureBuffer;
 use super::BakedBuffer;
 
@@ -61,18 +59,9 @@ pub fn render_snapshot_from_surface_tree(
                     return;
                 };
 
-                let content = surface_color(states);
-                let texture = if content == ContentColor::Sdr {
-                    texture.clone()
-                } else {
-                    super::icc::snapshot(renderer, texture, content).unwrap_or_else(|err| {
-                        warn!("failed to convert color-managed snapshot: {err:#}");
-                        texture.clone()
-                    })
-                };
                 let buffer = TextureBuffer::from_texture(
                     renderer,
-                    texture,
+                    texture.clone(),
                     f64::from(data.buffer_scale()),
                     data.buffer_transform(),
                     Vec::new(),
@@ -100,7 +89,7 @@ pub fn push_elements_from_surface_tree<R>(
     scale: Scale<f64>,
     alpha: f32,
     kind: Kind,
-    push: &mut dyn FnMut(BlendSurfaceRenderElement<R>),
+    push: &mut dyn FnMut(WaylandSurfaceRenderElement<R>),
 ) where
     R: Renderer + ImportAll,
     R::TextureId: Clone + 'static,
@@ -140,12 +129,10 @@ pub fn push_elements_from_surface_tree<R>(
                 };
 
                 if has_view {
-                    let content = surface_color(states);
-
                     match WaylandSurfaceRenderElement::from_surface(
                         renderer, surface, states, location, alpha, kind,
                     ) {
-                        Ok(Some(surface)) => push(BlendSurfaceRenderElement::new(surface, content)),
+                        Ok(Some(surface)) => push(surface),
                         Ok(None) => {} // surface is not mapped
                         Err(err) => {
                             warn!("failed to import surface: {}", err);
@@ -156,17 +143,4 @@ pub fn push_elements_from_surface_tree<R>(
         },
         |_, _, _| true,
     );
-}
-
-// Untagged Wayland surfaces, including xwayland-satellite windows, are sRGB.
-// Honor any explicit description identically for live draws and snapshots.
-fn surface_color(states: &smithay::wayland::compositor::SurfaceData) -> ContentColor {
-    let mut guard = states
-        .cached_state
-        .get::<ColorManagementSurfaceCachedState>();
-    let state = guard.current();
-    match &state.icc {
-        Some(lut) => ContentColor::Icc(lut.clone()),
-        None => ContentColor::from_description(state.description),
-    }
 }

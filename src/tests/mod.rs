@@ -8,7 +8,6 @@ mod test_input_backend;
 mod animations;
 mod binds;
 mod carousel;
-mod color_management;
 mod floating;
 mod fullscreen;
 mod keyboard_config;
