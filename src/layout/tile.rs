@@ -1565,20 +1565,13 @@ impl<W: LayoutElement> Tile<W> {
                     // If we should clip to geometry, render a clipped window.
                     if clip_to_geometry {
                         if let Some(shader) = clip_shader.clone() {
-                            if ClippedSurfaceRenderElement::will_clip(
-                                elem.inner(),
-                                scale,
-                                geo,
-                                radius,
-                            ) {
-                                let content = elem.content();
+                            if ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius) {
                                 return ClippedSurfaceRenderElement::new(
-                                    elem.into_inner(),
+                                    elem,
                                     scale,
                                     geo,
                                     shader.clone(),
                                     radius,
-                                    content,
                                 )
                                 .into();
                             }

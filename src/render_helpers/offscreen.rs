@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use anyhow::Context as _;
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::{
@@ -95,7 +96,6 @@ impl OffscreenBuffer {
         }
 
         let src_size = src_size.to_logical(1).to_buffer(1, Transform::Normal);
-        let format = super::blend::FrameBlendState::intermediate_format(renderer);
         let offset = geo.loc.to_f64().to_logical(scale);
 
         let mut inner = self.inner.borrow_mut();
@@ -118,9 +118,6 @@ impl OffscreenBuffer {
                 reason = &size_string;
 
                 *inner = None;
-            } else if texture.format() != Some(format) {
-                reason = "blend format changed";
-                *inner = None;
             } else if !texture.is_unique_reference() {
                 reason = "not unique";
 
@@ -142,7 +139,7 @@ impl OffscreenBuffer {
             span.emit_text(reason);
 
             let texture: GlesTexture = renderer
-                .create_buffer(format, src_size)
+                .create_buffer(Fourcc::Abgr8888, src_size)
                 .context("error creating texture")?;
 
             let buffer_size = src_size.to_logical(1, Transform::Normal).to_physical(1);

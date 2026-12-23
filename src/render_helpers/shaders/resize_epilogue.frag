@@ -1,6 +1,4 @@
 
-vec4 niri_blend(vec4 color);
-
 void main() {
     vec3 coords_curr_geo = niri_input_to_curr_geo * vec3(niri_v_coords, 1.0);
     vec3 size_curr_geo = vec3(niri_curr_geo_size, 1.0);
@@ -25,5 +23,5 @@ void main() {
         color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
 #endif
 
-    gl_FragColor = niri_blend(color);
+    gl_FragColor = color;
 }
