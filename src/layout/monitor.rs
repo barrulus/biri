@@ -586,6 +586,13 @@ impl<W: LayoutElement> Monitor<W> {
         !self.floating_hidden && !self.sticky.is_empty()
     }
 
+    pub(super) fn visible_sticky_windows(&self) -> impl Iterator<Item = &W> {
+        self.sticky
+            .tiles()
+            .filter(|_| self.sticky_visible())
+            .map(Tile::window)
+    }
+
     pub fn focus_floating(&mut self) {
         if self.sticky_is_active() {
             return;

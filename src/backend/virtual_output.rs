@@ -5,13 +5,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use niri_config::{Config, OutputName};
+use smithay::backend::renderer::element::RenderElementStates;
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
-use smithay::utils::Size;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::utils::{Monotonic, Size};
+use smithay::wayland::presentation::Refresh;
 
-use super::{IpcOutputMap, OutputId, VirtualOutputMarker};
+use super::{IpcOutputMap, OutputId, RenderResult, VirtualOutputMarker};
 use crate::frame_clock::FrameClock;
-use crate::niri::Niri;
-use crate::utils::logical_output;
+use crate::niri::{Niri, RedrawState};
+use crate::utils::{get_monotonic_time, logical_output};
 
 pub(super) struct BuiltVirtualOutput {
     pub name: String,
@@ -273,6 +276,15 @@ pub(super) fn apply_config_to_managed_virtual_outputs(
                     let refresh_millihz = new_mode.refresh.max(1) as u64;
                     let refresh_interval = refresh_interval_from_millihz(refresh_millihz);
                     output_state.frame_clock = FrameClock::new(Some(refresh_interval), false);
+
+                    // Don't hold the new mode back until the old mode's deadline.
+                    if let RedrawState::WaitingForEstimatedVBlank(token)
+                    | RedrawState::WaitingForEstimatedVBlankAndQueued(token) =
+                        output_state.redraw_state
+                    {
+                        niri.event_loop.remove(token);
+                        output_state.redraw_state = RedrawState::Queued;
+                    }
                 }
             }
 
@@ -295,4 +307,41 @@ pub(super) fn apply_config_to_managed_virtual_outputs(
             }
         }
     }
+}
+
+/// Presents a virtual output.
+///
+/// There's no scanout, so this only sends presentation feedback and arms the software vblank.
+/// Screen capture renders separately at the end of `Niri::redraw()`.
+pub(super) fn render(niri: &mut Niri, output: &Output) -> RenderResult {
+    let Some(output_state) = niri.output_state.get_mut(output) else {
+        error!("missing output state for output {}", output.name());
+        return RenderResult::Skipped;
+    };
+
+    let now = get_monotonic_time();
+    let frame_clock = &mut output_state.frame_clock;
+    let (cycle_start, cycles) = frame_clock.refresh_cycle_at(now);
+    frame_clock.presented(cycle_start);
+    let next_vblank = frame_clock.next_presentation_time();
+    let refresh = frame_clock
+        .refresh_interval()
+        .map_or(Refresh::Unknown, Refresh::Fixed);
+
+    output_state.virtual_sequence = output_state.virtual_sequence.wrapping_add(cycles);
+    let sequence = output_state.virtual_sequence;
+
+    niri.queue_estimated_vblank_timer(output.clone(), next_vblank);
+
+    // Report the actual time rather than the cycle start: after idling, the cycle may have started
+    // before the client committed this frame.
+    niri.take_presentation_feedbacks(output, &RenderElementStates::default())
+        .presented::<_, Monotonic>(
+            now,
+            refresh,
+            sequence,
+            wp_presentation_feedback::Kind::empty(),
+        );
+
+    RenderResult::Submitted
 }
