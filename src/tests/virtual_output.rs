@@ -2,6 +2,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use smithay::utils::{Rectangle, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -367,6 +369,49 @@ fn virtual_output_presents_hidden_workspace_only_in_overview() {
 }
 
 #[test]
+fn virtual_output_skips_offscreen_workspace_in_overview() {
+    let config = niri_config::Config::parse_mem(
+        r#"
+        workspace "a"
+        workspace "b"
+        workspace "c"
+        workspace "d"
+        workspace "e"
+        workspace "f"
+        "#,
+    )
+    .unwrap();
+    let mut f = Fixture::with_config(config);
+    let (id, surface) = setup_client_window(&mut f);
+    present_frame(&mut f, id, &surface);
+
+    // The first workspace is outside the viewport even after zooming out.
+    for _ in 0..5 {
+        f.niri().layout.switch_workspace_down(false);
+        f.niri_complete_animations();
+    }
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    assert_not_presented(&mut f, id, &surface);
+}
+
+#[test]
+fn virtual_output_keeps_isolated_workspace_hidden_during_overview() {
+    let config = niri_config::Config::parse_mem(r#"output "HEADLESS-1" { isolated; }"#).unwrap();
+    let mut f = Fixture::with_config(config);
+    let (id, surface) = setup_client_window(&mut f);
+    present_frame(&mut f, id, &surface);
+
+    f.niri().layout.switch_workspace_down(true);
+    f.niri_complete_animations();
+    f.add_output(2, (1280, 720));
+    f.niri_focus_output(2);
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    assert_not_presented(&mut f, id, &surface);
+}
+
+#[test]
 fn virtual_output_presents_carousel_faces() {
     let config = niri_config::Config::parse_mem("overview { consolidated-carousel {}; }").unwrap();
     let mut f = Fixture::with_config(config);
@@ -397,12 +442,7 @@ fn virtual_output_presents_carousel_faces() {
     wait_presented(&mut f, id, count + 1);
 }
 
-#[test]
-fn virtual_output_does_not_present_windows_while_locked() {
-    let mut f = Fixture::new();
-    let (id, surface) = setup_client_window(&mut f);
-    present_frame(&mut f, id, &surface);
-
+fn lock_session(f: &mut Fixture, id: ClientId) -> ExtSessionLockV1 {
     let client = f.client(id);
     let manager = client.state.session_lock_manager.as_ref().unwrap();
     let lock = manager.lock(&client.qh, ());
@@ -410,13 +450,70 @@ fn virtual_output_does_not_present_windows_while_locked() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !f.niri().is_locked() {
         assert!(Instant::now() < deadline, "session did not lock");
-        dispatch_once(&mut f);
+        dispatch_once(f);
     }
-    dispatch_for(&mut f, Duration::from_millis(50));
+    dispatch_for(f, Duration::from_millis(50));
+    lock
+}
+
+#[test]
+fn virtual_output_does_not_present_windows_while_locked() {
+    let mut f = Fixture::new();
+    let (id, surface) = setup_client_window(&mut f);
+    present_frame(&mut f, id, &surface);
+
+    let lock = lock_session(&mut f, id);
     assert_not_presented(&mut f, id, &surface);
 
     let count = f.client(id).state.presented.len();
     lock.unlock_and_destroy();
     f.client(id).connection.flush().unwrap();
     wait_presented(&mut f, id, count + 1);
+}
+
+#[test]
+fn virtual_output_only_presents_visible_input_method_layers_while_locked() {
+    let mut f = Fixture::new();
+    let (id, _) = setup_client_window(&mut f);
+    let client = f.client(id);
+    let manager = client.state.input_method_manager.as_ref().unwrap();
+    let seat = client.state.seats.keys().next().unwrap();
+    let _ime = manager.get_input_method(seat, &client.qh, ());
+    let lock = lock_session(&mut f, id);
+
+    for layer in [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay] {
+        let surface = f
+            .client(id)
+            .create_layer(None, layer, "ime")
+            .surface
+            .clone();
+        let mapped = f.client(id).layer(&surface);
+        mapped.set_configure_props(client::LayerConfigureProps {
+            size: Some((100, 100)),
+            ..Default::default()
+        });
+        mapped.commit();
+        f.roundtrip(id);
+
+        let client = f.client(id);
+        let count = client.state.presented.len();
+        let presentation = client.state.presentation.as_ref().unwrap();
+        presentation.feedback(&surface, &client.qh, ());
+        let mapped = client.layer(&surface);
+        mapped.attach_new_buffer();
+        mapped.set_size(100, 100);
+        mapped.ack_last_and_commit();
+        f.double_roundtrip(id);
+        f.niri().queue_redraw_all();
+        if matches!(layer, Layer::Top | Layer::Overlay) {
+            wait_presented(&mut f, id, count + 1);
+        } else {
+            dispatch_for(&mut f, Duration::from_millis(100));
+            assert_eq!(f.client(id).state.presented.len(), count, "{layer:?}");
+        }
+    }
+
+    lock.unlock_and_destroy();
+    f.client(id).connection.flush().unwrap();
+    wait_presented(&mut f, id, 4);
 }

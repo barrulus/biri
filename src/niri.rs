@@ -207,6 +207,9 @@ use crate::utils::{
 use crate::window::mapped::{MappedId, WindowCastRenderElements};
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
 
+/// Front-to-back order for lock-screen rendering, hit testing and presentation feedback.
+const LOCK_SCREEN_LAYERS: [Layer; 2] = [Layer::Overlay, Layer::Top];
+
 const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 
 /// How long to keep ignoring the power key after waking up.
@@ -4474,10 +4477,9 @@ impl Niri {
             };
             let popup = WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE;
             let toplevel = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
-            let layer_under = layer_under(Layer::Overlay, popup)
-                .or_else(|| layer_under(Layer::Overlay, toplevel))
-                .or_else(|| layer_under(Layer::Top, popup))
-                .or_else(|| layer_under(Layer::Top, toplevel));
+            let layer_under = LOCK_SCREEN_LAYERS.into_iter().find_map(|layer| {
+                layer_under(layer, popup).or_else(|| layer_under(layer, toplevel))
+            });
             drop(layer_map);
 
             if let Some((surface, layer)) = layer_under {
@@ -5328,47 +5330,54 @@ impl Niri {
         self.idle_notifier_state.set_is_inhibited(is_inhibited);
     }
 
-    /// Workspaces drawn as carousel faces on the active output.
-    fn carousel_panel_workspaces(&self) -> HashSet<WorkspaceId> {
-        if !self.carousel_panels_needed() {
-            return HashSet::new();
+    /// Virtual outputs have no primary scanout, and carousel textures hide the windows they
+    /// contain. Collect these windows for one output's feedback or for the global suspension check.
+    fn visible_windows_without_scanout(&self, only_output: Option<&Output>) -> HashSet<MappedId> {
+        let mut visible = HashSet::new();
+        if self.is_locked() {
+            return visible;
         }
 
-        self.layout
+        // The active output hosts the panels for all participating monitors.
+        let panels = self
+            .layout
             .active_output()
+            .filter(|_| self.carousel_panels_needed())
             .and_then(|output| self.output_state.get(output))
             .map(|state| {
                 let hits = state.panel_hits.borrow();
-                hits.iter().map(|hit| hit.workspace).collect()
-            })
-            .unwrap_or_default()
-    }
+                hits.iter().map(|hit| hit.workspace).collect::<HashSet<_>>()
+            });
 
-    /// Windows visible on a virtual output.
-    ///
-    /// Virtual outputs have no primary scanout, so this uses layout visibility. During the ordinary
-    /// overview it conservatively includes all workspaces.
-    fn visible_windows_for_virtual_output(&self, output: &Output) -> HashSet<MappedId> {
-        if self.is_locked() {
-            return HashSet::new();
-        }
-
-        let mut visible: HashSet<_> = self
-            .layout
-            .visible_windows_for_output(output)
-            .map(|mapped| mapped.id())
-            .collect();
-
-        let overview = self.layout.is_overview_open() && !self.carousel_panels_needed();
-        let panel_workspaces = self.carousel_panel_workspaces();
-        self.layout.with_windows(|mapped, on, workspace, _| {
-            if on == Some(output)
-                && workspace.is_some_and(|id| overview || panel_workspaces.contains(&id))
-            {
-                visible.insert(mapped.id());
+        for mon in self.layout.monitors() {
+            let output = mon.output();
+            if only_output.is_some_and(|other| other != output) {
+                continue;
             }
-        });
 
+            let is_virtual = crate::backend::VirtualOutputMarker::is_virtual(output);
+            if is_virtual {
+                visible.extend(
+                    self.layout
+                        .visible_windows_for_output(output)
+                        .map(Mapped::id),
+                );
+            }
+
+            if let Some(panels) = &panels {
+                for ws in mon
+                    .carousel_workspaces()
+                    .filter(|ws| panels.contains(&ws.id()))
+                {
+                    visible.extend(ws.windows().map(Mapped::id));
+                }
+            } else if is_virtual && self.layout.is_overview_open() && !mon.is_isolated() {
+                // Normal tile visibility doesn't account for the overview zoom.
+                for (ws, _) in mon.workspaces_with_render_geo() {
+                    visible.extend(ws.windows().map(Mapped::id));
+                }
+            }
+        }
         visible
     }
 
@@ -5378,25 +5387,11 @@ impl Niri {
         let monitors_active = self.monitors_active && backend.is_active();
         let all_invisible = !monitors_active || self.output_state.is_empty();
 
-        // Panel textures hide their constituent surfaces from the final scanout states.
-        // Keep windows in submitted carousel faces awake, including on other outputs.
-        let mut additionally_visible = HashSet::new();
-        if !all_invisible && !self.is_locked() {
-            let panel_workspaces = self.carousel_panel_workspaces();
-            self.layout.with_windows(|mapped, _, workspace, _| {
-                if workspace.is_some_and(|id| panel_workspaces.contains(&id)) {
-                    additionally_visible.insert(mapped.id());
-                }
-            });
-
-            for output in self
-                .output_state
-                .keys()
-                .filter(|o| crate::backend::VirtualOutputMarker::is_virtual(o))
-            {
-                additionally_visible.extend(self.visible_windows_for_virtual_output(output));
-            }
-        }
+        let additionally_visible = if all_invisible {
+            HashSet::new()
+        } else {
+            self.visible_windows_without_scanout(None)
+        };
 
         let config = self.config.borrow();
         self.layout.with_windows_mut(|mapped, _output| {
@@ -6107,30 +6102,20 @@ impl Niri {
 
             // Include some layer surfaces on the lock screen, e.g. an on-screen keyboard.
             let layer_map = layer_map_for_output(output);
-            macro_rules! push_popups_from_layer {
-                ($layer:expr) => {{
-                    for (mapped, geo) in self.lock_screen_layers(&layer_map, $layer) {
-                        let loc = geo.loc.to_f64();
-                        mapped.render_popups(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
-                            push(elem.into())
-                        });
-                    }
-                }};
+            for layer in LOCK_SCREEN_LAYERS {
+                for (mapped, geo) in self.lock_screen_layers(&layer_map, layer) {
+                    let loc = geo.loc.to_f64();
+                    mapped.render_popups(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
+                        push(elem.into())
+                    });
+                }
+                for (mapped, geo) in self.lock_screen_layers(&layer_map, layer) {
+                    let loc = geo.loc.to_f64();
+                    mapped.render_normal(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
+                        push(elem.into())
+                    });
+                }
             }
-            macro_rules! push_normal_from_layer {
-                ($layer:expr) => {{
-                    for (mapped, geo) in self.lock_screen_layers(&layer_map, $layer) {
-                        let loc = geo.loc.to_f64();
-                        mapped.render_normal(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
-                            push(elem.into())
-                        });
-                    }
-                }};
-            }
-            push_popups_from_layer!(Layer::Overlay);
-            push_normal_from_layer!(Layer::Overlay);
-            push_popups_from_layer!(Layer::Top);
-            push_normal_from_layer!(Layer::Top);
             drop(layer_map);
 
             if let Some(surface) = state.lock_surface.as_ref() {
@@ -8018,7 +8003,8 @@ impl Niri {
         // Virtual outputs don't track the primary scanout output, so filter by visibility instead.
         let is_virtual = crate::backend::VirtualOutputMarker::is_virtual(output);
         let is_locked = self.is_locked();
-        let visible_windows = is_virtual.then(|| self.visible_windows_for_virtual_output(output));
+        let visible_windows =
+            is_virtual.then(|| self.visible_windows_without_scanout(Some(output)));
         let primary_output = |surface: &WlSurface, states: &SurfaceData| {
             if is_virtual {
                 Some(output.clone())
@@ -8047,17 +8033,7 @@ impl Niri {
         }
 
         let layer_map = layer_map_for_output(output);
-        for surface in layer_map.layers() {
-            // Only some layer surfaces show on the lock screen.
-            if is_virtual
-                && is_locked
-                && !self
-                    .lock_screen_layers(&layer_map, surface.layer())
-                    .any(|(mapped, _)| mapped.surface() == surface)
-            {
-                continue;
-            }
-
+        let mut take_layer_feedback = |surface: &LayerSurface| {
             surface.take_presentation_feedback(&mut feedback, primary_output, |surface, _| {
                 surface_presentation_feedback_flags_from_states(
                     surface,
@@ -8065,6 +8041,15 @@ impl Niri {
                     render_element_states,
                 )
             });
+        };
+        if is_virtual && is_locked {
+            for layer in LOCK_SCREEN_LAYERS {
+                for (mapped, _) in self.lock_screen_layers(&layer_map, layer) {
+                    take_layer_feedback(mapped.surface());
+                }
+            }
+        } else {
+            layer_map.layers().for_each(take_layer_feedback);
         }
 
         if let Some(surface) = &self.output_state[output].lock_surface {
