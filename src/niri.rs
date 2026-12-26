@@ -207,6 +207,9 @@ use crate::utils::{
 use crate::window::mapped::{MappedId, WindowCastRenderElements};
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
 
+/// Front-to-back order for lock-screen rendering, hit testing and presentation feedback.
+const LOCK_SCREEN_LAYERS: [Layer; 2] = [Layer::Overlay, Layer::Top];
+
 const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 
 /// How long to keep ignoring the power key after waking up.
@@ -798,6 +801,8 @@ pub struct WorkspacePanelSource {
 pub struct OutputState {
     pub global: GlobalId,
     pub frame_clock: FrameClock,
+    /// Refresh cycle counter for presentation feedback on virtual outputs.
+    pub virtual_sequence: u64,
     pub redraw_state: RedrawState,
     pub on_demand_vrr_enabled: bool,
     // After the last redraw, some ongoing animations still remain.
@@ -3960,6 +3965,7 @@ impl Niri {
             shader_throttle_timer: None,
             shader_state: Default::default(),
             frame_clock: FrameClock::new(refresh_interval, vrr),
+            virtual_sequence: 0,
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
             frame_callback_sequence: 0,
@@ -4471,10 +4477,9 @@ impl Niri {
             };
             let popup = WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE;
             let toplevel = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
-            let layer_under = layer_under(Layer::Overlay, popup)
-                .or_else(|| layer_under(Layer::Overlay, toplevel))
-                .or_else(|| layer_under(Layer::Top, popup))
-                .or_else(|| layer_under(Layer::Top, toplevel));
+            let layer_under = LOCK_SCREEN_LAYERS.into_iter().find_map(|layer| {
+                layer_under(layer, popup).or_else(|| layer_under(layer, toplevel))
+            });
             drop(layer_map);
 
             if let Some((surface, layer)) = layer_under {
@@ -4935,11 +4940,15 @@ impl Niri {
         // though `render()` may run for it more than once (e.g. a screencopy re-render).
         self.panel_frame.set(self.panel_frame.get().wrapping_add(1));
 
-        while let Some((output, _)) = self.output_state.iter().find(|(_, state)| {
-            matches!(
-                state.redraw_state,
-                RedrawState::Queued | RedrawState::WaitingForEstimatedVBlankAndQueued(_)
-            )
+        while let Some((output, _)) = self.output_state.iter().find(|(output, state)| {
+            match state.redraw_state {
+                RedrawState::Queued => true,
+                // For virtual outputs, the timer is the vblank, so wait for it.
+                RedrawState::WaitingForEstimatedVBlankAndQueued(_) => {
+                    !crate::backend::VirtualOutputMarker::is_virtual(output)
+                }
+                _ => false,
+            }
         }) {
             trace!("redrawing output");
             let output = output.clone();
@@ -5321,51 +5330,68 @@ impl Niri {
         self.idle_notifier_state.set_is_inhibited(is_inhibited);
     }
 
+    /// Virtual outputs have no primary scanout, and carousel textures hide the windows they
+    /// contain. Collect these windows for one output's feedback or for the global suspension check.
+    fn visible_windows_without_scanout(&self, only_output: Option<&Output>) -> HashSet<MappedId> {
+        let mut visible = HashSet::new();
+        if self.is_locked() {
+            return visible;
+        }
+
+        // The active output hosts the panels for all participating monitors.
+        let panels = self
+            .layout
+            .active_output()
+            .filter(|_| self.carousel_panels_needed())
+            .and_then(|output| self.output_state.get(output))
+            .map(|state| {
+                let hits = state.panel_hits.borrow();
+                hits.iter().map(|hit| hit.workspace).collect::<HashSet<_>>()
+            });
+
+        for mon in self.layout.monitors() {
+            let output = mon.output();
+            if only_output.is_some_and(|other| other != output) {
+                continue;
+            }
+
+            let is_virtual = crate::backend::VirtualOutputMarker::is_virtual(output);
+            if is_virtual {
+                visible.extend(
+                    self.layout
+                        .visible_windows_for_output(output)
+                        .map(Mapped::id),
+                );
+            }
+
+            if let Some(panels) = &panels {
+                for ws in mon
+                    .carousel_workspaces()
+                    .filter(|ws| panels.contains(&ws.id()))
+                {
+                    visible.extend(ws.windows().map(Mapped::id));
+                }
+            } else if is_virtual && self.layout.is_overview_open() && !mon.is_isolated() {
+                // Normal tile visibility doesn't account for the overview zoom.
+                for (ws, _) in mon.workspaces_with_render_geo() {
+                    visible.extend(ws.windows().map(Mapped::id));
+                }
+            }
+        }
+        visible
+    }
+
     pub fn refresh_window_states(&mut self, backend: &Backend) {
         let _span = tracy_client::span!("Niri::refresh_window_states");
 
         let monitors_active = self.monitors_active && backend.is_active();
         let all_invisible = !monitors_active || self.output_state.is_empty();
 
-        // Panel textures hide their constituent surfaces from the final scanout states.
-        // Keep windows in submitted carousel faces awake, including on other outputs.
-        let mut additionally_visible = HashSet::new();
-        if !all_invisible && !self.is_locked() {
-            let carousel = self.carousel_panels_needed();
-            let mut panel_workspaces = HashSet::new();
-            if carousel {
-                if let Some(state) = self
-                    .layout
-                    .active_output()
-                    .and_then(|o| self.output_state.get(o))
-                {
-                    panel_workspaces
-                        .extend(state.panel_hits.borrow().iter().map(|hit| hit.workspace));
-                }
-            }
-
-            // Virtual outputs have no primary scanout. Use layout visibility there;
-            // during the ordinary overview conservatively keep all exposed workspaces awake.
-            for output in self
-                .output_state
-                .keys()
-                .filter(|o| crate::backend::VirtualOutputMarker::is_virtual(o))
-            {
-                additionally_visible.extend(
-                    self.layout
-                        .visible_windows_for_output(output)
-                        .map(|w| w.id()),
-                );
-            }
-            self.layout.with_windows(|mapped, output, workspace, _| {
-                let Some(output) = output else { return };
-                let virtual_overlay = crate::backend::VirtualOutputMarker::is_virtual(output)
-                    && (workspace.is_none() || (self.layout.is_overview_open() && !carousel));
-                if virtual_overlay || workspace.is_some_and(|id| panel_workspaces.contains(&id)) {
-                    additionally_visible.insert(mapped.id());
-                }
-            });
-        }
+        let additionally_visible = if all_invisible {
+            HashSet::new()
+        } else {
+            self.visible_windows_without_scanout(None)
+        };
 
         let config = self.config.borrow();
         self.layout.with_windows_mut(|mapped, _output| {
@@ -6076,30 +6102,20 @@ impl Niri {
 
             // Include some layer surfaces on the lock screen, e.g. an on-screen keyboard.
             let layer_map = layer_map_for_output(output);
-            macro_rules! push_popups_from_layer {
-                ($layer:expr) => {{
-                    for (mapped, geo) in self.lock_screen_layers(&layer_map, $layer) {
-                        let loc = geo.loc.to_f64();
-                        mapped.render_popups(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
-                            push(elem.into())
-                        });
-                    }
-                }};
+            for layer in LOCK_SCREEN_LAYERS {
+                for (mapped, geo) in self.lock_screen_layers(&layer_map, layer) {
+                    let loc = geo.loc.to_f64();
+                    mapped.render_popups(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
+                        push(elem.into())
+                    });
+                }
+                for (mapped, geo) in self.lock_screen_layers(&layer_map, layer) {
+                    let loc = geo.loc.to_f64();
+                    mapped.render_normal(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
+                        push(elem.into())
+                    });
+                }
             }
-            macro_rules! push_normal_from_layer {
-                ($layer:expr) => {{
-                    for (mapped, geo) in self.lock_screen_layers(&layer_map, $layer) {
-                        let loc = geo.loc.to_f64();
-                        mapped.render_normal(ctx.r(), None, loc, XrayPos::default(), &mut |elem| {
-                            push(elem.into())
-                        });
-                    }
-                }};
-            }
-            push_popups_from_layer!(Layer::Overlay);
-            push_normal_from_layer!(Layer::Overlay);
-            push_popups_from_layer!(Layer::Top);
-            push_normal_from_layer!(Layer::Top);
             drop(layer_map);
 
             if let Some(surface) = state.lock_surface.as_ref() {
@@ -7984,32 +8000,56 @@ impl Niri {
             );
         }
 
+        // Virtual outputs don't track the primary scanout output, so filter by visibility instead.
+        let is_virtual = crate::backend::VirtualOutputMarker::is_virtual(output);
+        let is_locked = self.is_locked();
+        let visible_windows =
+            is_virtual.then(|| self.visible_windows_without_scanout(Some(output)));
+        let primary_output = |surface: &WlSurface, states: &SurfaceData| {
+            if is_virtual {
+                Some(output.clone())
+            } else {
+                surface_primary_scanout_output(surface, states)
+            }
+        };
+
         for mapped in self.layout.windows_for_output(output) {
-            mapped.window.take_presentation_feedback(
-                &mut feedback,
-                surface_primary_scanout_output,
-                |surface, _| {
+            if visible_windows
+                .as_ref()
+                .is_some_and(|visible| !visible.contains(&mapped.id()))
+            {
+                continue;
+            }
+
+            mapped
+                .window
+                .take_presentation_feedback(&mut feedback, primary_output, |surface, _| {
                     surface_presentation_feedback_flags_from_states(
                         surface,
                         None,
                         render_element_states,
                     )
-                },
-            )
+                })
         }
 
-        for surface in layer_map_for_output(output).layers() {
-            surface.take_presentation_feedback(
-                &mut feedback,
-                surface_primary_scanout_output,
-                |surface, _| {
-                    surface_presentation_feedback_flags_from_states(
-                        surface,
-                        None,
-                        render_element_states,
-                    )
-                },
-            );
+        let layer_map = layer_map_for_output(output);
+        let mut take_layer_feedback = |surface: &LayerSurface| {
+            surface.take_presentation_feedback(&mut feedback, primary_output, |surface, _| {
+                surface_presentation_feedback_flags_from_states(
+                    surface,
+                    None,
+                    render_element_states,
+                )
+            });
+        };
+        if is_virtual && is_locked {
+            for layer in LOCK_SCREEN_LAYERS {
+                for (mapped, _) in self.lock_screen_layers(&layer_map, layer) {
+                    take_layer_feedback(mapped.surface());
+                }
+            }
+        } else {
+            layer_map.layers().for_each(take_layer_feedback);
         }
 
         if let Some(surface) = &self.output_state[output].lock_surface {
@@ -8018,7 +8058,7 @@ impl Niri {
             take_presentation_feedback_surface_tree(
                 surface,
                 &mut feedback,
-                surface_primary_scanout_output,
+                primary_output,
                 |surface, _| {
                     surface_presentation_feedback_flags_from_states(
                         surface,
@@ -8034,7 +8074,7 @@ impl Niri {
                 take_presentation_feedback_surface_tree(
                     surface,
                     &mut feedback,
-                    surface_primary_scanout_output,
+                    primary_output,
                     |surface, _| {
                         surface_presentation_feedback_flags_from_states(
                             surface,

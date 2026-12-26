@@ -2132,13 +2132,14 @@ impl<W: LayoutElement> Layout<W> {
         moving_window.chain(sticky_windows).chain(mon_windows)
     }
 
-    /// Windows currently visible on `output`: the on-screen tiles of the active workspace, plus
-    /// any window being interactively moved onto this output. Unlike [`Self::windows_for_output`],
-    /// this excludes inactive workspaces and columns scrolled off the viewport — used to decide
-    /// whether an animating window shader must force continuous redraws, so hidden windows don't
-    /// peg the GPU. NOTE: only meaningful when the overview is closed; in the overview several
-    /// workspaces are shown zoomed out and the per-tile `visible` flag reflects normal-view
-    /// culling, so callers should fall back to `windows_for_output` while the overview is open.
+    /// Windows currently visible on `output`: the on-screen tiles of the active workspace, sticky
+    /// windows, plus any window being interactively moved onto this output. Unlike
+    /// [`Self::windows_for_output`], this excludes inactive workspaces and columns scrolled off the
+    /// viewport — used to decide whether an animating window shader must force continuous redraws,
+    /// so hidden windows don't peg the GPU. NOTE: only meaningful when the overview is closed; in
+    /// the overview several workspaces are shown zoomed out and the per-tile `visible` flag
+    /// reflects normal-view culling, so callers should fall back to `windows_for_output` while the
+    /// overview is open.
     pub fn visible_windows_for_output(&self, output: &Output) -> impl Iterator<Item = &W> + '_ {
         let MonitorSet::Normal { monitors, .. } = &self.monitor_set else {
             panic!()
@@ -2159,7 +2160,9 @@ impl<W: LayoutElement> Layout<W> {
             .filter(|(_, _, visible)| *visible)
             .map(|(tile, _, _)| tile.window());
 
-        moving_window.chain(visible_windows)
+        moving_window
+            .chain(mon.visible_sticky_windows())
+            .chain(visible_windows)
     }
 
     /// Animated decorations on workspaces actually drawn on this output. Keep this separate

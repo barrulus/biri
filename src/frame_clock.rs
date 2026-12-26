@@ -53,6 +53,22 @@ impl FrameClock {
         self.last_presentation_time = Some(presentation_time);
     }
 
+    /// Returns the start of the refresh cycle containing `now`, in phase with the last
+    /// presentation, and how many cycles passed since that presentation.
+    pub fn refresh_cycle_at(&self, now: Duration) -> (Duration, u64) {
+        let (Some(refresh_interval_ns), Some(last_presentation_time)) =
+            (self.refresh_interval_ns, self.last_presentation_time)
+        else {
+            return (now, 1);
+        };
+
+        let since_last = now.saturating_sub(last_presentation_time);
+        let cycles = since_last.as_nanos() as u64 / refresh_interval_ns;
+        let start =
+            last_presentation_time + Duration::from_nanos(cycles * refresh_interval_ns.get());
+        (start, cycles)
+    }
+
     pub fn next_presentation_time(&self) -> Duration {
         let mut now = get_monotonic_time();
 
@@ -94,5 +110,33 @@ impl FrameClock {
         } else {
             last_presentation_time + Duration::from_nanos(to_next_ns)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_cycle_keeps_phase_across_late_wakeups() {
+        let interval = Duration::from_nanos(6_944_444);
+        let start = Duration::from_secs(123);
+        let mut clock = FrameClock::new(Some(interval), false);
+        assert_eq!(clock.refresh_cycle_at(start), (start, 1));
+        clock.presented(start);
+
+        for i in 1..=1000 {
+            let expected = start + interval * i;
+            let late = Duration::from_micros(u64::from(i % 13) * 100);
+            assert_eq!(clock.refresh_cycle_at(expected + late), (expected, 1));
+            clock.presented(expected);
+        }
+
+        // Missed cycles are skipped rather than replayed.
+        let last = start + interval * 1000;
+        assert_eq!(
+            clock.refresh_cycle_at(last + interval * 4 + interval / 2),
+            (last + interval * 4, 4)
+        );
     }
 }

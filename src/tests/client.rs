@@ -12,12 +12,18 @@ use calloop_wayland_source::WaylandSource;
 use single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::{self, ZwpKeyboardShortcutsInhibitorV1};
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1;
+use smithay::reexports::wayland_protocols::wp::presentation_time::client::wp_presentation::WpPresentation;
+use smithay::reexports::wayland_protocols::wp::presentation_time::client::wp_presentation_feedback::{self, WpPresentationFeedback};
 use smithay::reexports::wayland_protocols::wp::single_pixel_buffer;
 use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use smithay::reexports::wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_manager_v2::ZwpInputMethodManagerV2;
+use smithay::reexports::wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_v2::ZwpInputMethodV2;
 use smithay::reexports::wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use smithay::reexports::wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
@@ -41,9 +47,7 @@ use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
 
-use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::{
-    self, XxHotkeyManagerV1,
-};
+use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::{self, XxHotkeyManagerV1};
 use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_v1::{self, XxHotkeyV1};
 use crate::utils::id::IdCounter;
 
@@ -64,9 +68,13 @@ pub struct State {
     pub surfaces: HashMap<WlSurface, Surface>,
     pub seats: HashMap<WlSeat, Seat>,
 
+    pub session_lock_manager: Option<ExtSessionLockManagerV1>,
+    pub presentation: Option<WpPresentation>,
+    pub presented: Vec<(std::time::Duration, u32, u64)>,
     pub compositor: Option<WlCompositor>,
     pub xdg_wm_base: Option<XdgWmBase>,
     pub layer_shell: Option<ZwlrLayerShellV1>,
+    pub input_method_manager: Option<ZwpInputMethodManagerV2>,
     pub virtual_keyboard_manager: Option<ZwpVirtualKeyboardManagerV1>,
     pub virtual_pointer_manager: Option<ZwlrVirtualPointerManagerV1>,
     pub virtual_pointer: Option<ZwlrVirtualPointerV1>,
@@ -291,9 +299,13 @@ impl Client {
             outputs: HashMap::new(),
             surfaces: HashMap::new(),
             seats: HashMap::new(),
+            session_lock_manager: None,
+            presentation: None,
+            presented: Vec::new(),
             compositor: None,
             xdg_wm_base: None,
             layer_shell: None,
+            input_method_manager: None,
             virtual_keyboard_manager: None,
             virtual_pointer_manager: None,
             virtual_pointer: None,
@@ -726,12 +738,21 @@ impl Dispatch<WlRegistry, ()> for State {
                 if interface == WlCompositor::interface().name {
                     let version = min(version, WlCompositor::interface().version);
                     state.compositor = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ExtSessionLockManagerV1::interface().name {
+                    let version = min(version, ExtSessionLockManagerV1::interface().version);
+                    state.session_lock_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == WpPresentation::interface().name {
+                    let version = min(version, WpPresentation::interface().version);
+                    state.presentation = Some(registry.bind(name, version, qh, ()));
                 } else if interface == XdgWmBase::interface().name {
                     let version = min(version, XdgWmBase::interface().version);
                     state.xdg_wm_base = Some(registry.bind(name, version, qh, ()));
                 } else if interface == ZwlrLayerShellV1::interface().name {
                     let version = min(version, ZwlrLayerShellV1::interface().version);
                     state.layer_shell = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZwpInputMethodManagerV2::interface().name {
+                    let version = min(version, ZwpInputMethodManagerV2::interface().version);
+                    state.input_method_manager = Some(registry.bind(name, version, qh, ()));
                 } else if interface == ZwpVirtualKeyboardManagerV1::interface().name {
                     let version = min(version, ZwpVirtualKeyboardManagerV1::interface().version);
                     state.virtual_keyboard_manager = Some(registry.bind(name, version, qh, ()));
@@ -1155,6 +1176,8 @@ impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for State {
     }
 }
 
+wayland_client::delegate_noop!(State: ignore ZwpInputMethodManagerV2);
+wayland_client::delegate_noop!(State: ignore ZwpInputMethodV2);
 wayland_client::delegate_noop!(State: ignore ZwpVirtualKeyboardManagerV1);
 wayland_client::delegate_noop!(State: ignore ZwpVirtualKeyboardV1);
 
@@ -1188,5 +1211,37 @@ impl Dispatch<XxHotkeyV1, ()> for State {
             xx_hotkey_v1::Event::Released { .. } => HotkeyEvent::Released,
         };
         state.hotkey_events.push(event);
+    }
+}
+
+wayland_client::delegate_noop!(State: ignore ExtSessionLockManagerV1);
+wayland_client::delegate_noop!(State: ignore ExtSessionLockV1);
+wayland_client::delegate_noop!(State: ignore WpPresentation);
+
+impl Dispatch<WpPresentationFeedback, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WpPresentationFeedback,
+        event: wp_presentation_feedback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_presentation_feedback::Event::Presented {
+            tv_sec_hi,
+            tv_sec_lo,
+            tv_nsec,
+            refresh,
+            seq_hi,
+            seq_lo,
+            ..
+        } = event
+        {
+            let secs = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+            let seq = (u64::from(seq_hi) << 32) | u64::from(seq_lo);
+            state
+                .presented
+                .push((std::time::Duration::new(secs, tv_nsec), refresh, seq));
+        }
     }
 }
