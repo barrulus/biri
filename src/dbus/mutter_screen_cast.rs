@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use futures_util::lock::Mutex;
 use serde::Deserialize;
+use zbus::message::Header;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::zvariant::{DeserializeDict, OwnedObjectPath, SerializeDict, Type, Value};
 use zbus::{fdo, interface, ObjectServer};
@@ -62,9 +63,11 @@ struct CreateSessionProperties {
 impl ScreenCast {
     async fn create_session(
         &self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         properties: CreateSessionProperties,
     ) -> fdo::Result<OwnedObjectPath> {
+        let sender = hdr.sender().map(|sender| sender.to_string());
         #[cfg(not(feature = "xdp-gnome-remote-desktop"))]
         if properties.remote_desktop_session_id.is_some() {
             return Err(fdo::Error::Failed(
@@ -100,6 +103,12 @@ impl ScreenCast {
         #[cfg(feature = "xdp-gnome-remote-desktop")]
         let rd_session_state = if let Some(iface) = &rd_session_iface {
             let state = iface.get_mut().await;
+
+            if let Some(peer) = state.peer() {
+                if sender.as_deref() != Some(peer) {
+                    return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
+                }
+            }
 
             if state.active {
                 return Err(fdo::Error::Failed(
@@ -295,20 +304,18 @@ impl Session {
     ) -> fdo::Result<OwnedObjectPath> {
         debug!(connector, ?properties, "record_monitor");
 
-        let connector = if connector.is_empty() {
-            let new_connector = "DP-2";
-            warn!("Replacing connector={connector:?} with connector={new_connector:?} for gnome-remote-desktop");
-            new_connector
-            // FIXME: HACK: remove this!!
-        } else {
-            connector
-        };
-
         let output = {
             let ipc_outputs = self.ipc_outputs.lock().unwrap();
-            ipc_outputs.values().find(|o| o.name == connector).cloned()
+            if connector.is_empty() {
+                ipc_outputs.values().find(|o| o.logical.is_some()).cloned()
+            } else {
+                ipc_outputs.values().find(|o| o.name == connector).cloned()
+            }
         };
         let Some(output) = output else {
+            if connector.is_empty() {
+                return Err(fdo::Error::Failed("No enabled monitor".to_owned()));
+            }
             return Err(fdo::Error::Failed(format!(
                 "No such monitor with connector/name: {connector}"
             )));
@@ -361,11 +368,11 @@ impl Session {
     ) {
         if self.stop_inner(server, ctxt, reason).await {
             #[cfg(feature = "xdp-gnome-remote-desktop")]
-            if let Some((iface, server)) = &self.rd_session {
+            if let Some((iface, server)) = self.rd_session.take() {
                 iface
                     .get_mut()
                     .await
-                    .stop(server, iface.signal_emitter())
+                    .stop_without_screencast(&server, iface.signal_emitter())
                     .await;
             }
         }
@@ -382,6 +389,10 @@ impl Session {
         server: &ObjectServer,
         ctxt: &SignalEmitter<'_>,
     ) {
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        {
+            self.rd_session = None;
+        }
         self.stop_inner(server, ctxt, StopCastReason::RemoteDesktopStopped)
             .await;
     }
@@ -395,12 +406,6 @@ impl Session {
         if self.stopped.swap(true, Ordering::SeqCst) {
             // Already stopped.
             return false;
-        }
-
-        // Remove reference to the remote desktop interface so it can be dropped
-        #[cfg(feature = "xdp-gnome-remote-desktop")]
-        {
-            self.rd_session = None;
         }
 
         Session::closed(ctxt).await.unwrap();

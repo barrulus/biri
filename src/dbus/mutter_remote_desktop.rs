@@ -12,20 +12,18 @@ use enumflags2::BitFlags;
 use futures_util::lock::Mutex;
 use serde::{Deserialize, Serialize};
 use smithay::backend::input::{AxisSource, InputTime, KeyState, Keycode};
-#[cfg(feature = "xdp-gnome-screencast")]
-use smithay::utils::Logical;
-use smithay::utils::Point;
+use smithay::utils::{Logical, Point};
+use zbus::message::Header;
 #[cfg(feature = "xdp-gnome-screencast")]
 use zbus::object_server::InterfaceRef;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{self, DeserializeDict, OwnedObjectPath, SerializeDict, Type};
 use zbus::{fdo, interface, ObjectServer};
 
-use super::{request_name, Start};
+use super::{request_name, spawn_peer_disappearance_monitor, Start};
 use crate::input::dbus_remote_desktop_backend::{
     RdAbsolutePosition, RdEventAdapter, RdInputBackend, RdKeyboardKeyEvent, RdPointerAxisEvent,
     RdPointerButtonEvent, RdPointerMotionAbsoluteEvent, RdPointerMotionEvent, RdTouchEvent,
-    UnitIntervalPointKind,
 };
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::utils::global_bounding_rectangle_ipc;
@@ -57,6 +55,16 @@ pub(super) mod shared {
 type InputEvent = smithay::backend::input::InputEvent<RdInputBackend>;
 
 pub enum RemoteDesktopDBusToCalloop {
+    NewSession {
+        session_id: RemoteDesktopSessionId,
+        peer: Option<String>,
+    },
+    RemoveSession {
+        session_id: RemoteDesktopSessionId,
+    },
+    PeerDisappeared {
+        peer: String,
+    },
     RemoveEisHandler {
         session_id: RemoteDesktopSessionId,
     },
@@ -95,10 +103,19 @@ pub(super) struct RemoteDesktop {
 impl Start for RemoteDesktop {
     fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
         let conn = zbus::blocking::Connection::session()?;
+        let to_calloop = self.to_calloop.clone();
 
         conn.object_server()
             .at("/org/gnome/Mutter/RemoteDesktop", self)?;
         request_name(&conn, "org.gnome.Mutter.RemoteDesktop", monitor)?;
+        if let Err(err) = spawn_peer_disappearance_monitor(conn.inner(), move |peer| {
+            if let Err(err) = to_calloop.send(RemoteDesktopDBusToCalloop::PeerDisappeared { peer })
+            {
+                warn!("error sending PeerDisappeared to calloop: {err:?}");
+            }
+        }) {
+            warn!("error monitoring remote desktop peers: {err:?}");
+        }
 
         Ok(conn)
     }
@@ -112,8 +129,10 @@ impl Start for RemoteDesktop {
 impl RemoteDesktop {
     async fn create_session(
         &self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<OwnedObjectPath> {
+        let peer = hdr.sender().map(|sender| sender.to_string());
         let session_id = RemoteDesktopSessionId::next();
         let path = format!(
             "/org/gnome/Mutter/RemoteDesktop/Session/u{}",
@@ -125,6 +144,7 @@ impl RemoteDesktop {
 
         let session = Session {
             id: session_id,
+            peer: peer.clone(),
             id_str: session_id.to_string(),
             to_calloop: self.to_calloop.clone(),
             #[cfg(feature = "xdp-gnome-screencast")]
@@ -132,6 +152,7 @@ impl RemoteDesktop {
             active: false,
             using_eis: false,
             using_touch: false,
+            scroll_accum: (0.0, 0.0),
             #[cfg(feature = "xdp-gnome-screencast")]
             screen_cast_session: None,
         };
@@ -142,6 +163,12 @@ impl RemoteDesktop {
                 {
                     let iface = server.interface(&path).await.unwrap();
                     self.shared.lock().await.sessions.insert(session_id, iface);
+                }
+                if let Err(err) = self
+                    .to_calloop
+                    .send(RemoteDesktopDBusToCalloop::NewSession { session_id, peer })
+                {
+                    warn!("error sending NewSession to calloop: {err:?}");
                 }
             }
             Ok(false) => return Err(fdo::Error::Failed("session path already exists".to_owned())),
@@ -170,8 +197,9 @@ impl RemoteDesktop {
 // == SESSION ==
 
 /// D-Bus object for a remote desktop session
-pub(super) struct Session {
+pub(crate) struct Session {
     id: RemoteDesktopSessionId,
+    peer: Option<String>,
     id_str: String,
     to_calloop: calloop::channel::Sender<RemoteDesktopDBusToCalloop>,
     #[cfg(feature = "xdp-gnome-screencast")]
@@ -181,6 +209,8 @@ pub(super) struct Session {
     /// Whether the main thread has been informed that this requires touch capability on the
     /// seat.
     using_touch: bool,
+    /// Accumulated smooth scroll delta used to synthesize discrete wheel steps.
+    scroll_accum: (f64, f64),
     #[cfg(feature = "xdp-gnome-screencast")]
     pub screen_cast_session: Option<(
         InterfaceRef<super::mutter_screen_cast::Session>,
@@ -189,6 +219,20 @@ pub(super) struct Session {
 }
 
 impl Session {
+    fn check_peer(&self, hdr: &Header<'_>) -> fdo::Result<()> {
+        let Some(sender) = hdr.sender() else {
+            return Err(fdo::Error::Failed("no sender".to_owned()));
+        };
+        if self.peer.as_deref() != Some(sender.as_str()) {
+            return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn peer(&self) -> Option<&str> {
+        self.peer.as_deref()
+    }
+
     fn emulate_input(&mut self, event: InputEvent) {
         if matches!(
             event,
@@ -234,7 +278,7 @@ impl Session {
         stream_path: &str,
         x: f64,
         y: f64,
-    ) -> fdo::Result<Point<f64, UnitIntervalPointKind>> {
+    ) -> fdo::Result<Point<f64, Logical>> {
         let point_rel = Point::<f64, Logical>::new(x, y);
 
         let Some((screen_cast_iface, screen_cast_object_server)) = &self.screen_cast_session else {
@@ -269,11 +313,20 @@ impl Session {
             ));
         };
 
-        let point_unit_interval =
-            (point_abs - output_geo.loc.to_f64()).to_size() / output_geo.size.to_f64();
-        let point_unit_interval = Point::new(point_unit_interval.x, point_unit_interval.y);
+        let bounds = output_geo;
+        if !point_abs.x.is_finite()
+            || !point_abs.y.is_finite()
+            || point_abs.x < bounds.loc.x as f64
+            || point_abs.x >= (bounds.loc.x + bounds.size.w) as f64
+            || point_abs.y < bounds.loc.y as f64
+            || point_abs.y >= (bounds.loc.y + bounds.size.h) as f64
+        {
+            return Err(fdo::Error::InvalidArgs(
+                "Coordinates are outside the screencast".to_owned(),
+            ));
+        }
 
-        Ok(point_unit_interval)
+        Ok(point_abs)
     }
 
     /// Absolute coordinates can only be mapped through a screencast session, which is
@@ -284,10 +337,22 @@ impl Session {
         _stream_path: &str,
         _x: f64,
         _y: f64,
-    ) -> fdo::Result<Point<f64, UnitIntervalPointKind>> {
+    ) -> fdo::Result<Point<f64, Logical>> {
         Err(fdo::Error::Failed(
             "Screencast support is disabled at compile time in Niri".to_owned(),
         ))
+    }
+
+    /// Stops the session without stopping a linked screencast session (used when the
+    /// screencast side is already being stopped).
+    #[cfg(feature = "xdp-gnome-screencast")]
+    pub async fn stop_without_screencast(
+        &mut self,
+        server: &ObjectServer,
+        ctxt: &SignalEmitter<'_>,
+    ) {
+        self.screen_cast_session = None;
+        self.stop(server, ctxt).await;
     }
 
     /// Stops the session.
@@ -383,7 +448,8 @@ impl Session {
         &self.id_str
     }
 
-    async fn start(&mut self) -> fdo::Result<()> {
+    async fn start(&mut self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         debug!("RemoteDesktop.Start id={}", self.id);
 
         if self.active {
@@ -405,9 +471,11 @@ impl Session {
     #[zbus(name = "Stop")]
     pub async fn stop_dbus(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         #[zbus(signal_context)] ctxt: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         debug!("RemoteDesktop.Stop id={}", self.id);
 
         if !self.active {
@@ -430,13 +498,21 @@ impl Session {
 
     async fn notify_keyboard_keycode(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         keycode: u32,
         state_is_pressed: bool,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
+        let keycode = keycode
+            .checked_add(8)
+            .ok_or_else(|| fdo::Error::InvalidArgs("Invalid keycode".to_owned()))?;
         self.emulate_input(InputEvent::Keyboard {
             event: self.wrap_event(RdKeyboardKeyEvent {
                 // Offset from evdev keycodes (where KEY_ESCAPE is 1) to X11 keycodes
-                keycode: Keycode::new(keycode + 8),
+                keycode: Keycode::new(keycode),
                 state: if state_is_pressed {
                     KeyState::Pressed
                 } else {
@@ -449,9 +525,14 @@ impl Session {
 
     async fn notify_keyboard_keysym(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         keysym: u32,
         state_is_pressed: bool,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         if let Err(err) = self
             .to_calloop
             .send(RemoteDesktopDBusToCalloop::EmulateKeysym {
@@ -472,7 +553,16 @@ impl Session {
 
     //// Pointer handlers
 
-    async fn notify_pointer_button(&mut self, button: i32, state: bool) -> fdo::Result<()> {
+    async fn notify_pointer_button(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        button: i32,
+        state: bool,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         self.emulate_input(InputEvent::PointerButton {
             event: self.wrap_event(RdPointerButtonEvent { button, state }),
         });
@@ -481,10 +571,18 @@ impl Session {
 
     async fn notify_pointer_axis(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         mut dx: f64,
         mut dy: f64,
         flags: MutterXdpPointerAxisFlags,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(fdo::Error::InvalidArgs("Invalid axis delta".to_owned()));
+        }
         let finish = flags.contains(MutterXdpPointerAxisFlags::FINISH);
 
         let source = if flags.contains(MutterXdpPointerAxisFlags::SOURCE_WHEEL) {
@@ -503,10 +601,28 @@ impl Session {
             dy = 0.0;
         }
 
+        let mut discrete = None;
+        if source != AxisSource::Finger && (dx != 0.0 || dy != 0.0) {
+            // Smooth deltas are pixel movement of a standardized mouse; synthesize
+            // discrete wheel steps with a base step of 10.0 pixels (120 per click).
+            self.scroll_accum.0 += dx;
+            self.scroll_accum.1 += dy;
+            let sx = (self.scroll_accum.0 / 10.0).trunc();
+            let sy = (self.scroll_accum.1 / 10.0).trunc();
+            self.scroll_accum.0 -= sx * 10.0;
+            self.scroll_accum.1 -= sy * 10.0;
+            if sx != 0.0 || sy != 0.0 {
+                discrete = Some((sx as i32 * 120, sy as i32 * 120));
+            }
+        }
+        if finish {
+            self.scroll_accum = (0.0, 0.0);
+        }
+
         self.emulate_input(InputEvent::PointerAxis {
             event: self.wrap_event(RdPointerAxisEvent {
                 source,
-                discrete: None,
+                discrete,
                 delta: Some((dx, dy)),
             }),
         });
@@ -514,8 +630,18 @@ impl Session {
         Ok(())
     }
 
-    async fn notify_pointer_axis_discrete(&mut self, axis: u32, steps: i32) -> fdo::Result<()> {
+    async fn notify_pointer_axis_discrete(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        axis: u32,
+        steps: i32,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         debug!(axis, steps);
+        let steps = steps.saturating_mul(120);
         self.emulate_input(InputEvent::PointerAxis {
             event: self.wrap_event(RdPointerAxisEvent {
                 source: AxisSource::Wheel,
@@ -530,7 +656,19 @@ impl Session {
         Ok(())
     }
 
-    async fn notify_pointer_motion_relative(&mut self, dx: f64, dy: f64) -> fdo::Result<()> {
+    async fn notify_pointer_motion_relative(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        dx: f64,
+        dy: f64,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(fdo::Error::InvalidArgs("Invalid motion delta".to_owned()));
+        }
         self.emulate_input(InputEvent::PointerMotion {
             event: self.wrap_event(RdPointerMotionEvent { dx, dy }),
         });
@@ -539,10 +677,15 @@ impl Session {
 
     async fn notify_pointer_motion_absolute(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         stream: &str,
         x: f64,
         y: f64,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         let pos = self.convert_stream_coordinate_space(stream, x, y).await?;
 
         self.emulate_input(InputEvent::PointerMotionAbsolute {
@@ -555,11 +698,16 @@ impl Session {
 
     async fn notify_touch_down(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         stream: &str,
         slot: u32,
         x: f64,
         y: f64,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         let pos = self.convert_stream_coordinate_space(stream, x, y).await?;
 
         self.emulate_input(InputEvent::TouchDown {
@@ -568,16 +716,24 @@ impl Session {
                 extra: RdAbsolutePosition { pos },
             }),
         });
+        self.emulate_input(InputEvent::TouchFrame {
+            event: self.wrap_event(RdTouchEvent { slot: 0, extra: () }),
+        });
         Ok(())
     }
 
     async fn notify_touch_motion(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         stream: &str,
         slot: u32,
         x: f64,
         y: f64,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         let pos = self.convert_stream_coordinate_space(stream, x, y).await?;
 
         self.emulate_input(InputEvent::TouchMotion {
@@ -586,12 +742,26 @@ impl Session {
                 extra: RdAbsolutePosition { pos },
             }),
         });
+        self.emulate_input(InputEvent::TouchFrame {
+            event: self.wrap_event(RdTouchEvent { slot: 0, extra: () }),
+        });
         Ok(())
     }
 
-    async fn notify_touch_up(&mut self, slot: u32) -> fdo::Result<()> {
+    async fn notify_touch_up(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        slot: u32,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        if !self.active {
+            return Err(fdo::Error::Failed("Session not started".to_owned()));
+        }
         self.emulate_input(InputEvent::TouchUp {
             event: self.wrap_event(RdTouchEvent { slot, extra: () }),
+        });
+        self.emulate_input(InputEvent::TouchFrame {
+            event: self.wrap_event(RdTouchEvent { slot: 0, extra: () }),
         });
         Ok(())
     }
@@ -667,8 +837,10 @@ impl Session {
     #[zbus(name = "ConnectToEIS")]
     async fn connect_to_eis(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         options: ConnectToEisOptions,
     ) -> fdo::Result<zvariant::OwnedFd> {
+        self.check_peer(&hdr)?;
         if self.using_eis {
             // Mutter supports calling meta_eis_add_client_get_fd multiple times and also
             // checks for EIS existence in the Start handler.
@@ -704,6 +876,11 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         debug!("RemoteDesktop.Session id={} is being dropped", self.id);
+        let _ = self
+            .to_calloop
+            .send(RemoteDesktopDBusToCalloop::RemoveSession {
+                session_id: self.id,
+            });
         if self.using_eis {
             let _ = self
                 .to_calloop

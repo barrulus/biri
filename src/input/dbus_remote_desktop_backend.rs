@@ -9,7 +9,7 @@ use smithay::backend::input::{
     UnusedEvent,
 };
 use smithay::output::Output;
-use smithay::utils::Point;
+use smithay::utils::{Logical, Point};
 
 use crate::input::backend_ext::NiriInputDevice;
 use crate::niri::State;
@@ -92,6 +92,11 @@ impl NiriInputDevice for RdVirtualDevice {
         // This would map local output coordinates to global output
         // coordinates if devices were per-output.
         None
+    }
+
+    fn absolute_position_origin(&self, _state: &State) -> Option<Point<f64, Logical>> {
+        // Remote desktop absolute events are already in global logical coordinates.
+        Some(Point::from((0.0, 0.0)))
     }
 }
 
@@ -251,12 +256,9 @@ pub struct RdTouchEvent<Extra> {
     pub extra: Extra,
 }
 
-/// [`Point`] kind for points represented by numbers between 0 and 1.
-pub struct UnitIntervalPointKind;
-
 pub struct RdAbsolutePosition {
-    /// Position in the global bounding rectangle.
-    pub pos: Point<f64, UnitIntervalPointKind>,
+    /// Position in the global logical coordinate space.
+    pub pos: Point<f64, Logical>,
 }
 
 impl<Extra> TouchEvent<RdInputBackend> for RdEventAdapter<RdTouchEvent<Extra>> {

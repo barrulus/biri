@@ -28,6 +28,12 @@ pub struct RemoteDesktopState {
     ///
     /// Modified by [`crate::dbus::mutter_remote_desktop`] (D-Bus).
     pub dbus_touch_session_counter: usize,
+
+    /// D-Bus peer that owns each RemoteDesktop session, for cleanup when it disconnects.
+    pub session_peers: HashMap<RemoteDesktopSessionId, String>,
+
+    /// Modifier bits added by emulated keysym events, per session and keycode.
+    emulated_mods: HashMap<RemoteDesktopSessionId, HashMap<Keycode, u32>>,
 }
 impl RemoteDesktopState {
     /// Whether touch capability on the seat is needed.
@@ -100,6 +106,21 @@ impl State {
 
     pub fn on_remote_desktop_msg_from_dbus(&mut self, msg: RemoteDesktopDBusToCalloop) {
         match msg {
+            RemoteDesktopDBusToCalloop::NewSession { session_id, peer } => {
+                if let Some(peer) = peer {
+                    self.niri
+                        .remote_desktop
+                        .session_peers
+                        .insert(session_id, peer);
+                }
+            }
+            RemoteDesktopDBusToCalloop::RemoveSession { session_id } => {
+                self.niri.remote_desktop.session_peers.remove(&session_id);
+                self.cleanup_remote_desktop_emulated_mods(session_id);
+            }
+            RemoteDesktopDBusToCalloop::PeerDisappeared { peer } => {
+                self.on_remote_desktop_peer_disappeared(&peer);
+            }
             RemoteDesktopDBusToCalloop::RemoveEisHandler { session_id } => {
                 if let Some(sess) = self
                     .niri
@@ -147,6 +168,77 @@ impl State {
         }
     }
 
+    fn on_remote_desktop_peer_disappeared(&mut self, peer: &str) {
+        let ids: Vec<RemoteDesktopSessionId> = self
+            .niri
+            .remote_desktop
+            .session_peers
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == peer)
+            .map(|(id, _)| *id)
+            .collect();
+        let Some(server) = self
+            .niri
+            .dbus
+            .as_ref()
+            .and_then(|dbus| dbus.conn_remote_desktop.as_ref())
+            .map(|conn| conn.object_server().inner().clone())
+        else {
+            for id in ids {
+                self.niri.remote_desktop.session_peers.remove(&id);
+            }
+            return;
+        };
+        for id in ids {
+            self.niri.remote_desktop.session_peers.remove(&id);
+            self.cleanup_remote_desktop_emulated_mods(id);
+            let path = format!("/org/gnome/Mutter/RemoteDesktop/Session/u{}", id.get());
+            let server = server.clone();
+            async_io::block_on(async move {
+                let Ok(iface) = server
+                    .interface::<_, crate::dbus::mutter_remote_desktop::Session>(path.as_str())
+                    .await
+                else {
+                    return;
+                };
+                if iface.get().await.active {
+                    let ctxt = iface.signal_emitter().clone();
+                    iface.get_mut().await.stop(&server, &ctxt).await;
+                } else {
+                    let _ = server
+                        .remove::<crate::dbus::mutter_remote_desktop::Session, _>(path.as_str())
+                        .await;
+                }
+            });
+        }
+    }
+
+    fn cleanup_remote_desktop_emulated_mods(&mut self, session_id: RemoteDesktopSessionId) {
+        let Some(mods) = self.niri.remote_desktop.emulated_mods.remove(&session_id) else {
+            return;
+        };
+        let owned = mods.values().fold(0, |mask, bits| mask | *bits);
+        let owned_by_others = self
+            .niri
+            .remote_desktop
+            .emulated_mods
+            .values()
+            .flat_map(|mods| mods.values())
+            .fold(0, |mask, bits| mask | *bits);
+        let owned = owned & !owned_by_others;
+        if owned == 0 {
+            return;
+        }
+        let Some(keyboard_handle) = self.niri.seat.get_keyboard() else {
+            return;
+        };
+        let mut mods_state = keyboard_handle.modifier_state();
+        mods_state.serialized.depressed &= !owned;
+        if keyboard_handle.set_modifier_state(mods_state) != 0 {
+            keyboard_handle.advertise_modifier_state(self);
+        }
+    }
+
     /// Emulates a keysym by looking up a keycode and modifiers in the current keymap.
     pub fn emulate_keysym(
         &mut self,
@@ -161,30 +253,17 @@ impl State {
 
         let prev_mods_state = keyboard_handle.modifier_state();
 
-        let Some((keycode, mod_mask, mods_state)) =
-            keyboard_handle.with_xkb_state(self, |context| {
-                let xkb = context.xkb().lock().unwrap();
+        let Some((keycode, mod_mask)) = keyboard_handle.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
 
-                // SAFETY: the state's ref count isn't increased
-                let xkb_state = unsafe { xkb.state() };
+            // SAFETY: the state's ref count isn't increased
+            let xkb_state = unsafe { xkb.state() };
 
-                // SAFETY: the keymap's ref count isn't increased
-                let keymap = unsafe { xkb.keymap() };
+            // SAFETY: the keymap's ref count isn't increased
+            let keymap = unsafe { xkb.keymap() };
 
-                let (keycode, mod_mask) = keysym_to_keycode(xkb_state, keymap, keysym)?;
-
-                let mut new_serialized = prev_mods_state.serialized;
-                match state {
-                    KeyState::Pressed => new_serialized.depressed |= mod_mask,
-                    KeyState::Released => new_serialized.depressed &= !mod_mask,
-                }
-
-                // Turn into `ModifiersState`
-                let mods_state = deserialize_mods(new_serialized, keymap);
-
-                Some((keycode, mod_mask, mods_state))
-            })
-        else {
+            keysym_to_keycode(xkb_state, keymap, keysym)
+        }) else {
             // TODO: update when multi keyboard layouts/groups is supported in search
             warn!(
                 "Couldn't find keycode for keysym {} (raw {}) in the current keyboard layout",
@@ -193,6 +272,37 @@ impl State {
             );
             return;
         };
+
+        // Only clear modifier bits that we added ourselves, so a physical modifier held
+        // down on the seat is not released by an emulated keysym release.
+        let mut new_serialized = prev_mods_state.serialized;
+        let owned_mods = self
+            .niri
+            .remote_desktop
+            .emulated_mods
+            .entry(session_id)
+            .or_default();
+        match state {
+            KeyState::Pressed => {
+                let owned_by_others = owned_mods.values().fold(0, |mask, bits| mask | *bits);
+                let newly_owned =
+                    mod_mask & !(prev_mods_state.serialized.depressed | owned_by_others);
+                owned_mods.insert(keycode, newly_owned);
+                new_serialized.depressed |= mod_mask;
+            }
+            KeyState::Released => {
+                let owned = owned_mods.remove(&keycode).unwrap_or(0);
+                let owned_by_others = owned_mods.values().fold(0, |mask, bits| mask | *bits);
+                new_serialized.depressed &= !(owned & !owned_by_others);
+            }
+        }
+
+        let mods_state = keyboard_handle.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // SAFETY: the keymap's ref count isn't increased
+            let keymap = unsafe { xkb.keymap() };
+            deserialize_mods(new_serialized, keymap)
+        });
 
         debug!(
             "{} Emulating keysym={:12} X11 keycode={: <3} depressed={:#04b}, latched={:#04b}, locked={:#04b}, mod_mask={mod_mask:#04b}, prev mod mask={:#04b}",

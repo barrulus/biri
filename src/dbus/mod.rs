@@ -322,6 +322,66 @@ async fn monitor_name(
     Ok(())
 }
 
+/// Whether a `NameOwnerChanged` signal represents the disappearance of a D-Bus
+/// connection's unique name (rather than a connection releasing a well-known name).
+#[cfg(any(feature = "xdp-gnome-screencast", feature = "xdp-gnome-remote-desktop"))]
+pub(crate) fn is_unique_name_disappearance(
+    name: &str,
+    old_owner: &str,
+    new_owner_present: bool,
+) -> bool {
+    !new_owner_present && name == old_owner && old_owner.starts_with(':')
+}
+
+#[cfg(any(feature = "xdp-gnome-screencast", feature = "xdp-gnome-remote-desktop"))]
+pub(crate) fn spawn_peer_disappearance_monitor<F>(
+    conn: &zbus::Connection,
+    mut on_disappeared: F,
+) -> anyhow::Result<()>
+where
+    F: FnMut(String) + Send + 'static,
+{
+    let conn = conn.clone();
+    let monitor_conn = conn.clone();
+    let monitor = async move {
+        let proxy = match fdo::DBusProxy::new(&monitor_conn).await {
+            Ok(proxy) => proxy,
+            Err(err) => {
+                warn!("error creating DBusProxy to monitor peer disappearance: {err:?}");
+                return;
+            }
+        };
+        let mut stream = match proxy
+            .receive_name_owner_changed_with_args(&[(2, UniqueName::null_value())])
+            .await
+        {
+            Ok(stream) => stream,
+            Err(err) => {
+                warn!("error creating NameOwnerChanged stream: {err:?}");
+                return;
+            }
+        };
+        while let Some(signal) = stream.next().await {
+            let Ok(args) = signal.args() else {
+                continue;
+            };
+            let Some(old_owner) = &**args.old_owner() else {
+                continue;
+            };
+            let new_owner_present = args.new_owner().is_some();
+            let name = args.name().to_string();
+            if is_unique_name_disappearance(&name, old_owner.as_str(), new_owner_present) {
+                on_disappeared(old_owner.to_string());
+            }
+        }
+    };
+    let task = conn
+        .executor()
+        .spawn(monitor, "monitor D-Bus peer disappearance");
+    task.detach();
+    Ok(())
+}
+
 fn try_start<I: Start>(iface: I, monitor: bool) -> Option<Connection> {
     match iface.start(monitor) {
         Ok(conn) => Some(conn),
