@@ -596,6 +596,8 @@ impl SessionLockHandler for State {
 
     fn lock(&mut self, confirmation: SessionLocker) {
         self.niri.lock(confirmation);
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        self.on_session_lock_input_capture();
     }
 
     fn unlock(&mut self) {

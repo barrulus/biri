@@ -153,6 +153,8 @@ use crate::input::{
     mods_with_horizontal_wheel_binds, mods_with_mouse_binds, mods_with_tablet_stylus_binds,
     mods_with_vertical_wheel_binds, TabletData,
 };
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+use crate::input_capture::InputCaptureState;
 use crate::ipc::server::IpcServer;
 use crate::layer::mapped::LayerSurfaceRenderElement;
 use crate::layer::MappedLayer;
@@ -540,6 +542,9 @@ pub struct Niri {
 
     #[cfg(feature = "xdp-gnome-remote-desktop")]
     pub remote_desktop: RemoteDesktopState,
+
+    #[cfg(feature = "xdp-gnome-remote-desktop")]
+    pub input_capture: InputCaptureState,
 
     #[cfg(test)]
     pub test_action_count: usize,
@@ -3731,6 +3736,9 @@ impl Niri {
 
             #[cfg(feature = "xdp-gnome-remote-desktop")]
             remote_desktop: RemoteDesktopState::default(),
+
+            #[cfg(feature = "xdp-gnome-remote-desktop")]
+            input_capture: InputCaptureState::default(),
 
             #[cfg(test)]
             test_action_count: 0,

@@ -8,8 +8,12 @@ mod test_input_backend;
 mod animations;
 mod binds;
 mod carousel;
+#[cfg(any(feature = "xdp-gnome-screencast", feature = "xdp-gnome-remote-desktop"))]
+mod dbus;
 mod floating;
 mod fullscreen;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+mod input_capture;
 mod keyboard_config;
 mod layer_shell;
 mod pointer_warping;

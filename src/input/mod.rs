@@ -189,8 +189,9 @@ impl State {
     {
         let _span = tracy_client::span!("process_input_event");
 
-        // Make sure some logic like workspace clean-up has a chance to run before doing actions.
         self.niri.advance_animations();
+
+        // Make sure some logic like workspace clean-up has a chance to run before doing actions.
 
         if self.niri.monitors_active {
             // Notify the idle-notifier of activity.
@@ -206,6 +207,11 @@ impl State {
                 // monitors.
                 self.niri.notify_activity();
             }
+        }
+
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        if self.try_process_input_capture_event(&event) {
+            return;
         }
 
         if should_reset_pointer_inactivity_timer(&event) {
@@ -3662,6 +3668,8 @@ impl State {
 
         // We have an output, so we can compute the new location and focus.
         let mut new_pos = pos + event.delta();
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        let input_capture_new_pos = new_pos;
 
         // We received an event for the regular pointer, so show it now.
         self.niri.pointer_visibility = PointerVisibility::Visible;
@@ -3832,6 +3840,14 @@ impl State {
             }
         }
 
+        // Check input-capture barriers only after pointer constraints and grabs had a
+        // chance to claim the motion, and using the unclamped destination so a barrier
+        // just outside the output can still be crossed.
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        if self.try_input_capture_barrier_hit(pos, input_capture_new_pos) {
+            return;
+        }
+
         if !pointer.is_grabbed() {
             self.niri.handle_focus_follows_mouse(pos, &under);
         }
@@ -3934,6 +3950,33 @@ impl State {
         }
 
         let under = self.niri.contents_under(pos);
+
+        #[cfg(feature = "xdp-gnome-remote-desktop")]
+        {
+            let pointer_locked =
+                self.niri
+                    .pointer_contents
+                    .surface
+                    .as_ref()
+                    .is_some_and(|(surface, _)| {
+                        let locked = std::cell::Cell::new(false);
+                        with_pointer_constraint(surface, &pointer, |constraint| {
+                            if let Some(constraint) = constraint {
+                                if constraint.is_active()
+                                    && matches!(&*constraint, PointerConstraint::Locked(_))
+                                {
+                                    locked.set(true);
+                                }
+                            }
+                        });
+                        locked.get()
+                    });
+            if !pointer_locked
+                && self.try_input_capture_barrier_hit(pointer.current_location(), pos)
+            {
+                return;
+            }
+        }
 
         if !pointer.is_grabbed() {
             let prev_location = pointer.current_location();

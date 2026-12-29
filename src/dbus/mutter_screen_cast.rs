@@ -9,13 +9,20 @@ use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::zvariant::{DeserializeDict, OwnedObjectPath, SerializeDict, Type, Value};
 use zbus::{fdo, interface, ObjectServer};
 
-use super::{request_name, Start};
+use super::{request_name, spawn_peer_disappearance_monitor, Start};
 use crate::backend::IpcOutputMap;
 #[cfg(feature = "xdp-gnome-remote-desktop")]
 use crate::dbus::mutter_remote_desktop::shared::RemoteDesktopShared;
 use crate::utils::{CastSessionId, CastStreamId};
 
 pub enum ScreenCastToNiri {
+    /// Records the D-Bus peer that owns a newly created screencast session.
+    NewSession {
+        session_id: CastSessionId,
+        peer: Option<String>,
+    },
+    /// The D-Bus peer that created one or more screencast sessions disappeared.
+    PeerDisappeared { peer: String },
     /// Starts a stream associated with a screencast session.
     StartStream {
         session_id: CastSessionId,
@@ -104,10 +111,8 @@ impl ScreenCast {
         let rd_session_state = if let Some(iface) = &rd_session_iface {
             let state = iface.get_mut().await;
 
-            if let Some(peer) = state.peer() {
-                if sender.as_deref() != Some(peer) {
-                    return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
-                }
+            if !super::peer_matches(state.peer(), sender.as_deref()) {
+                return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
             }
 
             if state.active {
@@ -134,6 +139,7 @@ impl ScreenCast {
 
         let session = Session {
             id: session_id,
+            peer: sender.clone(),
             ipc_outputs: self.ipc_outputs.clone(),
             streams: Arc::new(Mutex::new(vec![])),
             to_niri: self.to_niri.clone(),
@@ -165,6 +171,13 @@ impl ScreenCast {
                     "error creating session object: {err:?}"
                 )))
             }
+        }
+
+        if let Err(err) = self.to_niri.send(ScreenCastToNiri::NewSession {
+            session_id,
+            peer: sender,
+        }) {
+            warn!("error sending NewSession to niri: {err:?}");
         }
 
         Ok(path)
@@ -201,10 +214,18 @@ impl ScreenCast {
 impl Start for ScreenCast {
     fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
         let conn = zbus::blocking::Connection::session()?;
+        let to_niri = self.to_niri.clone();
 
         conn.object_server()
             .at("/org/gnome/Mutter/ScreenCast", self)?;
         request_name(&conn, "org.gnome.Mutter.ScreenCast", monitor)?;
+        if let Err(err) = spawn_peer_disappearance_monitor(conn.inner(), move |peer| {
+            if let Err(err) = to_niri.send(ScreenCastToNiri::PeerDisappeared { peer }) {
+                warn!("error sending ScreenCast PeerDisappeared to calloop: {err:?}");
+            }
+        }) {
+            warn!("error monitoring screen cast peers: {err:?}");
+        }
 
         Ok(conn)
     }
@@ -214,6 +235,7 @@ impl Start for ScreenCast {
 
 pub struct Session {
     id: CastSessionId,
+    peer: Option<String>,
     pub ipc_outputs: Arc<StdMutex<IpcOutputMap>>,
     to_niri: calloop::channel::Sender<ScreenCastToNiri>,
     #[allow(clippy::type_complexity)]
@@ -259,7 +281,8 @@ struct RecordWindowProperties {
 impl Session {
     /// Starts the streams of this screencast session.
     #[zbus(name = "Start")]
-    async fn start_dbus(&self) -> fdo::Result<()> {
+    async fn start_dbus(&self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         debug!("start");
 
         #[cfg(feature = "xdp-gnome-remote-desktop")]
@@ -276,9 +299,11 @@ impl Session {
     #[zbus(name = "Stop")]
     async fn stop_dbus(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         #[zbus(signal_context)] ctxt: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         debug!("stop");
 
         #[cfg(feature = "xdp-gnome-remote-desktop")]
@@ -298,10 +323,12 @@ impl Session {
     /// utilizes it.
     async fn record_monitor(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         connector: &str,
         properties: RecordMonitorProperties,
     ) -> fdo::Result<OwnedObjectPath> {
+        self.check_peer(&hdr)?;
         debug!(connector, ?properties, "record_monitor");
 
         let output = {
@@ -334,9 +361,11 @@ impl Session {
     /// Creates a [`Stream`] that records a window.
     async fn record_window(
         &mut self,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
         properties: RecordWindowProperties,
     ) -> fdo::Result<OwnedObjectPath> {
+        self.check_peer(&hdr)?;
         debug!(?properties, "record_window");
 
         let target = StreamTarget::Window {
@@ -353,6 +382,15 @@ impl Session {
 }
 
 impl Session {
+    fn check_peer(&self, hdr: &Header<'_>) -> fdo::Result<()> {
+        super::check_peer(self.peer.as_deref(), hdr)
+    }
+
+    #[cfg(feature = "xdp-gnome-remote-desktop")]
+    pub(crate) fn id(&self) -> CastSessionId {
+        self.id
+    }
+
     pub async fn start(&self) {
         for iface in &*self.streams.lock().await {
             iface.get().await.start(iface.signal_emitter().clone());
@@ -445,6 +483,7 @@ impl Session {
         let stream = Stream {
             id: stream_id,
             session_id: self.id,
+            peer: self.peer.clone(),
             target,
             cursor_mode,
             was_started: Arc::new(AtomicBool::new(false)),
@@ -486,6 +525,7 @@ impl Drop for Session {
 pub struct Stream {
     id: CastStreamId,
     session_id: CastSessionId,
+    peer: Option<String>,
     target: StreamTarget,
     cursor_mode: CursorMode,
     was_started: Arc<AtomicBool>,
@@ -558,7 +598,42 @@ impl Stream {
     ) -> zbus::Result<()>;
 
     #[zbus(property)]
-    pub(crate) fn parameters(&self) -> StreamParameters {
+    pub(crate) fn parameters(
+        &self,
+        #[zbus(header)] hdr: Option<Header<'_>>,
+    ) -> fdo::Result<StreamParameters> {
+        if let Some(hdr) = &hdr {
+            self.check_peer(hdr)?;
+        }
+        Ok(self.parameters_value())
+    }
+
+    /// Starts this stream of an already started session.
+    #[zbus(name = "Start")]
+    async fn start_dbus(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(signal_context)] ctxt: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
+        debug!("start");
+
+        self.start(ctxt.to_owned());
+        Ok(())
+    }
+}
+
+impl Stream {
+    fn check_peer(&self, hdr: &Header<'_>) -> fdo::Result<()> {
+        super::check_peer(self.peer.as_deref(), hdr)
+    }
+
+    #[cfg(feature = "xdp-gnome-remote-desktop")]
+    pub(crate) fn session_id(&self) -> CastSessionId {
+        self.session_id
+    }
+
+    pub(crate) fn parameters_value(&self) -> StreamParameters {
         match &self.target {
             StreamTarget::Output(output) => {
                 let logical = output.logical.as_ref().unwrap();
@@ -584,17 +659,6 @@ impl Stream {
         }
     }
 
-    /// Starts this stream of an already started session.
-    #[zbus(name = "Start")]
-    async fn start_dbus(&self, #[zbus(signal_context)] ctxt: SignalEmitter<'_>) -> fdo::Result<()> {
-        debug!("start");
-
-        self.start(ctxt.to_owned());
-        Ok(())
-    }
-}
-
-impl Stream {
     /// Starts this stream.
     fn start(&self, ctxt: SignalEmitter<'static>) {
         if self.was_started.load(Ordering::SeqCst) {

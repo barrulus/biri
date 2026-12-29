@@ -6,17 +6,15 @@ use std::collections::HashMap;
 use calloop::RegistrationToken;
 use enumflags2::BitFlags;
 use smithay::backend::input::{InputTime, KeyState, Keycode};
-use smithay::backend::libei::{EiInput, EiInputConnection, EiInputEvent, EiInputSeat, EiRegion};
+use smithay::backend::libei::{EiInput, EiInputConnection, EiInputEvent, EiInputSeat};
 use smithay::input::keyboard::{xkb, Keysym, ModifiersState, SerializedMods};
-use smithay::utils::{Point, Rectangle, Size};
 
-use crate::backend::IpcOutputMap;
 use crate::dbus::mutter_remote_desktop::{MutterXdpDeviceType, RemoteDesktopDBusToCalloop};
 use crate::input::dbus_remote_desktop_backend::{
     RdEventAdapter, RdInputBackend, RdKeyboardKeyEvent,
 };
 use crate::niri::State;
-use crate::utils::{global_bounding_rectangle_ipc, RemoteDesktopSessionId};
+use crate::utils::{ei_regions, RemoteDesktopSessionId};
 
 /// Child struct of the global [`State`] struct
 #[derive(Default)]
@@ -58,37 +56,9 @@ struct EiSessionState {
     event_loop_token: RegistrationToken,
 }
 
-/// Returns the [EI regions](EiRegion) to advertise for the current outputs.
-fn ei_regions(ipc_outputs: &IpcOutputMap) -> Vec<EiRegion> {
-    let Some(bounding_rect) = global_bounding_rectangle_ipc(ipc_outputs) else {
-        return Vec::new();
-    };
-
-    ipc_outputs
-        .values()
-        .filter_map(|output| {
-            let logical = output.logical?;
-
-            Some(EiRegion {
-                // EI doesn't allow negative positions, so the regions are offset by the
-                // bounding rectangle origin. Absolute positions get the origin added back
-                // in `NiriInputDevice::absolute_position_origin`.
-                rect: Rectangle::new(
-                    Point::from((
-                        logical.x - bounding_rect.loc.x,
-                        logical.y - bounding_rect.loc.y,
-                    )),
-                    Size::from((logical.width as i32, logical.height as i32)),
-                ),
-                scale: logical.scale as f32,
-                mapping_id: Some(output.name.clone()),
-            })
-        })
-        .collect()
-}
-
 impl State {
     pub fn on_ipc_outputs_changed_remote_desktop(&mut self) {
+        self.on_ipc_outputs_changed_input_capture();
         let regions = {
             let ipc_outputs = self.backend.ipc_outputs();
             let ipc_outputs = ipc_outputs.lock().unwrap();
@@ -201,14 +171,8 @@ impl State {
                 else {
                     return;
                 };
-                if iface.get().await.active {
-                    let ctxt = iface.signal_emitter().clone();
-                    iface.get_mut().await.stop(&server, &ctxt).await;
-                } else {
-                    let _ = server
-                        .remove::<crate::dbus::mutter_remote_desktop::Session, _>(path.as_str())
-                        .await;
-                }
+                let ctxt = iface.signal_emitter().clone();
+                iface.get_mut().await.stop(&server, &ctxt).await;
             });
         }
     }

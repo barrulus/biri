@@ -39,6 +39,9 @@ pub struct Screencasting {
     /// Window ID for the "dynamic cast" special window for the xdp-gnome picker.
     pub dynamic_cast_id_for_portal: MappedId,
 
+    /// D-Bus peer that created each ScreenCast session, for cleanup when it disconnects.
+    pub session_peers: HashMap<CastSessionId, String>,
+
     // Drop PipeWire last, and specifically after casts, to prevent a double-free (yay).
     pub pipewire: Option<PipeWire>,
 }
@@ -70,6 +73,7 @@ impl Screencasting {
             pw_to_niri,
             mapped_cast_output: HashMap::new(),
             dynamic_cast_id_for_portal: MappedId::next(),
+            session_peers: HashMap::new(),
             pipewire: None,
         }
     }
@@ -390,6 +394,24 @@ impl State {
 
     pub fn on_screen_cast_msg(&mut self, msg: ScreenCastToNiri) {
         match msg {
+            ScreenCastToNiri::NewSession { session_id, peer } => {
+                if let Some(peer) = peer {
+                    self.niri.casting.session_peers.insert(session_id, peer);
+                }
+            }
+            ScreenCastToNiri::PeerDisappeared { peer } => {
+                let ids: Vec<CastSessionId> = self
+                    .niri
+                    .casting
+                    .session_peers
+                    .iter()
+                    .filter(|(_, owner)| owner.as_str() == peer)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in ids {
+                    self.niri.stop_cast(id);
+                }
+            }
             ScreenCastToNiri::StartStream {
                 session_id,
                 stream_id,
@@ -709,6 +731,7 @@ impl Niri {
         self.casting
             .pending_dynamic_casts
             .retain(|p| p.session_id != session_id);
+        self.casting.session_peers.remove(&session_id);
 
         for i in (0..self.casting.casts.len()).rev() {
             let cast = &self.casting.casts[i];

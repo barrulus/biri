@@ -24,7 +24,11 @@ pub mod mutter_screen_cast;
 use mutter_screen_cast::ScreenCast;
 
 #[cfg(feature = "xdp-gnome-remote-desktop")]
+pub mod mutter_input_capture;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
 pub mod mutter_remote_desktop;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+use mutter_input_capture::InputCapture;
 #[cfg(feature = "xdp-gnome-remote-desktop")]
 use mutter_remote_desktop::RemoteDesktop;
 
@@ -32,6 +36,29 @@ use self::freedesktop_screensaver::ScreenSaver;
 use self::gnome_shell_introspect::Introspect;
 use self::mutter_display_config::DisplayConfig;
 use self::mutter_service_channel::ServiceChannel;
+
+/// Whether a D-Bus method caller is the owner of a session object.
+#[cfg(any(feature = "xdp-gnome-screencast", feature = "xdp-gnome-remote-desktop"))]
+pub(crate) fn peer_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
+    matches!((expected, actual), (Some(expected), Some(actual)) if expected == actual)
+}
+
+/// Rejects D-Bus method calls from any peer other than the session owner.
+#[cfg(any(feature = "xdp-gnome-screencast", feature = "xdp-gnome-remote-desktop"))]
+pub(crate) fn check_peer(
+    expected_peer: Option<&str>,
+    hdr: &zbus::message::Header<'_>,
+) -> fdo::Result<()> {
+    let sender = hdr.sender();
+    let actual = sender.as_ref().map(|sender| sender.as_str());
+    if actual.is_none() {
+        return Err(fdo::Error::Failed("no sender".to_owned()));
+    }
+    if !peer_matches(expected_peer, actual) {
+        return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
+    }
+    Ok(())
+}
 
 trait Start: Interface {
     fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection>;
@@ -52,6 +79,8 @@ pub struct DBusServers {
     pub conn_a11y_manager: Option<Connection>,
     #[cfg(feature = "xdp-gnome-remote-desktop")]
     pub conn_remote_desktop: Option<Connection>,
+    #[cfg(feature = "xdp-gnome-remote-desktop")]
+    pub conn_input_capture: Option<Connection>,
 }
 
 impl DBusServers {
@@ -165,6 +194,23 @@ impl DBusServers {
                     shared: remote_desktop_shared.clone(),
                 };
                 dbus.conn_remote_desktop = try_start(remote_desktop, is_session_instance);
+            }
+
+            #[cfg(feature = "xdp-gnome-remote-desktop")]
+            {
+                let (to_niri, from_input_capture) = calloop::channel::channel();
+                niri.event_loop
+                    .insert_source(from_input_capture, {
+                        move |event, _, state| match event {
+                            calloop::channel::Event::Msg(msg) => {
+                                state.on_input_capture_msg_from_dbus(msg)
+                            }
+                            calloop::channel::Event::Closed => (),
+                        }
+                    })
+                    .unwrap();
+                let input_capture = InputCapture::new(to_niri);
+                dbus.conn_input_capture = try_start(input_capture, is_session_instance);
             }
 
             #[cfg(feature = "xdp-gnome-screencast")]

@@ -150,6 +150,7 @@ impl RemoteDesktop {
             #[cfg(feature = "xdp-gnome-screencast")]
             shared: self.shared.clone(),
             active: false,
+            closed: false,
             using_eis: false,
             using_touch: false,
             scroll_accum: (0.0, 0.0),
@@ -205,6 +206,7 @@ pub(crate) struct Session {
     #[cfg(feature = "xdp-gnome-screencast")]
     shared: Arc<Mutex<shared::RemoteDesktopShared>>,
     pub active: bool,
+    closed: bool,
     using_eis: bool,
     /// Whether the main thread has been informed that this requires touch capability on the
     /// seat.
@@ -220,15 +222,10 @@ pub(crate) struct Session {
 
 impl Session {
     fn check_peer(&self, hdr: &Header<'_>) -> fdo::Result<()> {
-        let Some(sender) = hdr.sender() else {
-            return Err(fdo::Error::Failed("no sender".to_owned()));
-        };
-        if self.peer.as_deref() != Some(sender.as_str()) {
-            return Err(fdo::Error::AccessDenied("Permission denied".to_owned()));
-        }
-        Ok(())
+        super::check_peer(self.peer.as_deref(), hdr)
     }
 
+    #[cfg(feature = "xdp-gnome-screencast")]
     pub(crate) fn peer(&self) -> Option<&str> {
         self.peer.as_deref()
     }
@@ -287,6 +284,7 @@ impl Session {
             ));
         };
 
+        let linked_session_id = screen_cast_iface.get().await.id();
         let Ok(stream) = screen_cast_object_server
             .interface::<_, super::mutter_screen_cast::Stream>(stream_path)
             .await
@@ -296,7 +294,13 @@ impl Session {
 
         // position of the stream in the global bounding rectangle
         let stream_position = {
-            let params = stream.get().await.parameters();
+            let stream_state = stream.get().await;
+            if stream_state.session_id() != linked_session_id {
+                return Err(fdo::Error::Failed(
+                    "Stream does not belong to the linked screencast session".to_owned(),
+                ));
+            }
+            let params = stream_state.parameters_value();
             Point::new(params.position.0, params.position.1)
         };
 
@@ -355,11 +359,12 @@ impl Session {
         self.stop(server, ctxt).await;
     }
 
-    /// Stops the session.
+    /// Stops or closes the session.
     pub async fn stop(&mut self, server: &ObjectServer, ctxt: &SignalEmitter<'_>) {
-        if !self.active {
+        if self.closed {
             return;
         }
+        self.closed = true;
         self.active = false;
 
         #[cfg(feature = "xdp-gnome-screencast")]
@@ -367,16 +372,13 @@ impl Session {
             // Remove reference to this interface so it can be dropped
             self.shared.lock().await.sessions.remove(&self.id);
 
-            if let Some((iface, server)) = &self.screen_cast_session {
+            if let Some((iface, server)) = self.screen_cast_session.take() {
                 iface
                     .get_mut()
                     .await
-                    .stop_no_remote_desktop(server, iface.signal_emitter())
+                    .stop_no_remote_desktop(&server, iface.signal_emitter())
                     .await;
             }
-
-            // Remove reference to the screencast interface so it can be dropped
-            self.screen_cast_session = None;
         }
 
         Self::closed(ctxt).await.unwrap();
@@ -444,8 +446,11 @@ pub enum MutterXdpDeviceType {
 )]
 impl Session {
     #[zbus(property)]
-    async fn session_id(&self) -> &str {
-        &self.id_str
+    async fn session_id(&self, #[zbus(header)] hdr: Option<Header<'_>>) -> fdo::Result<&str> {
+        if let Some(hdr) = &hdr {
+            self.check_peer(hdr)?;
+        }
+        Ok(&self.id_str)
     }
 
     async fn start(&mut self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
@@ -477,12 +482,6 @@ impl Session {
     ) -> fdo::Result<()> {
         self.check_peer(&hdr)?;
         debug!("RemoteDesktop.Stop id={}", self.id);
-
-        if !self.active {
-            return Err(fdo::Error::Failed(
-                "Unable to stop the session: Session not started".to_owned(),
-            ));
-        }
 
         self.stop(server, &ctxt).await;
 
@@ -769,26 +768,42 @@ impl Session {
     //// Clipboard
 
     /// Enables calling *Selection* and DisableClipboard
-    async fn enable_clipboard(&mut self, _options: ClipboardOptions) -> fdo::Result<()> {
+    async fn enable_clipboard(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        _options: ClipboardOptions,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
     }
 
-    async fn disable_clipboard(&mut self) -> fdo::Result<()> {
+    async fn disable_clipboard(&mut self, #[zbus(header)] hdr: Header<'_>) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
     }
 
-    async fn set_selection(&mut self, _options: ClipboardOptions) -> fdo::Result<()> {
+    async fn set_selection(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        _options: ClipboardOptions,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
     }
 
     /// Answer to the [`selection_transfer`] signal
-    async fn selection_write(&mut self, _serial: u32) -> fdo::Result<zvariant::OwnedFd> {
+    async fn selection_write(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        _serial: u32,
+    ) -> fdo::Result<zvariant::OwnedFd> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
@@ -796,13 +811,24 @@ impl Session {
 
     /// Notifies that the transfer of clipboard data through the file descriptor returned in
     /// [`selection_write`] has either completed successfully, or failed
-    async fn selection_write_done(&mut self, _serial: u32, _success: bool) -> fdo::Result<()> {
+    async fn selection_write_done(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        _serial: u32,
+        _success: bool,
+    ) -> fdo::Result<()> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
     }
 
-    async fn selection_read(&mut self, _mime_type: &str) -> fdo::Result<zvariant::OwnedFd> {
+    async fn selection_read(
+        &mut self,
+        #[zbus(header)] hdr: Header<'_>,
+        _mime_type: &str,
+    ) -> fdo::Result<zvariant::OwnedFd> {
+        self.check_peer(&hdr)?;
         Err(fdo::Error::NotSupported(
             "Clipboard is not implemented by Niri".to_owned(),
         ))
@@ -824,11 +850,17 @@ impl Session {
     //// Properties
 
     #[zbus(property)]
-    async fn caps_lock_state(&self) -> fdo::Result<bool> {
+    async fn caps_lock_state(&self, #[zbus(header)] hdr: Option<Header<'_>>) -> fdo::Result<bool> {
+        if let Some(hdr) = &hdr {
+            self.check_peer(hdr)?;
+        }
         Err(fdo::Error::Failed("CapsLockState is deprecated and not used by xdg-desktop-portal-gnome. Because of that it's not implemented by Niri.".to_owned()))
     }
     #[zbus(property)]
-    async fn num_lock_state(&self) -> fdo::Result<bool> {
+    async fn num_lock_state(&self, #[zbus(header)] hdr: Option<Header<'_>>) -> fdo::Result<bool> {
+        if let Some(hdr) = &hdr {
+            self.check_peer(hdr)?;
+        }
         Err(fdo::Error::Failed("NumLockState is deprecated and not used by xdg-desktop-portal-gnome. Because of that it's not implemented by Niri.".to_owned()))
     }
 

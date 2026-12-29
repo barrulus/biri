@@ -12,6 +12,8 @@ pub mod dbus;
 pub mod frame_clock;
 pub mod handlers;
 pub mod input;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+pub mod input_capture;
 pub mod ipc;
 pub mod layer;
 pub mod layout;

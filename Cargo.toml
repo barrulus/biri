@@ -69,7 +69,7 @@ async-io = "2.6.0"
 async-process = "2.5.0"
 atomic = "0.6.1"
 bitflags.workspace = true
-enumflags2 = { version = "0.7.12", features = ["serde"] }
+enumflags2 = { version = "0.7.12", features = ["serde"], optional = true }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 calloop = { version = "0.14.5", features = ["executor", "futures-io", "signals"] }
 clap = { workspace = true, features = ["string"] }
@@ -155,7 +155,7 @@ systemd = ["dbus"]
 # Enables screencasting support through xdg-desktop-portal-gnome.
 xdp-gnome-screencast = ["dbus", "pipewire"]
 # Enables Remote Desktop portal support through xdg-desktop-portal-gnome.
-xdp-gnome-remote-desktop = ["dbus", "dep:reis", "smithay/backend_libei"]
+xdp-gnome-remote-desktop = ["dbus", "dep:reis", "dep:enumflags2", "smithay/backend_libei"]
 # Enables the Tracy profiler instrumentation.
 profile-with-tracy = ["profiling/profile-with-tracy", "tracy-client/default", "smithay/tracy_gpu_profiling"]
 # Enables the on-demand Tracy profiler instrumentation.
