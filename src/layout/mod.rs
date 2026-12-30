@@ -2488,14 +2488,13 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// First zoom stage forms workspace faces; the existing reveal band then exposes other rings.
+    /// Opening forms workspace faces. Once open, zoom only changes their scale;
+    /// it must not unfold the orbit into the ordinary workspace strip.
     pub fn carousel_workspace_reveal(&self) -> f64 {
-        let Some(config) = self.options.overview.consolidated_carousel else {
+        if !self.carousel_configured() {
             return 0.;
-        };
-        ((1. - self.carousel_presented_zoom())
-            / (1. - config.reveal_zoom.max(self.options.overview.zoom)))
-        .clamp(0., 1.)
+        }
+        self.overview_presentation_progress()
     }
 
     /// Current animated rotation value, in ring-position units. Interpolates
