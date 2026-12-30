@@ -310,7 +310,7 @@ Settings specific to `touchpad`s:
 - `dwt`: disable-when-typing.
 
   > [!TIP]
-  > <sup>Since: next release</sup> You can also toggle DWT on/off at runtime
+  > <sup>biri only</sup> You can also toggle DWT on/off at runtime
   > using the [`toggle-dwt` action](./Configuration:-Key-Bindings.md#toggle-dwt),
   > without editing the config.
 - `dwtp`: disable-when-trackpointing.

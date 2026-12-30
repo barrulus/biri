@@ -119,7 +119,7 @@ layout {
 
 ### `main-axis`
 
-<sup>Since: next release</sup>
+<sup>biri only</sup>
 
 Sets the main axis of the scrolling layout.
 

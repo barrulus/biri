@@ -731,7 +731,7 @@ The toggle state resets when niri restarts, and applies to newly hot-plugged tou
 
 #### `toggle-dwt`
 
-<sup>Since: next release</sup>
+<sup>biri only</sup>
 
 Toggle disable-while-typing on or off at runtime.
 This provides a quick way to disable DWT without editing the config file.
@@ -806,7 +806,7 @@ These actions do nothing when a sticky window is focused.
 
 #### `toggle-floating-windows`, `hide-floating-windows`, `unhide-floating-windows`
 
-<sup>Since: next release</sup>
+<sup>biri only</sup>
 
 Quickly toggle the visibility of floating windows on or off.
 
