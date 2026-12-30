@@ -453,6 +453,134 @@ fn egl_carousel_workspace_bounds_include_sticky_and_shrink_after_unmap() {
 }
 
 #[test]
+fn egl_carousel_wallpaper_covers_overflow() {
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+
+    use crate::tests::client::LayerConfigureProps;
+
+    for vertical in [false, true] {
+        for backdrop in [false, true] {
+            let (mut f, _) = rendered_overflow_workspace(vertical, 5);
+            let mut config = Config::parse_mem(&format!(
+                r#"
+                hotkey-overlay {{ skip-at-startup; }}
+                overview {{ consolidated-carousel {{ pointer-elevation 0; }}; }}
+                layout {{ main-axis "{}"; background-color "transparent"; border {{ off; }}; focus-ring {{ off; }}; }}
+                window-rule {{ default-column-width {{ fixed 400; }}; }}
+                "#,
+                if vertical { "vertical" } else { "horizontal" },
+            )).unwrap();
+            if backdrop {
+                config.layer_rules = Config::parse_mem(
+                    r#"layer-rule { match namespace="wallpaper"; place-within-backdrop true; }"#,
+                )
+                .unwrap()
+                .layer_rules;
+            }
+            f.niri_state().reload_config(Ok(config));
+            let client = f.state.clients[0].id;
+            let layer = f
+                .client(client)
+                .create_layer(None, Layer::Background, "wallpaper");
+            let surface = layer.surface.clone();
+            layer.set_configure_props(LayerConfigureProps {
+                anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom),
+                size: Some((0, 0)),
+                exclusive_zone: Some(-1),
+                ..Default::default()
+            });
+            layer.commit();
+            f.roundtrip(client);
+            let layer = f.client(client).layer(&surface);
+            layer.attach_color_buffer([u32::MAX, u32::MAX, 0, u32::MAX]);
+            layer.set_size(960, 640);
+            layer.ack_last_and_commit();
+            f.double_roundtrip(client);
+            f.niri().layout.open_overview();
+            f.niri_complete_animations();
+            f.niri().layout.set_carousel_camera_elevation(0.);
+            let host = f.niri_output(1);
+            let (size, pixels) = render_host(&mut f, false);
+            let workspace = f.niri().layout.carousel_workspace_selected(&host).unwrap();
+            let hits = f.niri().output_state[&host].panel_hits.borrow();
+            let hit = hits.iter().find(|hit| hit.workspace == workspace).unwrap();
+            assert!(hit.content.loc.x < 0. || hit.content.loc.y < 0.);
+            // Sample the exposed margin across the whole strip, including both
+            // ends outside the physical output.
+            let (x, y, w, h) = hit.quad.bounds;
+            for step in 1..20 {
+                let t = f64::from(step) / 20.;
+                let (u, v) = if vertical { (0.005, t) } else { (t, 0.005) };
+                let px = (x + w * u) as usize;
+                let py = (y + h * v) as usize;
+                let i = (py * size.w as usize + px) * 4;
+                assert!(pixels[i] > 150 && pixels[i + 1] > 150 && pixels[i + 2] < 50,
+                    "wallpaper missing: vertical={vertical}, backdrop={backdrop}, step={step}, pixel={:?}",
+                    &pixels[i..i + 4]);
+            }
+        }
+    }
+}
+
+#[test]
+fn egl_carousel_zoom_in_preserves_orbit_and_occlusion() {
+    let mut f = rendered_workspace_rings(1);
+    let host = f.niri_output(1);
+    f.niri().layout.open_overview();
+    f.niri_complete_animations();
+    f.niri().layout.set_carousel_camera_elevation(0.);
+    let mut baseline: Option<Vec<(_, [[f64; 2]; 4])>> = None;
+    for zoom in [0.5, 0.65, 0.7, 0.75] {
+        f.niri()
+            .layout
+            .monitor_for_output_mut(&host)
+            .unwrap()
+            .set_zoom_target_no_anim(zoom);
+        render_host(&mut f, false);
+        let hits = f.niri().output_state[&host].panel_hits.borrow().clone();
+        let front = &hits[0];
+        let rear = hits.last().unwrap();
+        let center = (480., 320.);
+        assert!(front.quad.uv(center).is_some());
+        assert!(
+            rear.quad.uv(center).is_some(),
+            "rear workspace must pass behind the front at zoom {zoom}"
+        );
+        let normalized: Vec<_> = hits
+            .iter()
+            .map(|hit| {
+                (
+                    hit.workspace,
+                    hit.quad
+                        .corners
+                        .map(|p| [(p[0] - center.0) / zoom, (p[1] - center.1) / zoom]),
+                )
+            })
+            .collect();
+        if let Some(baseline) = &baseline {
+            assert_eq!(normalized.len(), baseline.len());
+            for ((id, corners), (expected_id, expected)) in normalized.iter().zip(baseline) {
+                assert_eq!(id, expected_id);
+                for (actual, expected) in corners.iter().flatten().zip(expected.iter().flatten()) {
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "zoom must scale the orbit without reshaping it"
+                    );
+                }
+            }
+        } else {
+            baseline = Some(normalized);
+        }
+    }
+    f.niri().layout.close_overview();
+    advance_frame(&mut f, 150);
+    assert!((0.1..0.9).contains(&f.niri().layout.carousel_workspace_reveal()));
+    f.niri_complete_animations();
+    assert_eq!(f.niri().layout.carousel_workspace_reveal(), 0.);
+}
+
+#[test]
 fn egl_carousel_rendered_zoom_and_idle() {
     use smithay::backend::renderer::element::Element;
     let mut f = rendered_setup(3, false, 0.);

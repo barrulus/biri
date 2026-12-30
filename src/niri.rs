@@ -6724,9 +6724,12 @@ impl Niri {
                         XrayPos::default(),
                         false,
                         &mut |elem| {
-                            if let Some(w) =
-                                scale_relocate_crop(elem, target_output_scale, bake_zoom, geo)
-                            {
+                            if let Some(w) = cover_workspace_background(
+                                elem,
+                                target_output_scale,
+                                target_view,
+                                view_box,
+                            ) {
                                 elements.push(OutputRenderElements::RelocatedLayerSurface(w));
                             }
                         },
@@ -6743,6 +6746,13 @@ impl Niri {
 
                 // Match the direct overview's stationary backdrop-layer wallpaper,
                 // including custom overview backgrounds, behind workspace shadows.
+                let mut push_backdrop = |elem| {
+                    if let Some(elem) =
+                        cover_workspace_background(elem, target_output_scale, target_view, view_box)
+                    {
+                        elements.push(OutputRenderElements::RelocatedLayerSurface(elem));
+                    }
+                };
                 self.render_layer_popups(
                     ctx.r(),
                     None,
@@ -6750,7 +6760,7 @@ impl Niri {
                     Layer::Background,
                     XrayPos::default(),
                     true,
-                    &mut |elem| elements.push(elem.into()),
+                    &mut push_backdrop,
                 );
                 self.render_layer_normal(
                     ctx.r(),
@@ -6759,7 +6769,7 @@ impl Niri {
                     Layer::Background,
                     XrayPos::default(),
                     true,
-                    &mut |elem| elements.push(elem.into()),
+                    &mut push_backdrop,
                 );
                 drop(target_layer_map);
 
@@ -10154,6 +10164,30 @@ impl ClientState {
         };
         *guard = Some((first_serial, now + XDG_ACTIVATION_TOKEN_TIMEOUT));
     }
+}
+
+/// Fill the full workspace plane with its output's wallpaper, preserving aspect
+/// ratio. Layer-shell clients still render at the physical output size; only
+/// their workspace capture is enlarged, centered and cropped to the full layout.
+fn cover_workspace_background<E: Element>(
+    elem: E,
+    output_scale: Scale<f64>,
+    view: Size<f64, Logical>,
+    bounds: Rectangle<f64, Logical>,
+) -> Option<CropRenderElement<RelocateRenderElement<RescaleRenderElement<E>>>> {
+    let zoom = (bounds.size.w / view.w).max(bounds.size.h / view.h);
+    let origin = bounds.loc + (bounds.size - view * zoom).to_point().upscale(0.5);
+    let elem = RescaleRenderElement::from_element(elem, Point::from((0, 0)), zoom);
+    let elem = RelocateRenderElement::from_element(
+        elem,
+        origin.to_physical_precise_round(output_scale),
+        Relocate::Relative,
+    );
+    CropRenderElement::from_element(
+        elem,
+        output_scale,
+        bounds.to_physical_precise_round(output_scale),
+    )
 }
 
 fn scale_relocate_crop<E: Element>(
