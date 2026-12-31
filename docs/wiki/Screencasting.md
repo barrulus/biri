@@ -42,7 +42,7 @@ layer-rule {
 }
 ```
 
-<sup>Since: next release</sup>
+<sup>Since: 26.12</sup>
 You can also set `kind="hide"` to hide the surface entirely instead of drawing a black rectangle.
 Careful: this way you could unintentionally expose sensitive data.
 
@@ -64,7 +64,7 @@ Check [the corresponding wiki section](./Configuration:-Window-Rules.md#block-ou
 Niri provides a special screencast stream that you can change dynamically.
 It shows up as "niri Dynamic Cast Target" in the screencast window dialog.
 
-![Screencast dialog showing niri Dynamic Cast Target.](https://github.com/user-attachments/assets/e236ce74-98ec-4f3a-a99b-29ac1ff324dd)
+![Screencast dialog showing niri Dynamic Cast Target.](./img/dynamic-cast-target-portal-dialog.png)
 
 Choose it, then use the following binds to change what it shows.
 The stream won't start until you make your first target selection.

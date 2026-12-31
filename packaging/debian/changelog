@@ -1,3 +1,9 @@
+biri (26.12.0-1) unstable; urgency=medium
+
+  * Sync with upstream niri 26.12.
+
+ -- Biri maintainers <barrulus@users.noreply.github.com>  Wed, 30 Dec 2026 00:00:00 +0000
+
 biri (26.4.0-1) unstable; urgency=medium
 
   * CI source snapshot; the builder supplies the exact revision and version.

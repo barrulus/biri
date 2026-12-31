@@ -1440,3 +1440,25 @@ fn move_window_to_new_workspace_below_without_focus() {
     3 on ws2 at x:   0 y:1584
     ");
 }
+
+#[test]
+fn unfocused_first_column_skips_view_anim() {
+    let mut options = make_options();
+    options.layout.center_focused_column = CenterFocusedColumn::Always;
+    let mut layout = check_ops_with_options(options, [Op::AddOutput(1)]);
+
+    layout.add_window(
+        TestWindow::new(TestWindowParams::new(1)),
+        AddWindowTarget::Auto,
+        None,
+        None,
+        false,
+        false,
+        false, // is_sticky
+        ActivateWindow::No,
+        false, // force_unhide_workspace
+    );
+
+    // x should not be 0.
+    assert_snapshot!(format_monitor_tiles(&layout), @"1 on ws0 at x: 590 y:   0");
+}

@@ -1,5 +1,5 @@
 Name:           biri
-Version:        26.4.0
+Version:        26.12.0
 Release:        1%{?dist}
 Summary:        Scrollable-tiling Wayland compositor with Biri enhancements
 License:        GPL-3.0-or-later

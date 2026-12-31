@@ -19,8 +19,8 @@
 : ${_sccache:=}
 
 pkgname=biri-git
-pkgver=26.04.r308.g999613f
-pkgrel=2
+pkgver=26.12.r473.ge8348ca
+pkgrel=1
 pkgdesc="Niri compositor soft-fork with several added quality of life features"
 arch=(x86_64 aarch64)
 url="https://github.com/barrulus/${pkgname%-git}"
@@ -46,14 +46,12 @@ b2sums=('SKIP')
 
 pkgver() {
   cd "${pkgname%-git}"
-  # This fork doesn't push tags to its own remote, but its history is a
-  # direct continuation of upstream niri's, so pull niri's tags in to
-  # describe against instead.
+  # Use upstream releases even when the fork's development tag is closer.
   git remote get-url upstream &>/dev/null || git remote add upstream "https://github.com/niri-wm/niri.git"
   # Don't abort in offline/network-isolated builds
   # where the tags are already cached from a previous fetch.
-  git fetch -q upstream 'refs/tags/*:refs/tags/*' 2>/dev/null || true
-  git describe --long --tags --abbrev=7 | sed 's/\([^-]*-g\)/r\1/;s/-/./g;s/^v//'
+  git fetch -q upstream 'refs/tags/v*:refs/tags/v*' 2>/dev/null || true
+  git describe --long --tags --match 'v[0-9]*' --exclude '*-*' --abbrev=7 | sed 's/\([^-]*-g\)/r\1/;s/-/./g;s/^v//'
 }
 
 prepare() {
