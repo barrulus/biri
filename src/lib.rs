@@ -12,12 +12,16 @@ pub mod dbus;
 pub mod frame_clock;
 pub mod handlers;
 pub mod input;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+pub mod input_capture;
 pub mod ipc;
 pub mod layer;
 pub mod layout;
 pub mod niri;
 pub mod output_shader;
 pub mod protocols;
+#[cfg(feature = "xdp-gnome-remote-desktop")]
+pub mod remote_desktop;
 pub mod render_helpers;
 pub mod rubber_band;
 #[cfg(feature = "xdp-gnome-screencast")]
